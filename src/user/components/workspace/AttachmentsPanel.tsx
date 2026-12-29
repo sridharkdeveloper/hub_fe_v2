@@ -19,6 +19,7 @@ import { AttachmentPreviewModal, type PreviewTarget } from './AttachmentPreviewM
 interface Props {
   ideaId: string;
   canEdit: boolean;
+  canDelete?: boolean;
   basePath?: string;
   allowRenameReplace?: boolean;
 }
@@ -72,13 +73,17 @@ const iconBtnClass =
 export function AttachmentsPanel({
   ideaId,
   canEdit,
+  canDelete,
   basePath,
   allowRenameReplace = true,
 }: Props) {
+  const canDeleteFiles = canDelete ?? canEdit;
   const [files, setFiles] = useState<AttachmentFile[]>([]);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<AttachmentFile | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
   const [renameTarget, setRenameTarget] = useState<AttachmentFile | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const [renameError, setRenameError] = useState('');
@@ -103,6 +108,8 @@ export function AttachmentsPanel({
   useEffect(() => {
     setFiles([]);
     setDeleteTarget(null);
+    setDeleteError('');
+    setIsDeleting(false);
     setRenameTarget(null);
     setPreviewTarget(null);
     run();
@@ -111,21 +118,40 @@ export function AttachmentsPanel({
   useEffect(() => {
     if (!deleteTarget && !renameTarget) return;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !busy) {
+      if (event.key === 'Escape' && !busy && !isDeleting) {
         setDeleteTarget(null);
+        setDeleteError('');
         setRenameTarget(null);
         setRenameError('');
       }
     };
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [deleteTarget, renameTarget, busy]);
+  }, [deleteTarget, renameTarget, busy, isDeleting]);
 
   const handleConfirmDelete = async () => {
-    if (!deleteTarget || busy) return;
+    if (!deleteTarget || busy || isDeleting) return;
     const target = deleteTarget;
-    setDeleteTarget(null);
-    await run(() => deleteFile(ideaId, target.id, basePath));
+    setIsDeleting(true);
+    setDeleteError('');
+    try {
+      await deleteFile(ideaId, target.id, basePath);
+      setDeleteTarget(null);
+      setFiles((prev) => prev.filter((item) => item.id !== target.id));
+      try {
+        setFiles(await listFiles(ideaId, basePath));
+      } catch {
+        // Keep the optimistic removal if background refresh fails
+      }
+    } catch (err) {
+      setDeleteError(
+        err instanceof Error && err.message.trim()
+          ? err.message
+          : 'Unable to delete the file. Please try again.',
+      );
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
   const handleSubmitRename = async (e: FormEvent) => {
@@ -315,61 +341,62 @@ export function AttachmentsPanel({
                     </span>
                   </button>
 
-                  {canEdit && (
+                  {canEdit && allowRenameReplace && (
                     <>
-                      {allowRenameReplace && (
-                        <>
-                          <button
-                            type="button"
-                            disabled={busy}
-                            title="Rename file"
-                            aria-label={`Rename ${f.name}`}
-                            onClick={() => {
-                              setRenameTarget(f);
-                              setRenameValue(f.name);
-                              setRenameError('');
-                            }}
-                            className={`${iconBtnClass} hover:bg-[color-mix(in_srgb,var(--tone-blue)_14%,transparent)] hover:border-[var(--tone-blue)] hover:text-[var(--tone-blue)]`}
-                          >
-                            <span aria-hidden="true" className="material-symbols-outlined text-[1rem]">
-                              edit
-                            </span>
-                          </button>
-
-                          <label
-                            title="Replace file"
-                            aria-label={`Replace ${f.name}`}
-                            className={`${iconBtnClass} hover:bg-[color-mix(in_srgb,var(--tone-violet)_14%,transparent)] hover:border-[var(--tone-violet)] hover:text-[var(--tone-violet)] ${
-                              busy ? 'opacity-50 pointer-events-none' : ''
-                            }`}
-                          >
-                            <span aria-hidden="true" className="material-symbols-outlined text-[1.0625rem]">
-                              swap_horiz
-                            </span>
-                            <input
-                              type="file"
-                              hidden
-                              accept={ACCEPTED}
-                              disabled={busy}
-                              onChange={(e) => pick(e, (file) => replaceFile(ideaId, f.id, file, basePath))}
-                            />
-                          </label>
-                        </>
-                      )}
-
                       <button
                         type="button"
-                        disabled={busy}
-                        title="Delete file"
-                        aria-label={`Delete ${f.name}`}
-                        onClick={() => setDeleteTarget(f)}
-                        className="w-8 h-8 inline-flex items-center justify-center rounded-[0.5rem] border border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger-text)] hover:brightness-95 transition-[filter,transform] active:scale-[0.97] cursor-pointer disabled:opacity-50 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--danger-text)]/40 shrink-0"
+                        disabled={busy || isDeleting}
+                        title="Rename file"
+                        aria-label={`Rename ${f.name}`}
+                        onClick={() => {
+                          setRenameTarget(f);
+                          setRenameValue(f.name);
+                          setRenameError('');
+                        }}
+                        className={`${iconBtnClass} hover:bg-[color-mix(in_srgb,var(--tone-blue)_14%,transparent)] hover:border-[var(--tone-blue)] hover:text-[var(--tone-blue)]`}
                       >
                         <span aria-hidden="true" className="material-symbols-outlined text-[1rem]">
-                          delete
+                          edit
                         </span>
                       </button>
+
+                      <label
+                        title="Replace file"
+                        aria-label={`Replace ${f.name}`}
+                        className={`${iconBtnClass} hover:bg-[color-mix(in_srgb,var(--tone-violet)_14%,transparent)] hover:border-[var(--tone-violet)] hover:text-[var(--tone-violet)] ${
+                          busy || isDeleting ? 'opacity-50 pointer-events-none' : ''
+                        }`}
+                      >
+                        <span aria-hidden="true" className="material-symbols-outlined text-[1.0625rem]">
+                          swap_horiz
+                        </span>
+                        <input
+                          type="file"
+                          hidden
+                          accept={ACCEPTED}
+                          disabled={busy || isDeleting}
+                          onChange={(e) => pick(e, (file) => replaceFile(ideaId, f.id, file, basePath))}
+                        />
+                      </label>
                     </>
+                  )}
+
+                  {canDeleteFiles && (
+                    <button
+                      type="button"
+                      disabled={busy || isDeleting}
+                      title="Delete file"
+                      aria-label={`Delete ${f.name}`}
+                      onClick={() => {
+                        setDeleteError('');
+                        setDeleteTarget(f);
+                      }}
+                      className="w-8 h-8 inline-flex items-center justify-center rounded-[0.5rem] border border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger-text)] hover:brightness-95 transition-[filter,transform] active:scale-[0.97] cursor-pointer disabled:opacity-50 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--danger-text)]/40 shrink-0"
+                    >
+                      <span aria-hidden="true" className="material-symbols-outlined text-[1rem]">
+                        delete
+                      </span>
+                    </button>
                   )}
                 </div>
               </li>
@@ -409,8 +436,9 @@ export function AttachmentsPanel({
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[rgba(15,23,42,0.52)] backdrop-blur-[2px]"
           onClick={(event) => {
-            if (event.target === event.currentTarget && !busy) {
+            if (event.target === event.currentTarget && !isDeleting) {
               setDeleteTarget(null);
+              setDeleteError('');
             }
           }}
         >
@@ -420,24 +448,51 @@ export function AttachmentsPanel({
             aria-labelledby="delete-attachment-dialog-title"
             className="w-full max-w-[26rem] rounded-[1rem] bg-[var(--surface)] border border-[var(--border)] shadow-[0_20px_50px_-12px_rgba(15,23,42,0.35)] p-5 flex flex-col gap-4"
           >
-            <div className="flex flex-col gap-1">
-              <h3
-                id="delete-attachment-dialog-title"
-                className="font-display text-[1.125rem] font-bold text-[var(--text)]"
-              >
-                Delete file?
-              </h3>
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center gap-2.5">
+                <span
+                  aria-hidden="true"
+                  className="w-9 h-9 rounded-[0.625rem] inline-flex items-center justify-center shrink-0 border border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger-text)]"
+                >
+                  <span className="material-symbols-outlined text-[1.125rem]">delete</span>
+                </span>
+                <h3
+                  id="delete-attachment-dialog-title"
+                  className="font-display text-[1.125rem] font-bold text-[var(--text)]"
+                >
+                  Delete attachment?
+                </h3>
+              </div>
               <p className="font-body text-[0.875rem] text-[var(--text-muted)] break-words">
-                This will permanently delete &ldquo;{deleteTarget.name}&rdquo;. This action cannot
-                be undone.
+                This will permanently delete{' '}
+                <strong className="font-semibold text-[var(--text)]">
+                  &ldquo;{deleteTarget.name}&rdquo;
+                </strong>
+                . This action cannot be undone.
               </p>
             </div>
+
+            {deleteError && (
+              <div
+                role="alert"
+                className="rounded-[0.625rem] bg-[var(--danger-bg)] border border-[var(--danger-border)] px-3 py-2 text-[0.8125rem] text-[var(--danger-text)] flex items-start gap-1.5 break-words"
+              >
+                <span aria-hidden="true" className="material-symbols-outlined text-[1rem] shrink-0 mt-0.5">
+                  error
+                </span>
+                <span>{deleteError}</span>
+              </div>
+            )}
+
             <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2.5">
               <Button
                 type="button"
                 variant="outline"
-                disabled={busy}
-                onClick={() => setDeleteTarget(null)}
+                disabled={isDeleting}
+                onClick={() => {
+                  setDeleteTarget(null);
+                  setDeleteError('');
+                }}
                 className="!h-10 !min-h-[2.5rem] rounded-[0.625rem]"
               >
                 Cancel
@@ -445,11 +500,23 @@ export function AttachmentsPanel({
               <Button
                 type="button"
                 variant="danger"
-                disabled={busy}
+                disabled={isDeleting}
                 onClick={handleConfirmDelete}
-                className="!h-10 !min-h-[2.5rem] rounded-[0.625rem] bg-[var(--danger-bg)] border-[var(--danger-border)] text-[var(--danger-text)]"
+                className="!h-10 !min-h-[2.5rem] rounded-[0.625rem] bg-[var(--danger-bg)] border-[var(--danger-border)] text-[var(--danger-text)] inline-flex items-center justify-center gap-1.5"
               >
-                Delete
+                {isDeleting ? (
+                  <>
+                    <span
+                      aria-hidden="true"
+                      className="material-symbols-outlined text-[1rem] animate-spin"
+                    >
+                      progress_activity
+                    </span>
+                    <span>Deleting...</span>
+                  </>
+                ) : (
+                  <span>Delete</span>
+                )}
               </Button>
             </div>
           </div>

@@ -26,6 +26,16 @@ function adminHtmlFallback(): Plugin {
 export default defineConfig({
   plugins: [adminHtmlFallback(), react(), tailwindcss()],
   resolve: { alias: { '@': resolve(import.meta.dirname, '.') } },
+  server: {
+    host: '0.0.0.0',
+    port: 3000,
+    allowedHosts: true,
+  },
+  preview: {
+    host: '0.0.0.0',
+    port: 3000,
+    allowedHosts: true,
+  },
   build: {
     rollupOptions: {
       input: {

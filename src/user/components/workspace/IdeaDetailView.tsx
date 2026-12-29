@@ -1089,7 +1089,8 @@ export function IdeaDetailView({
           {/* Attachments Card (Violet) */}
           <AttachmentsPanel
             ideaId={idea.id}
-            canEdit={isOwner && ['Draft', 'Pending Approval', 'Changes Requested'].includes(idea.status)}
+            canEdit={canEdit}
+            canDelete={canDelete}
           />
 
           {/* Discussion Card (Blue) */}

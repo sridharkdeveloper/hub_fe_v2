@@ -21,7 +21,7 @@ export function validateFile(file: File): string | null {
 }
 
 const base = (entityId: string | number, basePath?: string) =>
-  basePath ?? `/api/auth/idea/${entityId}/attachments`;
+  basePath ?? `/api/auth/idea/${encodeURIComponent(String(entityId))}/attachments`;
 
 function toForm(file: File) {
   const form = new FormData();
@@ -45,20 +45,34 @@ export const uploadFile = (entityId: string | number, file: File, basePath?: str
 
 export const replaceFile = (
   entityId: string | number,
-  id: number,
+  id: number | string,
   file: File,
   basePath?: string,
-) => apiRequest(`${base(entityId, basePath)}/${id}`, { method: 'PUT', body: toForm(file) });
+) =>
+  apiRequest(`${base(entityId, basePath)}/${encodeURIComponent(String(id))}`, {
+    method: 'PUT',
+    body: toForm(file),
+  });
 
 export const renameFile = (
   entityId: string | number,
-  id: number,
+  id: number | string,
   name: string,
   basePath?: string,
-) => apiRequest(`${base(entityId, basePath)}/${id}`, { method: 'PUT', body: { name } });
+) =>
+  apiRequest(`${base(entityId, basePath)}/${encodeURIComponent(String(id))}`, {
+    method: 'PUT',
+    body: { name },
+  });
 
-export const deleteFile = (entityId: string | number, id: number, basePath?: string) =>
-  apiRequest(`${base(entityId, basePath)}/${id}`, { method: 'DELETE' });
+export const deleteFile = (
+  entityId: string | number,
+  id: number | string,
+  basePath?: string,
+) =>
+  apiRequest(`${base(entityId, basePath)}/${encodeURIComponent(String(id))}`, {
+    method: 'DELETE',
+  });
 
 export async function fetchAttachmentBlob(
   entityId: string | number,
