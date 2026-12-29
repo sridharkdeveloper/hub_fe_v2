@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   ACCEPTED,
   MAX_FILES,
@@ -23,6 +23,7 @@ interface Props {
   canDelete?: boolean;
   basePath?: string;
   allowRenameReplace?: boolean;
+  compactMobile?: boolean;
 }
 
 function getFileTypeMeta(fileName: string, mimeType: string): {
@@ -77,6 +78,7 @@ export function AttachmentsPanel({
   canDelete,
   basePath,
   allowRenameReplace = true,
+  compactMobile = false,
 }: Props) {
   const { showToast } = useToast();
   const canDeleteFiles = canDelete ?? canEdit;
@@ -90,6 +92,8 @@ export function AttachmentsPanel({
   const [renameValue, setRenameValue] = useState('');
   const [renameError, setRenameError] = useState('');
   const [previewTarget, setPreviewTarget] = useState<PreviewTarget | null>(null);
+  const [openMenuFileId, setOpenMenuFileId] = useState<number | null>(null);
+  const openMenuRef = useRef<HTMLDivElement | null>(null);
 
   const run = useCallback(
     async (action?: () => Promise<unknown>, successMessage?: string) => {
@@ -119,8 +123,31 @@ export function AttachmentsPanel({
     setIsDeleting(false);
     setRenameTarget(null);
     setPreviewTarget(null);
+    setOpenMenuFileId(null);
     run();
   }, [run]);
+
+  useEffect(() => {
+    if (openMenuFileId === null) return;
+    const handlePointerDown = (event: MouseEvent | TouchEvent) => {
+      if (openMenuRef.current && !openMenuRef.current.contains(event.target as Node)) {
+        setOpenMenuFileId(null);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpenMenuFileId(null);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('touchstart', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('touchstart', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [openMenuFileId]);
 
   useEffect(() => {
     if (!deleteTarget && !renameTarget) return;
@@ -193,22 +220,38 @@ export function AttachmentsPanel({
   };
 
   return (
-    <section className="rounded-[1rem] bg-[var(--surface)] border border-[var(--border)] shadow-[var(--shadow-card)] p-4 sm:p-5 flex flex-col gap-4 min-w-0">
+    <section
+      className={`rounded-[1rem] bg-[var(--surface)] border border-[var(--border)] shadow-[var(--shadow-card)] flex flex-col min-w-0 ${
+        compactMobile ? 'p-3.5 md:p-5 gap-3 md:gap-4' : 'p-4 sm:p-5 gap-4'
+      }`}
+    >
       <div className="flex items-center justify-between gap-3 flex-wrap min-w-0">
-        <div className="flex items-center gap-3 min-w-0">
+        <div className={`flex items-center min-w-0 ${compactMobile ? 'gap-2 md:gap-3' : 'gap-3'}`}>
           <span
             aria-hidden="true"
-            className="w-9 h-9 rounded-[0.625rem] inline-flex items-center justify-center shrink-0"
+            className={`rounded-[0.625rem] inline-flex items-center justify-center shrink-0 ${
+              compactMobile ? 'w-7 h-7 md:w-9 md:h-9' : 'w-9 h-9'
+            }`}
             style={{
               backgroundColor: 'color-mix(in srgb, var(--tone-violet) 16%, transparent)',
               border: '1px solid color-mix(in srgb, var(--tone-violet) 32%, transparent)',
               color: 'var(--tone-violet)',
             }}
           >
-            <span className="material-symbols-outlined text-[1.1875rem]">attach_file</span>
+            <span
+              className={`material-symbols-outlined ${
+                compactMobile ? 'text-[1rem] md:text-[1.1875rem]' : 'text-[1.1875rem]'
+              }`}
+            >
+              attach_file
+            </span>
           </span>
           <div className="flex items-center gap-2 min-w-0 flex-wrap">
-            <h2 className="font-headline text-[1rem] font-bold text-[var(--text)]">
+            <h2
+              className={`font-headline font-bold text-[var(--text)] ${
+                compactMobile ? 'text-[0.9375rem] md:text-[1rem]' : 'text-[1rem]'
+              }`}
+            >
               Attachments
             </h2>
             <span
@@ -288,15 +331,20 @@ export function AttachmentsPanel({
         <ul className="flex flex-col gap-2">
           {files.map((f) => {
             const meta = getFileTypeMeta(f.name, f.type);
+            const isMenuOpen = openMenuFileId === f.id;
             return (
               <li
                 key={f.id}
-                className="flex items-center justify-between gap-3 rounded-[0.75rem] bg-[var(--surface-subtle)] border border-[var(--border)] hover:border-[var(--border-strong)] px-3 py-2.5 transition-colors min-w-0"
+                className={`flex items-center justify-between rounded-[0.75rem] bg-[var(--surface-subtle)] border border-[var(--border)] hover:border-[var(--border-strong)] transition-colors min-w-0 ${
+                  compactMobile ? 'gap-2 md:gap-3 px-2.5 py-2 md:px-3 md:py-2.5' : 'gap-3 px-3 py-2.5'
+                }`}
               >
-                <div className="flex items-center gap-3 min-w-0 flex-1">
+                <div className={`flex items-center min-w-0 flex-1 ${compactMobile ? 'gap-2.5 md:gap-3' : 'gap-3'}`}>
                   <span
                     aria-hidden="true"
-                    className="w-9 h-9 rounded-[0.5rem] inline-flex items-center justify-center shrink-0"
+                    className={`rounded-[0.5rem] inline-flex items-center justify-center shrink-0 ${
+                      compactMobile ? 'w-8 h-8 md:w-9 md:h-9' : 'w-9 h-9'
+                    }`}
                     style={{
                       backgroundColor: `color-mix(in srgb, ${meta.color} 15%, transparent)`,
                       border: `1px solid color-mix(in srgb, ${meta.color} 30%, transparent)`,
@@ -307,7 +355,11 @@ export function AttachmentsPanel({
                   </span>
                   <div className="flex flex-col min-w-0">
                     <span
-                      className="text-[0.875rem] font-semibold text-[var(--text)] truncate"
+                      className={`text-[0.875rem] font-semibold text-[var(--text)] ${
+                        compactMobile
+                          ? 'line-clamp-2 break-words [overflow-wrap:anywhere] leading-snug md:line-clamp-none md:truncate md:leading-normal'
+                          : 'truncate'
+                      }`}
                       title={f.name}
                     >
                       {f.name}
@@ -318,7 +370,144 @@ export function AttachmentsPanel({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1.5 shrink-0">
+                {/* Mobile compact actions (< 768px): View + More menu */}
+                {compactMobile && (
+                  <div className="flex md:hidden items-center gap-0.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      title="Preview file"
+                      aria-label={`Preview ${f.name}`}
+                      onClick={() =>
+                        setPreviewTarget({
+                          name: f.name,
+                          type: f.type,
+                          sizeBytes: f.sizeBytes,
+                          loadBlob: (signal) => fetchAttachmentBlob(ideaId, f.id, signal, basePath),
+                          onDownload: () => downloadFile(ideaId, f, basePath),
+                        })
+                      }
+                      className="w-11 h-11 inline-flex items-center justify-center rounded-[0.625rem] border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--tone-cyan)] hover:border-[var(--tone-cyan)] transition-colors cursor-pointer disabled:opacity-50 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/40 shrink-0"
+                    >
+                      <span aria-hidden="true" className="material-symbols-outlined text-[1.125rem]">
+                        visibility
+                      </span>
+                    </button>
+
+                    <div
+                      ref={isMenuOpen ? openMenuRef : undefined}
+                      className="relative shrink-0"
+                    >
+                      <button
+                        type="button"
+                        disabled={busy || isDeleting}
+                        aria-haspopup="menu"
+                        aria-expanded={isMenuOpen}
+                        aria-label={`More actions for ${f.name}`}
+                        onClick={() => setOpenMenuFileId(isMenuOpen ? null : f.id)}
+                        className="w-11 h-11 inline-flex items-center justify-center rounded-[0.625rem] border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] transition-colors cursor-pointer disabled:opacity-50 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/40 shrink-0"
+                      >
+                        <span aria-hidden="true" className="material-symbols-outlined text-[1.1875rem]">
+                          more_vert
+                        </span>
+                      </button>
+
+                      {isMenuOpen && (
+                        <div
+                          role="menu"
+                          aria-label={`Actions for ${f.name}`}
+                          className="absolute right-0 top-[calc(100%+0.375rem)] z-40 min-w-[10.5rem] rounded-[0.75rem] bg-[var(--surface)] border border-[var(--border)] shadow-[0_14px_32px_-8px_rgba(15,23,42,0.35)] p-1.5 flex flex-col gap-0.5"
+                        >
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={busy}
+                            onClick={() => {
+                              setOpenMenuFileId(null);
+                              run(() => downloadFile(ideaId, f, basePath));
+                            }}
+                            className="w-full min-h-[2.75rem] px-3 rounded-[0.5rem] inline-flex items-center gap-2.5 text-[0.875rem] font-medium text-[var(--text)] hover:bg-[var(--surface-hover)] text-left cursor-pointer disabled:opacity-50"
+                          >
+                            <span aria-hidden="true" className="material-symbols-outlined text-[1.125rem] text-[var(--tone-teal)]">
+                              download
+                            </span>
+                            <span>Download</span>
+                          </button>
+
+                          {canEdit && allowRenameReplace && (
+                            <>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                disabled={busy || isDeleting}
+                                onClick={() => {
+                                  setOpenMenuFileId(null);
+                                  setRenameTarget(f);
+                                  setRenameValue(f.name);
+                                  setRenameError('');
+                                }}
+                                className="w-full min-h-[2.75rem] px-3 rounded-[0.5rem] inline-flex items-center gap-2.5 text-[0.875rem] font-medium text-[var(--text)] hover:bg-[var(--surface-hover)] text-left cursor-pointer disabled:opacity-50"
+                              >
+                                <span aria-hidden="true" className="material-symbols-outlined text-[1.125rem] text-[var(--tone-blue)]">
+                                  edit
+                                </span>
+                                <span>Rename</span>
+                              </button>
+
+                              <label
+                                role="menuitem"
+                                className={`w-full min-h-[2.75rem] px-3 rounded-[0.5rem] inline-flex items-center gap-2.5 text-[0.875rem] font-medium text-[var(--text)] hover:bg-[var(--surface-hover)] text-left cursor-pointer ${
+                                  busy || isDeleting ? 'opacity-50 pointer-events-none' : ''
+                                }`}
+                              >
+                                <span aria-hidden="true" className="material-symbols-outlined text-[1.125rem] text-[var(--tone-violet)]">
+                                  swap_horiz
+                                </span>
+                                <span>Replace</span>
+                                <input
+                                  type="file"
+                                  hidden
+                                  accept={ACCEPTED}
+                                  disabled={busy || isDeleting}
+                                  onChange={(e) => {
+                                    setOpenMenuFileId(null);
+                                    pick(
+                                      e,
+                                      (file) => replaceFile(ideaId, f.id, file, basePath),
+                                      (file) => `Replaced with "${file.name}"`,
+                                    );
+                                  }}
+                                />
+                              </label>
+                            </>
+                          )}
+
+                          {canDeleteFiles && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              disabled={busy || isDeleting}
+                              onClick={() => {
+                                setOpenMenuFileId(null);
+                                setDeleteError('');
+                                setDeleteTarget(f);
+                              }}
+                              className="w-full min-h-[2.75rem] px-3 rounded-[0.5rem] inline-flex items-center gap-2.5 text-[0.875rem] font-medium text-[var(--danger-text)] hover:bg-[var(--danger-bg)] text-left cursor-pointer disabled:opacity-50"
+                            >
+                              <span aria-hidden="true" className="material-symbols-outlined text-[1.125rem]">
+                                delete
+                              </span>
+                              <span>Delete</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Desktop / Tablet actions (768px+ when compactMobile, always when not compactMobile) */}
+                <div className={`${compactMobile ? 'hidden md:flex' : 'flex'} items-center gap-1.5 shrink-0`}>
                   <button
                     type="button"
                     disabled={busy}
@@ -425,9 +614,11 @@ export function AttachmentsPanel({
 
       {canEdit && files.length < MAX_FILES && (
         <label
-          className={`w-full rounded-[0.75rem] border-2 border-dashed border-[var(--border-strong)] bg-[var(--surface-subtle)] hover:border-[var(--tone-violet)] hover:bg-[color-mix(in_srgb,var(--tone-violet)_8%,var(--surface-subtle))] px-4 py-3.5 flex items-center justify-center gap-2 text-[0.875rem] font-semibold text-[var(--text)] transition-colors cursor-pointer ${
-            busy ? 'opacity-55 pointer-events-none' : ''
-          }`}
+          className={`w-full rounded-[0.75rem] border-dashed border-[var(--border-strong)] bg-[var(--surface-subtle)] hover:border-[var(--tone-violet)] hover:bg-[color-mix(in_srgb,var(--tone-violet)_8%,var(--surface-subtle))] flex items-center justify-center gap-2 text-[0.875rem] font-semibold text-[var(--text)] transition-colors cursor-pointer ${
+            compactMobile
+              ? 'border md:border-2 min-h-[2.75rem] px-3 py-2 md:px-4 md:py-3.5'
+              : 'border-2 px-4 py-3.5'
+          } ${busy ? 'opacity-55 pointer-events-none' : ''}`}
         >
           <span
             aria-hidden="true"
@@ -437,7 +628,11 @@ export function AttachmentsPanel({
             upload_file
           </span>
           <span>Add file</span>
-          <span className="hidden sm:inline text-[0.75rem] font-normal text-[var(--text-muted)]">
+          <span
+            className={`${
+              compactMobile ? 'hidden md:inline' : 'hidden sm:inline'
+            } text-[0.75rem] font-normal text-[var(--text-muted)]`}
+          >
             (up to 10 MB · {MAX_FILES - files.length} slot{MAX_FILES - files.length === 1 ? '' : 's'} left)
           </span>
           <input
