@@ -258,7 +258,7 @@ export function ProjectsView({
   const hasSelection = Boolean(selectedProject);
 
   return (
-    <div className="space-y-3 lg:space-y-4 min-w-0">
+    <div className="space-y-3 lg:space-y-4 min-w-0 pb-24 md:pb-0">
       {/* Mobile Header */}
       <PageHeader
         icon="rocket_launch"

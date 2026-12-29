@@ -192,57 +192,125 @@ export function StageStepper({ stages, currentStageId }: StageStepperProps) {
     stages.findIndex((s) => s.id === currentStageId),
   );
 
-  return (
-    <div className="w-full overflow-x-auto no-scrollbar pb-1">
-      <ol className="flex items-center min-w-[640px] gap-1">
-        {stages.map((stage, idx) => {
-          const isCompleted = idx < currentIdx;
-          const isCurrent = idx === currentIdx;
+  const activeStage = stages[currentIdx];
 
-          return (
-            <li key={stage.id} className="flex-1 flex items-center min-w-0">
-              <div
-                className={`flex items-center gap-1.5 px-2 py-1.5 rounded-lg border min-w-0 w-full transition-colors ${
-                  isCurrent
-                    ? 'bg-brand-tint border-brand/50 text-brand-tint-ink'
-                    : isCompleted
-                    ? 'bg-done-bg border-done-border text-done-ink'
-                    : 'bg-surface-subtle border-line text-ink-muted'
-                }`}
-                title={`Stage ${idx + 1}: ${stage.id}`}
-              >
-                <span
-                  className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-headline font-bold tabular-nums shrink-0 ${
-                    isCurrent
-                      ? 'bg-brand text-brand-on'
-                      : isCompleted
-                      ? 'bg-done-ink text-surface'
-                      : 'bg-surface text-ink-muted border border-line'
-                  }`}
+  return (
+    <>
+      <div className="md:hidden space-y-2.5">
+        <div className="w-full overflow-x-auto no-scrollbar pb-0.5">
+          <ol className="flex items-center min-w-[360px] w-full">
+            {stages.map((stage, idx) => {
+              const isCompleted = idx < currentIdx;
+              const isCurrent = idx === currentIdx;
+
+              return (
+                <li
+                  key={stage.id}
+                  aria-current={isCurrent ? 'step' : undefined}
+                  className="flex items-center flex-1 last:flex-none min-w-0"
                 >
-                  {isCompleted ? (
-                    <span className="material-symbols-outlined text-[13px]" aria-hidden="true">
-                      check
-                    </span>
-                  ) : (
-                    idx + 1
+                  <div
+                    title={`Stage ${idx + 1}: ${stage.id}`}
+                    className={`w-9 h-9 rounded-full flex items-center justify-center text-[13px] font-headline font-bold tabular-nums border transition-colors shrink-0 ${
+                      isCurrent
+                        ? 'bg-brand text-brand-on border-brand ring-2 ring-brand/30 shadow-xs'
+                        : isCompleted
+                        ? 'bg-done-bg text-done-ink border-done-border'
+                        : 'bg-surface-subtle text-ink-muted border-line'
+                    }`}
+                  >
+                    {isCompleted ? (
+                      <span className="material-symbols-outlined text-[17px]" aria-hidden="true">
+                        check
+                      </span>
+                    ) : (
+                      idx + 1
+                    )}
+                  </div>
+                  {idx < stages.length - 1 && (
+                    <div
+                      className={`flex-1 min-w-[8px] h-[2px] mx-1 rounded-full ${
+                        isCompleted ? 'bg-done-dot' : 'bg-line'
+                      }`}
+                      aria-hidden="true"
+                    />
                   )}
-                </span>
-                <span className="font-label text-[11px] font-semibold truncate">{stage.id}</span>
-              </div>
-              {idx < stages.length - 1 && (
+                </li>
+              );
+            })}
+          </ol>
+        </div>
+
+        <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-surface-subtle border border-line min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-brand-tint text-brand-tint-ink font-label text-[11px] font-bold tabular-nums shrink-0">
+              {currentIdx + 1}/{stages.length}
+            </span>
+            <span className="font-label text-[14px] leading-[1.4] font-semibold text-ink truncate">
+              {activeStage ? activeStage.id : currentStageId}
+            </span>
+          </div>
+          <span className="font-label text-[12px] text-ink-muted shrink-0">
+            {currentIdx === 0
+              ? 'Start'
+              : currentIdx === stages.length - 1
+              ? 'Final stage'
+              : 'Current'}
+          </span>
+        </div>
+      </div>
+
+      <div className="hidden md:block w-full overflow-x-auto no-scrollbar pb-1">
+        <ol className="flex items-center min-w-[640px] gap-1">
+          {stages.map((stage, idx) => {
+            const isCompleted = idx < currentIdx;
+            const isCurrent = idx === currentIdx;
+
+            return (
+              <li key={stage.id} className="flex-1 flex items-center min-w-0">
                 <div
-                  className={`w-2 h-[2px] shrink-0 ${
-                    isCompleted ? 'bg-done-dot' : 'bg-line'
+                  className={`flex items-center gap-1.5 px-2 py-1.5 rounded-lg border min-w-0 w-full transition-colors ${
+                    isCurrent
+                      ? 'bg-brand-tint border-brand/50 text-brand-tint-ink'
+                      : isCompleted
+                      ? 'bg-done-bg border-done-border text-done-ink'
+                      : 'bg-surface-subtle border-line text-ink-muted'
                   }`}
-                  aria-hidden="true"
-                />
-              )}
-            </li>
-          );
-        })}
-      </ol>
-    </div>
+                  title={`Stage ${idx + 1}: ${stage.id}`}
+                >
+                  <span
+                    className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-headline font-bold tabular-nums shrink-0 ${
+                      isCurrent
+                        ? 'bg-brand text-brand-on'
+                        : isCompleted
+                        ? 'bg-done-ink text-surface'
+                        : 'bg-surface text-ink-muted border border-line'
+                    }`}
+                  >
+                    {isCompleted ? (
+                      <span className="material-symbols-outlined text-[13px]" aria-hidden="true">
+                        check
+                      </span>
+                    ) : (
+                      idx + 1
+                    )}
+                  </span>
+                  <span className="font-label text-[11px] font-semibold truncate">{stage.id}</span>
+                </div>
+                {idx < stages.length - 1 && (
+                  <div
+                    className={`w-2 h-[2px] shrink-0 ${
+                      isCompleted ? 'bg-done-dot' : 'bg-line'
+                    }`}
+                    aria-hidden="true"
+                  />
+                )}
+              </li>
+            );
+          })}
+        </ol>
+      </div>
+    </>
   );
 }
 

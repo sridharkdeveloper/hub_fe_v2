@@ -115,22 +115,22 @@ export function AppHeader({
   return (
     <>
       <header className="sticky top-0 lg:static z-30 w-full shrink-0 bg-surface border-b border-line pt-[env(safe-area-inset-top)]">
-        <div className="mx-auto w-full max-w-[112.5rem] px-4 sm:px-6 lg:px-8 xl:px-10">
-          <div className="h-[3.75rem] flex items-center justify-between gap-3 min-w-0">
-            <div className="flex items-center gap-2 min-w-0">
+        <div className="mx-auto w-full max-w-[112.5rem] px-3 sm:px-6 lg:px-8 xl:px-10">
+          <div className="h-[3.75rem] flex items-center justify-between gap-2 md:gap-3 min-w-0">
+            <div className="flex items-center gap-1.5 md:gap-2 min-w-0">
               {logo && !logoFailed ? (
                 <img
                   src={logo}
                   alt=""
                   referrerPolicy="no-referrer"
                   onError={() => setLogoFailed(true)}
-                  className="h-8 w-8 rounded-lg border border-line bg-surface dark:bg-surface-elevated object-contain p-0.5 shrink-0"
+                  className="h-7 w-7 md:h-8 md:w-8 rounded-lg border border-line bg-surface dark:bg-surface-elevated object-contain p-0.5 shrink-0"
                 />
               ) : (
-                <span className="material-symbols-outlined text-brand-ink text-[1.5rem] shrink-0">hub</span>
+                <span className="material-symbols-outlined text-brand-ink text-[1.375rem] md:text-[1.5rem] shrink-0">hub</span>
               )}
-              <span className="font-headline font-extrabold text-[1rem] text-ink truncate">{settings.hubName}</span>
-              <span className="px-2 py-0.5 rounded-full bg-brand-tint text-brand-tint-ink text-[0.6875rem] font-semibold border border-brand/30 shrink-0">
+              <span className="font-headline font-extrabold text-[0.9375rem] md:text-[1rem] text-ink truncate">{settings.hubName}</span>
+              <span className="px-1.5 md:px-2 py-0.5 rounded-full bg-brand-tint text-brand-tint-ink text-[0.6875rem] font-semibold border border-brand/30 shrink-0">
                 {session.role}
               </span>
             </div>

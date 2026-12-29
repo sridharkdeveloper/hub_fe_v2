@@ -1008,7 +1008,7 @@ export default function App() {
         ref={mainScrollRef}
         className="app-main flex-1 w-full min-w-0 lg:min-h-0 lg:overflow-y-auto"
       >
-        <div className="mx-auto w-full max-w-[112.5rem] min-w-0 px-4 py-4 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-6 sm:py-6 lg:px-8 lg:py-7 xl:px-10 flex flex-col gap-4 sm:gap-6">
+        <div className="mx-auto w-full max-w-[112.5rem] min-w-0 px-4 py-4 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-6 sm:py-6 sm:pb-[calc(6rem+env(safe-area-inset-bottom))] md:pb-6 lg:px-8 lg:py-7 xl:px-10 flex flex-col gap-4 sm:gap-6">
         {activeNav === 'overview' && (
           <OverviewView
             projects={appState.projects}

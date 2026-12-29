@@ -91,8 +91,8 @@ export function ScrollToTopButton({
   };
 
   const mobileBottomClass = hasMobileFab
-    ? 'bottom-[calc(5.25rem+env(safe-area-inset-bottom))]'
-    : 'bottom-[calc(1rem+env(safe-area-inset-bottom))]';
+    ? 'bottom-[calc(5.5rem+env(safe-area-inset-bottom))] right-[1.375rem] min-[480px]:right-4'
+    : 'bottom-[calc(1rem+env(safe-area-inset-bottom))] right-4';
 
   return (
     <button
@@ -102,7 +102,7 @@ export function ScrollToTopButton({
       aria-hidden={!isVisible}
       tabIndex={isVisible ? 0 : -1}
       title="Scroll to top"
-      className={`fixed right-4 ${mobileBottomClass} lg:right-6 lg:bottom-6 z-30 h-11 w-11 rounded-full bg-surface-elevated text-ink border border-line-strong shadow-md hover:border-brand hover:bg-brand-tint hover:text-brand-ink active:scale-95 flex items-center justify-center transition-all duration-150 ${
+      className={`fixed ${mobileBottomClass} lg:right-6 lg:bottom-6 z-30 h-11 w-11 rounded-full bg-surface-elevated text-ink border border-line-strong shadow-md hover:border-brand hover:bg-brand-tint hover:text-brand-ink active:scale-95 flex items-center justify-center transition-all duration-150 ${
         isVisible
           ? 'opacity-100 translate-y-0 pointer-events-auto'
           : 'opacity-0 translate-y-2 pointer-events-none'

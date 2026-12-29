@@ -119,7 +119,7 @@ export function ProjectCard({
         <h3 className="font-headline text-title-md text-ink line-clamp-2">
           {project.name}
         </h3>
-        <p className="font-body text-body-sm text-ink-muted line-clamp-2">
+        <p className="font-body text-[14px] leading-[1.48] md:text-body-sm text-ink-muted line-clamp-2">
           {project.description}
         </p>
 
