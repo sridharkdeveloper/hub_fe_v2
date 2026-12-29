@@ -130,7 +130,7 @@ export function AiHubWorkspace({
     // Project edits persist in workspaceService
   };
 
-  const handleIdeaSaved = (saved: IdeaItem) => {
+  const handleIdeaSaved = (saved: IdeaItem, meta?: { failedUploads?: string[] }) => {
     const isUpdate = Boolean(editingIdea);
     setIdeas((prev) => {
       const exists = prev.some((i) => String(i.id) === String(saved.id));
@@ -152,7 +152,15 @@ export function AiHubWorkspace({
     });
     refreshIdeasList();
     setIdeaDetailRefreshToken((prev) => prev + 1);
-    showToast(isUpdate ? 'Idea updated' : 'Idea saved');
+    const failedCount = meta?.failedUploads?.length ?? 0;
+    if (failedCount > 0) {
+      showToast(
+        `Idea saved, but ${failedCount} file${failedCount === 1 ? '' : 's'} failed to upload. Add them from the idea page.`,
+        { tone: 'error', durationMs: 6500 },
+      );
+    } else {
+      showToast(isUpdate ? 'Idea updated' : 'Idea saved');
+    }
   };
 
   const handleIdeaUpdated = useCallback((updated: IdeaItem) => {
@@ -322,9 +330,9 @@ export function AiHubWorkspace({
           setEditingIdea(null);
           setIdeaModalInitialError(undefined);
         }}
-        onSaved={(saved) => {
+        onSaved={(saved, meta) => {
           setIdeaModalInitialError(undefined);
-          handleIdeaSaved(saved);
+          handleIdeaSaved(saved, meta);
         }}
         onViewIdea={handleViewIdea}
       />

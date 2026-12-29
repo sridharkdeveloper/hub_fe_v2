@@ -1,5 +1,5 @@
 import { PageHeader } from './PageHeader';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { DEFAULT_HUB_SETTINGS } from '../data/seedData';
 import {
   DirectoryEmployee,
@@ -16,6 +16,7 @@ import {
 } from '../utils/workflow';
 import { Avatar, EmptyState, StatusChip } from './DesignPrimitives';
 import { EmployeeOrgTree } from './EmployeeOrgTree';
+import { ConfirmDialogModal } from './DialogModals';
 
 interface EmployeeDirectoryViewProps {
   projects: Project[];
@@ -48,8 +49,10 @@ export function EmployeeDirectoryView({
   const [roleFilter, setRoleFilter] = useState<'all' | 'captains' | 'unassigned' | 'overloaded'>('all');
   const [viewMode, setViewMode] = useState<'list' | 'tree'>('list');
   const [addEmpOpen, setAddEmpOpen] = useState(false);
+  const [confirmDiscardAddOpen, setConfirmDiscardAddOpen] = useState(false);
 
   const [assignEmployee, setAssignEmployee] = useState<DirectoryEmployee | null>(null);
+  const [confirmDiscardAssignOpen, setConfirmDiscardAssignOpen] = useState(false);
 
   useEffect(() => {
     if (!resetSignal) return;
@@ -57,7 +60,9 @@ export function EmployeeDirectoryView({
     setRoleFilter('all');
     setViewMode('list');
     setAddEmpOpen(false);
+    setConfirmDiscardAddOpen(false);
     setAssignEmployee(null);
+    setConfirmDiscardAssignOpen(false);
   }, [resetSignal]);
   const [targetProjectId, setTargetProjectId] = useState('');
   const [assignAsCaptain, setAssignAsCaptain] = useState(false);
@@ -135,6 +140,70 @@ export function EmployeeDirectoryView({
     (emp) => (projectAssignmentsByEmail.get(emp.email.toLowerCase())?.length ?? 0) === 0,
   ).length;
 
+  const isAddEmpDirty = Boolean(
+    newName.trim() ||
+      newRole.trim() ||
+      newEmail.trim() ||
+      newDept.trim() ||
+      newTeam !== 'Ping Me',
+  );
+
+  const defaultAssignProjectId = activeProjects[0]?.id || '';
+  const isAssignDirty = Boolean(
+    assignEmployee &&
+      (targetProjectId !== defaultAssignProjectId || assignAsCaptain),
+  );
+
+  const resetAddEmpForm = useCallback(() => {
+    setNewName('');
+    setNewRole('');
+    setNewEmail('');
+    setNewDept('');
+    setNewTeam('Ping Me');
+    setEmailError(null);
+  }, []);
+
+  const requestCloseAddEmp = useCallback(() => {
+    if (isAddEmpDirty) setConfirmDiscardAddOpen(true);
+    else setAddEmpOpen(false);
+  }, [isAddEmpDirty]);
+
+  const requestCloseAssign = useCallback(() => {
+    if (isAssignDirty) setConfirmDiscardAssignOpen(true);
+    else {
+      setAssignEmployee(null);
+      setAssignAsCaptain(false);
+    }
+  }, [isAssignDirty]);
+
+  useEffect(() => {
+    if (!(addEmpOpen && isAddEmpDirty) && !(assignEmployee && isAssignDirty)) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [addEmpOpen, isAddEmpDirty, assignEmployee, isAssignDirty]);
+
+  useEffect(() => {
+    if (!addEmpOpen || confirmDiscardAddOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') requestCloseAddEmp();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [addEmpOpen, confirmDiscardAddOpen, requestCloseAddEmp]);
+
+  useEffect(() => {
+    if (!assignEmployee || confirmDiscardAssignOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') requestCloseAssign();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [assignEmployee, confirmDiscardAssignOpen, requestCloseAssign]);
+
   const handleCreateEmployee = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newName.trim() || !newRole.trim()) return;
@@ -151,11 +220,8 @@ export function EmployeeDirectoryView({
       department: newDept.trim() || 'AI Innovation',
       functionalTeam: newTeam,
     });
-    setNewName('');
-    setNewRole('');
-    setNewEmail('');
-    setNewDept('');
-    setNewTeam('Ping Me');
+    resetAddEmpForm();
+    setConfirmDiscardAddOpen(false);
     setAddEmpOpen(false);
   };
 
@@ -178,6 +244,7 @@ export function EmployeeDirectoryView({
       employee: assignEmployee,
       makeCaptain: assignAsCaptain,
     });
+    setConfirmDiscardAssignOpen(false);
     setAssignEmployee(null);
     setAssignAsCaptain(false);
   };
@@ -450,21 +517,21 @@ export function EmployeeDirectoryView({
           aria-modal="true"
           aria-labelledby="addEmpModalTitle"
           className="fixed inset-0 z-50 bg-backdrop backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setAddEmpOpen(false)}
+          onClick={requestCloseAddEmp}
         >
           <div
-            className="pm-modal-surface rounded-xl w-full max-w-md p-6 space-y-5"
+            className="pm-modal-surface rounded-xl w-full max-w-md p-6 space-y-5 max-h-[90dvh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <h2 id="addEmpModalTitle" className="font-headline text-headline-md text-ink">
                 Add Employee to Directory
               </h2>
               <button
                 type="button"
-                onClick={() => setAddEmpOpen(false)}
+                onClick={requestCloseAddEmp}
                 aria-label="Close add employee modal"
-                className="p-1.5 rounded-lg text-ink-muted hover:text-ink hover:bg-surface-subtle transition-colors"
+                className="inline-flex items-center justify-center min-h-[2.75rem] min-w-[2.75rem] p-1.5 rounded-lg text-ink-muted hover:text-ink hover:bg-surface-subtle transition-colors shrink-0"
               >
                 <span className="material-symbols-outlined text-headline-md">close</span>
               </button>
@@ -554,7 +621,7 @@ export function EmployeeDirectoryView({
               <div className="flex items-center justify-end gap-3 pt-2">
                 <button
                   type="button"
-                  onClick={() => setAddEmpOpen(false)}
+                  onClick={requestCloseAddEmp}
                   className="px-4 py-2 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-label-md transition-colors"
                 >
                   Cancel
@@ -578,26 +645,26 @@ export function EmployeeDirectoryView({
           aria-modal="true"
           aria-labelledby="assignProjModalTitle"
           className="fixed inset-0 z-50 bg-backdrop backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setAssignEmployee(null)}
+          onClick={requestCloseAssign}
         >
           <div
-            className="pm-modal-surface rounded-xl w-full max-w-md p-6 space-y-4"
+            className="pm-modal-surface rounded-xl w-full max-w-md p-6 space-y-4 max-h-[90dvh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between">
-              <div>
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
                 <h2 id="assignProjModalTitle" className="font-headline text-headline-md text-ink">
                   Assign to Project
                 </h2>
-                <p className="font-body text-body-sm text-ink-muted">
+                <p className="font-body text-body-sm text-ink-muted truncate">
                   {assignEmployee.name} · {assignEmployee.functionalTeam}
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setAssignEmployee(null)}
+                onClick={requestCloseAssign}
                 aria-label="Close assign modal"
-                className="p-1.5 rounded-lg text-ink-muted hover:text-ink hover:bg-surface-subtle transition-colors"
+                className="inline-flex items-center justify-center min-h-[2.75rem] min-w-[2.75rem] p-1.5 rounded-lg text-ink-muted hover:text-ink hover:bg-surface-subtle transition-colors shrink-0"
               >
                 <span className="material-symbols-outlined text-headline-md">close</span>
               </button>
@@ -646,7 +713,7 @@ export function EmployeeDirectoryView({
               <div className="flex items-center justify-end gap-3 pt-2">
                 <button
                   type="button"
-                  onClick={() => setAssignEmployee(null)}
+                  onClick={requestCloseAssign}
                   className="px-4 py-2 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-label-md transition-colors"
                 >
                   Cancel
@@ -662,6 +729,34 @@ export function EmployeeDirectoryView({
           </div>
         </div>
       )}
+
+      <ConfirmDialogModal
+        isOpen={confirmDiscardAddOpen}
+        title="Discard new employee?"
+        message="You have unsaved employee details. Closing now will discard them."
+        confirmLabel="Discard"
+        cancelLabel="Keep Editing"
+        onConfirm={() => {
+          resetAddEmpForm();
+          setConfirmDiscardAddOpen(false);
+          setAddEmpOpen(false);
+        }}
+        onCancel={() => setConfirmDiscardAddOpen(false)}
+      />
+
+      <ConfirmDialogModal
+        isOpen={confirmDiscardAssignOpen}
+        title="Discard assignment changes?"
+        message="You have unsaved assignment selections. Closing now will discard them."
+        confirmLabel="Discard"
+        cancelLabel="Keep Editing"
+        onConfirm={() => {
+          setConfirmDiscardAssignOpen(false);
+          setAssignEmployee(null);
+          setAssignAsCaptain(false);
+        }}
+        onCancel={() => setConfirmDiscardAssignOpen(false)}
+      />
     </div>
   );
 }

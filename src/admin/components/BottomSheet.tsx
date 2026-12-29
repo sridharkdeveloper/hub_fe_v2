@@ -10,6 +10,7 @@ interface BottomSheetProps {
   onSubmit: (e: React.FormEvent) => void;
   children: React.ReactNode;
   footer: React.ReactNode;
+  disableEscape?: boolean;
 }
 
 export function BottomSheet({
@@ -22,15 +23,16 @@ export function BottomSheet({
   onSubmit,
   children,
   footer,
+  disableEscape = false,
 }: BottomSheetProps) {
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || disableEscape) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, disableEscape, onClose]);
 
   if (!isOpen) return null;
 

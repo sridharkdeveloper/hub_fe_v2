@@ -17,6 +17,19 @@ import {
   getTodayISO,
 } from '../utils/workflow';
 import { BottomSheet } from './BottomSheet';
+import { ConfirmDialogModal } from './DialogModals';
+
+function useBeforeUnloadGuard(active: boolean) {
+  useEffect(() => {
+    if (!active) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [active]);
+}
 
 const STAGE_OWNERS: StageOwner[] = [
   'Spark Me',
@@ -64,12 +77,15 @@ export function ProjectModal({
   const [description, setDescription] = useState('');
   const [stage, setStage] = useState<StageId>(defaultStage);
   const [captainId, setCaptainId] = useState('');
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
 
   const activeEmployees = useMemo(
     () => employees.filter((e) => !e.isArchived).sort((a, b) => a.name.localeCompare(b.name)),
     [employees],
   );
   const activeCountMap = useMemo(() => getActiveProjectCountsByEmail(allProjects), [allProjects]);
+
+  const initialStage: StageId = defaultStage || stages[0]?.id || 'Initiation';
 
   useEffect(() => {
     if (!isOpen) return;
@@ -81,10 +97,22 @@ export function ProjectModal({
     } else {
       setName('');
       setDescription('');
-      setStage(defaultStage || stages[0]?.id || 'Initiation');
+      setStage(initialStage);
       setCaptainId('');
     }
-  }, [isOpen, editingProject, defaultStage, stages]);
+    setConfirmDiscardOpen(false);
+  }, [isOpen, editingProject, initialStage]);
+
+  const isDirty = editingProject
+    ? name !== editingProject.name || description !== editingProject.description
+    : Boolean(name.trim() || description.trim() || captainId || stage !== initialStage);
+
+  useBeforeUnloadGuard(isOpen && isDirty);
+
+  const requestClose = useCallback(() => {
+    if (isDirty) setConfirmDiscardOpen(true);
+    else onClose();
+  }, [isDirty, onClose]);
 
   const selectedCaptain = activeEmployees.find((e) => e.id === captainId);
   const selectedCaptainActiveCount = selectedCaptain
@@ -96,6 +124,7 @@ export function ProjectModal({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !description.trim()) return;
+    setConfirmDiscardOpen(false);
     onSave({
       editingId: editingProject ? editingProject.id : null,
       name: name.trim(),
@@ -106,18 +135,20 @@ export function ProjectModal({
   };
 
   return (
+    <>
     <BottomSheet
       isOpen={isOpen}
       titleId="projectModalTitle"
       title={editingProject ? 'Edit Project Details' : 'Create New Project'}
       maxWidthClass="lg:max-w-lg"
-      onClose={onClose}
+      onClose={requestClose}
+      disableEscape={confirmDiscardOpen}
       onSubmit={handleSubmit}
       footer={
         <>
           <button
             type="button"
-            onClick={onClose}
+            onClick={requestClose}
             className="min-h-[44px] flex-1 sm:flex-none lg:min-h-0 px-4 py-2.5 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-label-lg transition-colors"
           >
             Cancel
@@ -223,6 +254,19 @@ export function ProjectModal({
         </>
       )}
     </BottomSheet>
+    <ConfirmDialogModal
+      isOpen={confirmDiscardOpen}
+      title={editingProject ? 'Discard project edits?' : 'Discard new project?'}
+      message="You have unsaved changes. Closing now will discard them."
+      confirmLabel="Discard"
+      cancelLabel="Keep Editing"
+      onConfirm={() => {
+        setConfirmDiscardOpen(false);
+        onClose();
+      }}
+      onCancel={() => setConfirmDiscardOpen(false)}
+    />
+    </>
   );
 }
 
@@ -258,6 +302,7 @@ export function ProjectMemberModal({
   const [selectedProjectId, setSelectedProjectId] = useState(initialProjectId);
   const [selectedEmpId, setSelectedEmpId] = useState('');
   const [makeCaptain, setMakeCaptain] = useState(false);
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
 
   const activeProjects = useMemo(
     () => projects.filter((p) => !p.isArchived),
@@ -270,12 +315,28 @@ export function ProjectMemberModal({
     [employees],
   );
 
+  const defaultProjectId = initialProjectId || activeProjects[0]?.id || '';
+  const defaultEmpId = activeEmployees[0]?.id || '';
+
   useEffect(() => {
     if (!isOpen) return;
-    setSelectedProjectId(initialProjectId || activeProjects[0]?.id || '');
-    setSelectedEmpId(activeEmployees[0]?.id || '');
+    setSelectedProjectId(defaultProjectId);
+    setSelectedEmpId(defaultEmpId);
     setMakeCaptain(false);
-  }, [isOpen, initialProjectId, activeProjects, activeEmployees]);
+    setConfirmDiscardOpen(false);
+  }, [isOpen, defaultProjectId, defaultEmpId]);
+
+  const isDirty =
+    selectedProjectId !== defaultProjectId ||
+    selectedEmpId !== defaultEmpId ||
+    makeCaptain;
+
+  useBeforeUnloadGuard(isOpen && isDirty);
+
+  const requestClose = useCallback(() => {
+    if (isDirty) setConfirmDiscardOpen(true);
+    else onClose();
+  }, [isDirty, onClose]);
 
   const targetProject = activeProjects.find((p) => p.id === selectedProjectId);
   const selectedEmployee = activeEmployees.find((e) => e.id === selectedEmpId);
@@ -302,6 +363,7 @@ export function ProjectMemberModal({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedProjectId || !selectedEmployee || domainErr) return;
+    setConfirmDiscardOpen(false);
     onSave({
       projectId: selectedProjectId,
       employee: selectedEmployee,
@@ -310,19 +372,21 @@ export function ProjectMemberModal({
   };
 
   return (
+    <>
     <BottomSheet
       isOpen={isOpen}
       titleId="projectMemberModalTitle"
       title="Assign Team Member to Project"
       subtitle={targetProject ? targetProject.name : undefined}
       maxWidthClass="lg:max-w-md"
-      onClose={onClose}
+      onClose={requestClose}
+      disableEscape={confirmDiscardOpen}
       onSubmit={handleSubmit}
       footer={
         <>
           <button
             type="button"
-            onClick={onClose}
+            onClick={requestClose}
             className="min-h-[44px] flex-1 sm:flex-none lg:min-h-0 px-4 py-2.5 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-label-lg transition-colors"
           >
             Cancel
@@ -433,6 +497,19 @@ export function ProjectMemberModal({
         </span>
       </label>
     </BottomSheet>
+    <ConfirmDialogModal
+      isOpen={confirmDiscardOpen}
+      title="Discard assignment changes?"
+      message="You have unsaved team member selections. Closing now will discard them."
+      confirmLabel="Discard"
+      cancelLabel="Keep Editing"
+      onConfirm={() => {
+        setConfirmDiscardOpen(false);
+        onClose();
+      }}
+      onCancel={() => setConfirmDiscardOpen(false)}
+    />
+    </>
   );
 }
 
@@ -469,34 +546,52 @@ export function ReasonModal({
 }: ReasonModalProps) {
   const [reason, setReason] = useState('');
   const [targetStage, setTargetStage] = useState<StageId>(currentStageId || '');
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
+
+  const initialStage: StageId = currentStageId || stages?.[0]?.id || '';
 
   useEffect(() => {
     if (!isOpen) return;
     setReason('');
-    setTargetStage(currentStageId || stages?.[0]?.id || '');
-  }, [isOpen, currentStageId, stages]);
+    setTargetStage(initialStage);
+    setConfirmDiscardOpen(false);
+  }, [isOpen, initialStage]);
+
+  const isDirty = Boolean(
+    reason.trim() || (stages && stages.length > 0 && targetStage !== initialStage),
+  );
+
+  useBeforeUnloadGuard(isOpen && isDirty);
+
+  const requestClose = useCallback(() => {
+    if (isDirty) setConfirmDiscardOpen(true);
+    else onClose();
+  }, [isDirty, onClose]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!reason.trim()) return;
+    setConfirmDiscardOpen(false);
     onConfirm(reason.trim(), stages ? targetStage : undefined);
     onClose();
   };
 
   return (
+    <>
     <BottomSheet
       isOpen={isOpen}
       titleId="reasonModalTitle"
       title={title}
       subtitle={subtitle}
       maxWidthClass="lg:max-w-md"
-      onClose={onClose}
+      onClose={requestClose}
+      disableEscape={confirmDiscardOpen}
       onSubmit={handleSubmit}
       footer={
         <>
           <button
             type="button"
-            onClick={onClose}
+            onClick={requestClose}
             className="min-h-[44px] flex-1 sm:flex-none lg:min-h-0 px-4 py-2.5 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-label-lg transition-colors"
           >
             Cancel
@@ -551,6 +646,19 @@ export function ReasonModal({
         />
       </div>
     </BottomSheet>
+    <ConfirmDialogModal
+      isOpen={confirmDiscardOpen}
+      title="Discard entered reason?"
+      message="You have unsaved text in this form. Closing now will discard it."
+      confirmLabel="Discard"
+      cancelLabel="Keep Editing"
+      onConfirm={() => {
+        setConfirmDiscardOpen(false);
+        onClose();
+      }}
+      onCancel={() => setConfirmDiscardOpen(false)}
+    />
+    </>
   );
 }
 
@@ -567,37 +675,54 @@ interface OnHoldModalProps {
 
 export function OnHoldModal({ isOpen, projectName, onClose, onConfirm }: OnHoldModalProps) {
   const [reason, setReason] = useState('');
+  const [defaultResumeDate, setDefaultResumeDate] = useState(getTodayISO());
   const [resumeDate, setResumeDate] = useState(getTodayISO());
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
     setReason('');
     const d = new Date();
     d.setDate(d.getDate() + 7);
-    setResumeDate(d.toISOString().slice(0, 10));
+    const nextDate = d.toISOString().slice(0, 10);
+    setDefaultResumeDate(nextDate);
+    setResumeDate(nextDate);
+    setConfirmDiscardOpen(false);
   }, [isOpen]);
+
+  const isDirty = Boolean(reason.trim() || resumeDate !== defaultResumeDate);
+
+  useBeforeUnloadGuard(isOpen && isDirty);
+
+  const requestClose = useCallback(() => {
+    if (isDirty) setConfirmDiscardOpen(true);
+    else onClose();
+  }, [isDirty, onClose]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!reason.trim() || !resumeDate) return;
+    setConfirmDiscardOpen(false);
     onConfirm(reason.trim(), resumeDate);
     onClose();
   };
 
   return (
+    <>
     <BottomSheet
       isOpen={isOpen}
       titleId="onHoldModalTitle"
       title="Put Project On Hold"
       subtitle={`${projectName} · Pauses stage SLA timer immediately`}
       maxWidthClass="lg:max-w-md"
-      onClose={onClose}
+      onClose={requestClose}
+      disableEscape={confirmDiscardOpen}
       onSubmit={handleSubmit}
       footer={
         <>
           <button
             type="button"
-            onClick={onClose}
+            onClick={requestClose}
             className="min-h-[44px] flex-1 sm:flex-none lg:min-h-0 px-4 py-2.5 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-label-lg transition-colors"
           >
             Cancel
@@ -647,6 +772,19 @@ export function OnHoldModal({ isOpen, projectName, onClose, onConfirm }: OnHoldM
         />
       </div>
     </BottomSheet>
+    <ConfirmDialogModal
+      isOpen={confirmDiscardOpen}
+      title="Discard hold details?"
+      message="You have unsaved details for putting this project on hold. Closing now will discard them."
+      confirmLabel="Discard"
+      cancelLabel="Keep Editing"
+      onConfirm={() => {
+        setConfirmDiscardOpen(false);
+        onClose();
+      }}
+      onCancel={() => setConfirmDiscardOpen(false)}
+    />
+    </>
   );
 }
 
@@ -673,6 +811,7 @@ export function ApproveIdeaModal({
 }: ApproveIdeaModalProps) {
   const [mode, setMode] = useState<'submitter' | 'other'>('submitter');
   const [chosenEmpId, setChosenEmpId] = useState('');
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
 
   const activeEmployees = useMemo(
     () => employees.filter((e) => !e.isArchived).sort((a, b) => a.name.localeCompare(b.name)),
@@ -703,7 +842,17 @@ export function ApproveIdeaModal({
       activeEmployees.find((e) => e.email.toLowerCase() !== idea.proposerEmail.toLowerCase()) ||
       activeEmployees[0];
     setChosenEmpId(fallback?.id || '');
+    setConfirmDiscardOpen(false);
   }, [isOpen, idea, activeEmployees]);
+
+  const isDirty = mode !== 'submitter';
+
+  useBeforeUnloadGuard(isOpen && Boolean(idea) && isDirty);
+
+  const requestClose = useCallback(() => {
+    if (isDirty) setConfirmDiscardOpen(true);
+    else onClose();
+  }, [isDirty, onClose]);
 
   if (!idea) return null;
 
@@ -719,24 +868,27 @@ export function ApproveIdeaModal({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!chosenEmployee) return;
+    setConfirmDiscardOpen(false);
     onConfirm(idea, chosenEmployee);
     onClose();
   };
 
   return (
+    <>
     <BottomSheet
       isOpen={isOpen}
       titleId="approveIdeaModalTitle"
       title="Approve Idea & Create Project"
       subtitle={`Assign Project Captain for "${idea.title}"`}
       maxWidthClass="lg:max-w-lg"
-      onClose={onClose}
+      onClose={requestClose}
+      disableEscape={confirmDiscardOpen}
       onSubmit={handleSubmit}
       footer={
         <>
           <button
             type="button"
-            onClick={onClose}
+            onClick={requestClose}
             className="min-h-[44px] flex-1 sm:flex-none lg:min-h-0 px-4 py-2.5 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-label-lg transition-colors"
           >
             Cancel
@@ -842,6 +994,19 @@ export function ApproveIdeaModal({
         </div>
       )}
     </BottomSheet>
+    <ConfirmDialogModal
+      isOpen={confirmDiscardOpen}
+      title="Cancel idea approval?"
+      message="You have changed the assigned captain selection. Closing now will discard it."
+      confirmLabel="Discard"
+      cancelLabel="Keep Editing"
+      onConfirm={() => {
+        setConfirmDiscardOpen(false);
+        onClose();
+      }}
+      onCancel={() => setConfirmDiscardOpen(false)}
+    />
+    </>
   );
 }
 
@@ -877,6 +1042,7 @@ export function AddStageModal({
   const [defaultOwner, setDefaultOwner] = useState<StageOwner>('Ping Me');
   const [gate, setGate] = useState<GateApprover>('Captain');
   const [substagesText, setSubstagesText] = useState('Draft Deliverable, Review');
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -887,7 +1053,25 @@ export function AddStageModal({
     setDefaultOwner('Ping Me');
     setGate('Captain');
     setSubstagesText('Draft Deliverable, Review');
+    setConfirmDiscardOpen(false);
   }, [isOpen, stages.length]);
+
+  const isDirty = Boolean(
+    name.trim() ||
+      description.trim() ||
+      positionIndex !== stages.length ||
+      slaWorkingDays !== 5 ||
+      defaultOwner !== 'Ping Me' ||
+      gate !== 'Captain' ||
+      substagesText !== 'Draft Deliverable, Review',
+  );
+
+  useBeforeUnloadGuard(isOpen && isDirty);
+
+  const requestClose = useCallback(() => {
+    if (isDirty) setConfirmDiscardOpen(true);
+    else onClose();
+  }, [isDirty, onClose]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -908,24 +1092,27 @@ export function AddStageModal({
       substageTemplates: substageTemplates.length > 0 ? substageTemplates : [trimmedName],
     });
     if (saved !== false) {
+      setConfirmDiscardOpen(false);
       onClose();
     }
   };
 
   return (
+    <>
     <BottomSheet
       isOpen={isOpen}
       titleId="addStageModalTitle"
       title="Add Project Stage"
       subtitle={`Will be placed at Stage ${positionIndex + 1} of ${stages.length + 1}`}
       maxWidthClass="lg:max-w-lg"
-      onClose={onClose}
+      onClose={requestClose}
+      disableEscape={confirmDiscardOpen}
       onSubmit={handleSubmit}
       footer={
         <>
           <button
             type="button"
-            onClick={onClose}
+            onClick={requestClose}
             className="min-h-[44px] flex-1 sm:flex-none lg:min-h-0 px-4 py-2.5 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-label-lg transition-colors"
           >
             Cancel
@@ -1062,6 +1249,19 @@ export function AddStageModal({
         />
       </div>
     </BottomSheet>
+    <ConfirmDialogModal
+      isOpen={confirmDiscardOpen}
+      title="Discard new stage?"
+      message="You have unsaved stage details. Closing now will discard them."
+      confirmLabel="Discard"
+      cancelLabel="Keep Editing"
+      onConfirm={() => {
+        setConfirmDiscardOpen(false);
+        onClose();
+      }}
+      onCancel={() => setConfirmDiscardOpen(false)}
+    />
+    </>
   );
 }
 

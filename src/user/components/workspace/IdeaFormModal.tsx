@@ -29,7 +29,7 @@ interface IdeaFormModalProps {
   editingIdea?: IdeaItem | null;
   initialError?: string;
   onClose: () => void;
-  onSaved: (saved: IdeaItem) => void;
+  onSaved: (saved: IdeaItem, meta?: { failedUploads?: string[] }) => void;
   onViewIdea?: (ideaId: string) => void;
 }
 
@@ -195,6 +195,7 @@ export function IdeaFormModal({
   const [proposedSolution, setProposedSolution] = useState('');
   const [benefit, setBenefit] = useState('');
   const [attachments, setAttachments] = useState<IdeaAttachment[]>([]);
+  const [attachmentError, setAttachmentError] = useState('');
   const fileMapRef = useRef(new Map<string, File>());
   const [isDragging, setIsDragging] = useState(false);
 
@@ -231,6 +232,7 @@ export function IdeaFormModal({
       setAttachments([]);
     }
     setIsDragging(false);
+    setAttachmentError('');
     setFormError(initialError ?? '');
     setFieldErrors(
       initialError && editingIdea
@@ -424,13 +426,21 @@ export function IdeaFormModal({
     if (!fileList || fileList.length === 0) return;
 
     const picked = Array.from(fileList);
-    const problems = picked.map(validateFile).filter(Boolean);
-    const valid = picked
-      .filter((file) => !validateFile(file))
-      .slice(0, Math.max(MAX_FILES - attachments.length, 0));
+    const problems = picked.map(validateFile).filter((msg): msg is string => Boolean(msg));
+    const remainingSlots = Math.max(MAX_FILES - attachments.length, 0);
+    const validCandidates = picked.filter((file) => !validateFile(file));
+    const valid = validCandidates.slice(0, remainingSlots);
 
-    if (problems.length) window.alert(problems.join('\n'));
-    else if (valid.length < picked.length) window.alert(`Only ${MAX_FILES} files are allowed.`);
+    const errorParts: string[] = [];
+    if (problems.length > 0) {
+      errorParts.push(problems.join(' '));
+    }
+    if (valid.length < validCandidates.length) {
+      errorParts.push(`Only ${MAX_FILES} files are allowed.`);
+    }
+    setAttachmentError(errorParts.join(' '));
+
+    if (valid.length === 0) return;
 
     const today = new Date().toISOString().slice(0, 10);
     const added: IdeaAttachment[] = valid.map((file, idx) => {
@@ -475,6 +485,8 @@ export function IdeaFormModal({
   };
 
   const handleRemoveAttachment = (id: string) => {
+    fileMapRef.current.delete(id);
+    setAttachmentError('');
     setAttachments((prev) => prev.filter((item) => item.id !== id));
   };
 
@@ -572,10 +584,7 @@ export function IdeaFormModal({
               failed.push(`${file.name}: ${err instanceof Error ? err.message : 'upload failed'}`);
             }
           }
-          if (failed.length) {
-            window.alert(`Idea saved, but some files failed. Add them from the idea page.\n${failed.join('\n')}`);
-          }
-          onSaved(result.idea);
+          onSaved(result.idea, failed.length > 0 ? { failedUploads: failed } : undefined);
           onClose();
           return;
         }
@@ -915,6 +924,31 @@ export function IdeaFormModal({
                     </span>
                   </div>
 
+                  {attachmentError && (
+                    <div
+                      role="alert"
+                      className="rounded-[0.625rem] bg-light-error-container/30 border border-light-error/35 px-3 py-2 flex items-start justify-between gap-2 text-[0.8125rem] text-light-error"
+                    >
+                      <span className="flex items-start gap-1.5 min-w-0">
+                        <span
+                          aria-hidden="true"
+                          className="material-symbols-outlined text-[1rem] shrink-0 mt-0.5"
+                        >
+                          error
+                        </span>
+                        <span className="break-words">{attachmentError}</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setAttachmentError('')}
+                        aria-label="Dismiss attachment error"
+                        className="min-w-[2.25rem] min-h-[2.25rem] -my-1 -mr-1.5 inline-flex items-center justify-center rounded-[0.5rem] hover:bg-light-error/10 transition-colors shrink-0"
+                      >
+                        <span className="material-symbols-outlined text-[1rem]">close</span>
+                      </button>
+                    </div>
+                  )}
+
                   {attachments.length > 0 && (
                     <ul className="flex flex-col divide-y divide-light-outline-variant/40 border-y border-light-outline-variant/40">
                       {attachments.map((att) => (
@@ -954,7 +988,7 @@ export function IdeaFormModal({
                                 }}
                                 title="Preview file"
                                 aria-label={`Preview ${att.name}`}
-                                className="min-w-[2.25rem] min-h-[2.25rem] inline-flex items-center justify-center rounded-[0.5rem] text-light-on-surface-variant hover:text-cyan-link hover:bg-cyan-primary/10 transition-colors shrink-0"
+                                className="min-w-[2.75rem] min-h-[2.75rem] sm:min-w-[2.25rem] sm:min-h-[2.25rem] inline-flex items-center justify-center rounded-[0.5rem] text-light-on-surface-variant hover:text-cyan-link hover:bg-cyan-primary/10 transition-colors shrink-0"
                               >
                                 <span className="material-symbols-outlined text-[1rem]">visibility</span>
                               </button>
@@ -963,7 +997,7 @@ export function IdeaFormModal({
                               type="button"
                               onClick={() => handleRemoveAttachment(att.id)}
                               aria-label={`Remove ${att.name}`}
-                              className="min-w-[2.25rem] min-h-[2.25rem] inline-flex items-center justify-center rounded-[0.5rem] text-light-on-surface-variant hover:text-light-error hover:bg-light-error/10 transition-colors shrink-0"
+                              className="min-w-[2.75rem] min-h-[2.75rem] sm:min-w-[2.25rem] sm:min-h-[2.25rem] inline-flex items-center justify-center rounded-[0.5rem] text-light-on-surface-variant hover:text-light-error hover:bg-light-error/10 transition-colors shrink-0"
                             >
                               <span className="material-symbols-outlined text-[1rem]">close</span>
                             </button>
