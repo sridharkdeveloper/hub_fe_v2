@@ -960,6 +960,7 @@ export function ArticlesView({
               ideaId={activeDetail.id}
               basePath={attachmentsBasePath}
               canEdit={canModifyArticle}
+              canDelete={isOwner}
               allowRenameReplace={false}
             />
           )}

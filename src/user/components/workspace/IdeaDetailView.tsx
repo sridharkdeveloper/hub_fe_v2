@@ -1090,7 +1090,7 @@ export function IdeaDetailView({
           <AttachmentsPanel
             ideaId={idea.id}
             canEdit={canEdit}
-            canDelete={canDelete}
+            canDelete={isOwner}
           />
 
           {/* Discussion Card (Blue) */}
