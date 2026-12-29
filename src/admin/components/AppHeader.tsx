@@ -17,6 +17,8 @@ interface AppHeaderProps {
   badges?: Partial<Record<NavSection, number>>;
   theme: ThemeMode;
   onToggleTheme: () => void;
+  onLogout: () => void;
+  isLoggingOut?: boolean;
 }
 
 export const NAV_ITEMS: MobileNavItem[] = [
@@ -50,6 +52,8 @@ export function AppHeader({
   badges = {},
   theme,
   onToggleTheme,
+  onLogout,
+  isLoggingOut = false,
 }: AppHeaderProps) {
   const [logoFailed, setLogoFailed] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -135,7 +139,7 @@ export function AppHeader({
               </span>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-2 lg:gap-2.5 shrink-0">
               <div ref={accountRef} className="relative hidden lg:block">
                 <button
                   type="button"
@@ -205,12 +209,21 @@ export function AppHeader({
                 type="button"
                 onClick={onToggleTheme}
                 aria-label={`Switch to ${isDark ? 'light' : 'dark'} theme`}
-                className={`${chip} min-w-[2.5rem] min-h-[2.5rem] lg:min-h-[2.25rem] justify-center px-2.5`}
+                className={`${chip} min-w-[2.5rem] min-h-[2.5rem] lg:min-h-[2.25rem] justify-center px-2.5 lg:px-3`}
               >
                 <span className="material-symbols-outlined text-[1rem] text-brand-ink">
                   {isDark ? 'light_mode' : 'dark_mode'}
                 </span>
                 <span className="hidden sm:inline">{isDark ? 'Light' : 'Dark'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onLogout}
+                disabled={isLoggingOut}
+                className="hidden lg:inline-flex min-h-[2.25rem] items-center justify-center px-3.5 py-1.5 rounded-[0.5rem] border border-line bg-surface text-ink text-[0.8125rem] font-semibold hover:bg-breached-bg hover:border-breached-border hover:text-breached-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 transition-colors disabled:opacity-60 disabled:pointer-events-none whitespace-nowrap shrink-0"
+              >
+                {isLoggingOut ? 'Logging out...' : 'Log out'}
               </button>
 
               <button
@@ -353,6 +366,8 @@ export function AppHeader({
         onSelectPersona={onSelectPersona}
         onSelectNav={select}
         onClose={() => setDrawerOpen(false)}
+        onLogout={onLogout}
+        isLoggingOut={isLoggingOut}
         badges={badges}
       />
     </>

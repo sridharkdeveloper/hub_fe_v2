@@ -539,8 +539,15 @@
 
   .stage-drag-pill-mobile,
   .stage-drop-line-mobile,
-  .stage-card-landed-mobile {
+  .stage-card-landed-mobile,
+  .animate-like-jump,
+  .card-fade-in {
     animation: none !important;
+  }
+
+  .card-fade-in {
+    opacity: 1 !important;
+    transform: none !important;
   }
 }
 
@@ -557,12 +564,21 @@
     radial-gradient(ellipse 46% 105% at 88% 100%, rgba(183, 156, 255, 0.13) 0%, transparent 62%),
     var(--token-surface);
 }
-.page-header-icon-tile { background: linear-gradient(135deg, #007A6E, #6D3FD1); color: #FFFFFF; }
-.dark .page-header-icon-tile { background: linear-gradient(135deg, #2EE6CF, #B79CFF); color: #081918; }
+.page-header-icon-tile {
+  background: linear-gradient(135deg, #007A6E 0%, #6D3FD1 100%);
+  color: #FFFFFF;
+  box-shadow: 0 6px 18px -6px rgba(109, 63, 209, 0.42);
+}
+.dark .page-header-icon-tile {
+  background: linear-gradient(135deg, #2EE6CF 0%, #B79CFF 100%);
+  color: #081918;
+  box-shadow: 0 6px 20px -6px rgba(46, 230, 207, 0.42);
+}
 .page-header-dots {
-  background-image: radial-gradient(circle, color-mix(in srgb, var(--token-brand-ink) 24%, transparent) 1.25px, transparent 1.25px);
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--tone-teal) 24%, transparent) 1.25px, transparent 1.25px);
   background-size: 16px 16px;
   mask-image: radial-gradient(ellipse at right center, rgb(0 0 0 / 0.9) 0%, rgb(0 0 0 / 0.35) 58%, transparent 88%);
+  -webkit-mask-image: radial-gradient(ellipse at right center, rgb(0 0 0 / 0.9) 0%, rgb(0 0 0 / 0.35) 58%, transparent 88%);
 }
 .page-header-actions > button { min-height: 2.75rem; justify-content: center; border-radius: 0.75rem; }
 .page-header-actions input[type="search"] { min-height: 2.75rem; border-radius: 0.75rem; }
@@ -676,6 +692,19 @@
 
 .card-fade-in {
   animation: cardFadeIn 260ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+@keyframes likeThumbJump {
+  0% { transform: translateY(0) scale(1) rotate(0deg); }
+  30% { transform: translateY(-0.375rem) scale(1.28) rotate(-14deg); }
+  62% { transform: translateY(0.0625rem) scale(0.92) rotate(5deg); }
+  82% { transform: translateY(-0.1rem) scale(1.06) rotate(-2deg); }
+  100% { transform: translateY(0) scale(1) rotate(0deg); }
+}
+
+.animate-like-jump {
+  transform-origin: bottom left;
+  animation: likeThumbJump 440ms cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
 .search-box-input::-webkit-search-decoration,

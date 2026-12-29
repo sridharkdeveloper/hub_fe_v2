@@ -26,9 +26,13 @@ import { AppHeader, NAV_ITEMS } from './components/AppHeader';
 import { WorkflowSettingsView } from './components/WorkflowSettingsView';
 import { ROLE_PRESETS, STAGES } from './data/seedData';
 import { dataService } from './services/dataService';
+import { logoutUser } from '../user/api/authApi';
 import {
   AppPersistedState,
+  ArticleAttachmentItem,
   ArticleItem,
+  ArticleStatus,
+  ArticleTopic,
   DirectoryEmployee,
   DocumentValidationStatus,
   FunctionalTeamId,
@@ -147,6 +151,7 @@ export default function App() {
   }, []);
   const [navResetCounter, setNavResetCounter] = useState(0);
   const [theme, setTheme] = useState<ThemeMode>(() => getInitialTheme());
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
   const mainScrollRef = useRef<HTMLElement>(null);
 
   // Lifted Overview state so X returns to the exact Overview tab/card/filter/scroll
@@ -201,6 +206,23 @@ export default function App() {
     const next: ThemeMode = theme === 'dark' ? 'light' : 'dark';
     saveThemePreference(next);
     setTheme(next);
+  };
+
+  const handleLogout = async () => {
+    if (isLoggingOut) return;
+    setIsLoggingOut(true);
+    try {
+      await logoutUser();
+    } catch {
+      // Ignore network failures during logout and still redirect to login
+    } finally {
+      try {
+        window.localStorage.removeItem('ai-hub-role-session-v1');
+      } catch {
+        // Ignore storage errors
+      }
+      window.location.assign('/login');
+    }
   };
 
   useEffect(() => {
@@ -843,16 +865,98 @@ export default function App() {
     showToast('Document archived', { tone: 'warning' });
   };
 
-  const handleCreateArticle = (article: Omit<ArticleItem, 'id' | 'publishedAt'>) => {
-    const { state } = dataService.createArticle(appState, article);
+  const handleCreateArticle = (
+    article: Omit<ArticleItem, 'id' | 'publishedAt' | 'category'> & {
+      category?: ArticleItem['category'];
+      topic: ArticleTopic;
+    },
+  ): ArticleItem => {
+    const { state, article: created } = dataService.createArticle(appState, article);
     setAppState(state);
-    showToast(`Published "${article.title}"`);
+    showToast(
+      created.status === 'Published'
+        ? `Published "${created.title}"`
+        : 'Article submitted for approval',
+    );
+    return created;
+  };
+
+  const handleUpdateArticle = (
+    articleId: string,
+    updates: {
+      title: string;
+      topic: ArticleTopic;
+      summary: string;
+      content: string;
+      referenceUrl?: string;
+      coverImageUrl?: string;
+      attachments?: ArticleAttachmentItem[];
+    },
+  ) => {
+    const next = dataService.updateArticle(appState, articleId, updates);
+    setAppState(next);
+    showToast('Article updated');
+  };
+
+  const handleReviewArticle = (
+    articleId: string,
+    status: Extract<ArticleStatus, 'Published' | 'Rejected'>,
+    reason?: string,
+  ) => {
+    const next = dataService.reviewArticle(appState, { articleId, status, reason });
+    setAppState(next);
+    showToast(
+      status === 'Published' ? 'Article approved and published' : 'Article rejected',
+      { tone: status === 'Published' ? 'success' : 'warning' },
+    );
+  };
+
+  const handleDeleteArticle = (articleId: string) => {
+    const next = dataService.deleteArticle(appState, articleId);
+    setAppState(next);
+    showToast('Article deleted');
   };
 
   const handleArchiveArticle = (articleId: string) => {
     const next = dataService.archiveArticle(appState, articleId);
     setAppState(next);
     showToast('Article archived', { tone: 'warning' });
+  };
+
+  const handleToggleArticleLike = (articleId: string): boolean => {
+    const { state, liked } = dataService.toggleArticleLike(appState, articleId, session.userEmail);
+    setAppState(state);
+    return liked;
+  };
+
+  const handleAddArticleComment = (articleId: string, body: string) => {
+    const next = dataService.addArticleComment(appState, {
+      articleId,
+      authorName: session.userName,
+      authorEmail: session.userEmail,
+      body,
+    });
+    setAppState(next);
+    showToast('Comment posted');
+  };
+
+  const handleEditArticleComment = (articleId: string, commentId: string, body: string) => {
+    const next = dataService.editArticleComment(appState, {
+      articleId,
+      commentId,
+      body,
+    });
+    setAppState(next);
+    showToast('Comment updated');
+  };
+
+  const handleDeleteArticleComment = (articleId: string, commentId: string) => {
+    const next = dataService.deleteArticleComment(appState, {
+      articleId,
+      commentId,
+    });
+    setAppState(next);
+    showToast('Comment deleted');
   };
 
   const handleSaveSettings = (nextSettings: HubSettings) => {
@@ -1002,6 +1106,8 @@ export default function App() {
         badges={navBadges}
         theme={theme}
         onToggleTheme={handleToggleTheme}
+        onLogout={handleLogout}
+        isLoggingOut={isLoggingOut}
       />
 
       <main
@@ -1154,9 +1260,18 @@ export default function App() {
             projects={appState.projects}
             session={session}
             resetSignal={navResetCounter}
+            onShareIdea={() => handleSelectNav('ideas')}
             onCreateArticle={handleCreateArticle}
+            onUpdateArticle={handleUpdateArticle}
+            onReviewArticle={handleReviewArticle}
+            onDeleteArticle={handleDeleteArticle}
             onArchiveArticle={handleArchiveArticle}
+            onToggleLike={handleToggleArticleLike}
+            onAddComment={handleAddArticleComment}
+            onEditComment={handleEditArticleComment}
+            onDeleteComment={handleDeleteArticleComment}
             onOpenProject={(projectId) => openProjectById(projectId, 'articles')}
+            onNotify={(message, tone) => showToast(message, tone ? { tone } : undefined)}
           />
         )}
 

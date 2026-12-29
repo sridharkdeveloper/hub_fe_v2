@@ -166,12 +166,42 @@ export interface ProjectDocument {
   isArchived?: boolean;
 }
 
+export type ArticleTopic = 'Engineering' | 'AI Workflows' | 'Product' | 'Architecture';
+export type ArticleStatus = 'Pending Approval' | 'Published' | 'Rejected';
+
+export interface ArticleCommentItem {
+  id: string;
+  articleId: string;
+  authorId: string;
+  authorName: string;
+  authorEmail: string;
+  body: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface ArticleAttachmentItem {
+  id: string;
+  name: string;
+  type: string;
+  sizeBytes: number;
+  uploadedAt: string;
+}
+
 export interface ArticleItem {
   id: string;
   title: string;
   summary: string;
   content: string;
   category: 'AI Evolution' | 'Release Update' | 'Architecture Note' | 'Retrospective';
+  topic?: ArticleTopic;
+  status?: ArticleStatus;
+  adminReason?: string;
+  referenceUrl?: string;
+  coverImageUrl?: string;
+  likedBy?: string[];
+  comments?: ArticleCommentItem[];
+  attachments?: ArticleAttachmentItem[];
   projectId?: string;
   authorName: string;
   authorEmail: string;

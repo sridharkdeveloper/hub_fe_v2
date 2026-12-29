@@ -14,6 +14,8 @@ interface DrawerProps {
   onSelectPersona: (employee: DirectoryEmployee) => void;
   onSelectNav: (nav: NavSection) => void;
   onClose: () => void;
+  onLogout: () => void;
+  isLoggingOut?: boolean;
   badges?: Partial<Record<NavSection, number>>;
 }
 
@@ -29,6 +31,8 @@ export function Drawer({
   onSelectPersona,
   onSelectNav,
   onClose,
+  onLogout,
+  isLoggingOut = false,
   badges = {},
 }: DrawerProps) {
   useEffect(() => {
@@ -237,6 +241,18 @@ export function Drawer({
               </p>
             </div>
           </div>
+
+          <button
+            type="button"
+            disabled={isLoggingOut}
+            onClick={() => {
+              onClose();
+              onLogout();
+            }}
+            className="w-full min-h-[2.5rem] px-4 py-2 rounded-[0.5rem] border border-line bg-surface text-ink text-[0.9375rem] font-semibold hover:bg-breached-bg hover:border-breached-border hover:text-breached-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 transition-colors disabled:opacity-60 disabled:pointer-events-none"
+          >
+            {isLoggingOut ? 'Logging out...' : 'Log out'}
+          </button>
         </div>
       </aside>
     </div>

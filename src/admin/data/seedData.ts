@@ -744,12 +744,26 @@ export function createSeedArticles(): ArticleItem[] {
       content:
         'Mute Me evaluated cross-encoder reranking combined with BM25 + dense embeddings on internal Liminality Global & Powersonic technical RFCs. Citation precision improved from 79% to 94% while staying within a 680ms p95 budget.',
       category: 'AI Evolution',
+      topic: 'AI Workflows',
+      status: 'Published',
       projectId: 'proj-3',
       authorName: 'Maya Lin-Torres',
       authorEmail: 'maya.lintorres@liminalityglobal.com',
       authorTeam: 'Mute Me',
       publishedAt: subtractWorkingDaysISO(1, today),
       tags: ['RAG', 'Benchmarks', 'Enterprise Search'],
+      likedBy: ['priya.nair@liminalityglobal.com', 'elena.rostova@powersonic.net'],
+      comments: [
+        {
+          id: 'ac-1',
+          articleId: 'art-1',
+          authorId: 'priya.nair@liminalityglobal.com',
+          authorName: 'Priya Nair',
+          authorEmail: 'priya.nair@liminalityglobal.com',
+          body: 'Great latency breakdown — keeping p95 under 680ms makes this safe for customer-facing copilots.',
+          createdAt: subtractWorkingDaysISO(1, today),
+        },
+      ],
     },
     {
       id: 'art-2',
@@ -759,12 +773,16 @@ export function createSeedArticles(): ArticleItem[] {
       content:
         'Deterministic schema validation + Bug Me pre-checks cut late-stage UAT rework in half. Read the full retrospective on schema-first extraction for Okta and AWS CloudTrail audits.',
       category: 'Retrospective',
+      topic: 'Engineering',
+      status: 'Published',
       projectId: 'proj-6',
       authorName: 'Caleb Foster',
       authorEmail: 'caleb.foster@powersonic.net',
       authorTeam: 'Mute Me',
       publishedAt: subtractWorkingDaysISO(2, today),
       tags: ['SOC2', 'Closure', 'Best Practices'],
+      likedBy: ['priya.nair@liminalityglobal.com'],
+      comments: [],
     },
     {
       id: 'art-3',
@@ -774,12 +792,16 @@ export function createSeedArticles(): ArticleItem[] {
       content:
         'Following the Stage 4 bottleneck on Contract Clause Redline Engine, Ping Me and Mute Me documented clause-boundary streaming checkpoints so multi-hundred-page agreements process reliably under 15 seconds.',
       category: 'Architecture Note',
+      topic: 'Architecture',
+      status: 'Published',
       projectId: 'proj-1',
       authorName: 'Maya Lin-Torres',
       authorEmail: 'maya.lintorres@liminalityglobal.com',
       authorTeam: 'Mute Me',
       publishedAt: subtractWorkingDaysISO(4, today),
       tags: ['Legal AI', 'Streaming', 'Architecture'],
+      likedBy: [],
+      comments: [],
     },
   ];
 }

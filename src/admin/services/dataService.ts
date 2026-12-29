@@ -11,7 +11,11 @@ import {
 import {
   ActivityLogEntry,
   AppPersistedState,
+  ArticleAttachmentItem,
+  ArticleCommentItem,
   ArticleItem,
+  ArticleStatus,
+  ArticleTopic,
   DirectoryEmployee,
   DocumentValidationStatus,
   HubSettings,
@@ -80,6 +84,72 @@ class LocalStorageAdapter implements StorageAdapter {
       // Ignore storage quota issues
     }
   }
+}
+
+const VALID_ARTICLE_TOPICS: readonly ArticleTopic[] = [
+  'Engineering',
+  'AI Workflows',
+  'Product',
+  'Architecture',
+];
+
+function categoryToArticleTopic(category?: ArticleItem['category']): ArticleTopic {
+  switch (category) {
+    case 'AI Evolution':
+      return 'AI Workflows';
+    case 'Release Update':
+      return 'Product';
+    case 'Architecture Note':
+      return 'Architecture';
+    case 'Retrospective':
+    default:
+      return 'Engineering';
+  }
+}
+
+export function articleTopicToCategory(topic: ArticleTopic): ArticleItem['category'] {
+  switch (topic) {
+    case 'AI Workflows':
+      return 'AI Evolution';
+    case 'Product':
+      return 'Release Update';
+    case 'Architecture':
+      return 'Architecture Note';
+    case 'Engineering':
+    default:
+      return 'Retrospective';
+  }
+}
+
+function normalizeArticle(article: ArticleItem): ArticleItem {
+  const topic: ArticleTopic =
+    article.topic && VALID_ARTICLE_TOPICS.includes(article.topic)
+      ? article.topic
+      : categoryToArticleTopic(article.category);
+  const status: ArticleStatus =
+    article.status === 'Pending Approval' ||
+    article.status === 'Published' ||
+    article.status === 'Rejected'
+      ? article.status
+      : 'Published';
+  const likedBy = Array.isArray(article.likedBy)
+    ? Array.from(new Set(article.likedBy.map((e) => e.trim().toLowerCase()).filter(Boolean)))
+    : [];
+  const comments: ArticleCommentItem[] = Array.isArray(article.comments)
+    ? article.comments
+    : [];
+  const attachments: ArticleAttachmentItem[] = Array.isArray(article.attachments)
+    ? article.attachments
+    : [];
+  return {
+    ...article,
+    topic,
+    status,
+    likedBy,
+    comments,
+    attachments,
+    tags: Array.isArray(article.tags) ? article.tags : [],
+  };
 }
 
 export function createDefaultState(): AppPersistedState {
@@ -151,6 +221,8 @@ class HubDataService {
       };
     });
 
+    const storedArticles = Array.isArray(stored.articles) ? stored.articles : defaults.articles;
+
     return {
       projects: normalizedProjects,
       ideas: normalizedIdeas,
@@ -159,7 +231,7 @@ class HubDataService {
           ? stored.employees
           : defaults.employees,
       documents: Array.isArray(stored.documents) ? stored.documents : defaults.documents,
-      articles: Array.isArray(stored.articles) ? stored.articles : defaults.articles,
+      articles: storedArticles.map(normalizeArticle),
       settings: stored.settings ? { ...DEFAULT_HUB_SETTINGS, ...stored.settings } : defaults.settings,
       stages: Array.isArray(stored.stages) && stored.stages.length > 0 ? stored.stages : defaults.stages,
       activityLog: Array.isArray(stored.activityLog) ? stored.activityLog : [],
@@ -859,13 +931,24 @@ class HubDataService {
 
   createArticle(
     state: AppPersistedState,
-    articleInput: Omit<ArticleItem, 'id' | 'publishedAt'>,
+    articleInput: Omit<ArticleItem, 'id' | 'publishedAt' | 'category'> & {
+      category?: ArticleItem['category'];
+      topic: ArticleTopic;
+    },
   ): { state: AppPersistedState; article: ArticleItem } {
-    const article: ArticleItem = {
+    const topic = articleInput.topic;
+    const article: ArticleItem = normalizeArticle({
       ...articleInput,
+      category: articleInput.category ?? articleTopicToCategory(topic),
+      topic,
+      status: articleInput.status ?? 'Published',
+      likedBy: articleInput.likedBy ?? [],
+      comments: articleInput.comments ?? [],
+      attachments: articleInput.attachments ?? [],
+      tags: articleInput.tags ?? [],
       id: `art-${Date.now()}`,
       publishedAt: getTodayISO(),
-    };
+    });
     const nextState: AppPersistedState = {
       ...state,
       articles: [article, ...state.articles],
@@ -874,11 +957,197 @@ class HubDataService {
     return { state: nextState, article };
   }
 
+  updateArticle(
+    state: AppPersistedState,
+    articleId: string,
+    updates: {
+      title: string;
+      topic: ArticleTopic;
+      summary: string;
+      content: string;
+      referenceUrl?: string;
+      coverImageUrl?: string;
+      attachments?: ArticleAttachmentItem[];
+    },
+  ): AppPersistedState {
+    const nextState: AppPersistedState = {
+      ...state,
+      articles: state.articles.map((a) =>
+        a.id === articleId
+          ? {
+              ...a,
+              title: updates.title,
+              topic: updates.topic,
+              category: articleTopicToCategory(updates.topic),
+              summary: updates.summary,
+              content: updates.content,
+              referenceUrl: updates.referenceUrl || undefined,
+              coverImageUrl: updates.coverImageUrl || undefined,
+              ...(updates.attachments !== undefined ? { attachments: updates.attachments } : {}),
+            }
+          : a,
+      ),
+    };
+    this.persistState(nextState);
+    return nextState;
+  }
+
+  reviewArticle(
+    state: AppPersistedState,
+    payload: {
+      articleId: string;
+      status: Extract<ArticleStatus, 'Published' | 'Rejected'>;
+      reason?: string;
+    },
+  ): AppPersistedState {
+    const nextState: AppPersistedState = {
+      ...state,
+      articles: state.articles.map((a) =>
+        a.id === payload.articleId
+          ? {
+              ...a,
+              status: payload.status,
+              adminReason:
+                payload.status === 'Rejected'
+                  ? payload.reason?.trim() || 'Rejected by administrator.'
+                  : undefined,
+            }
+          : a,
+      ),
+    };
+    this.persistState(nextState);
+    return nextState;
+  }
+
+  deleteArticle(state: AppPersistedState, articleId: string): AppPersistedState {
+    const nextState: AppPersistedState = {
+      ...state,
+      articles: state.articles.filter((a) => a.id !== articleId),
+    };
+    this.persistState(nextState);
+    return nextState;
+  }
+
   archiveArticle(state: AppPersistedState, articleId: string): AppPersistedState {
     const nextState: AppPersistedState = {
       ...state,
       articles: state.articles.map((a) =>
         a.id === articleId ? { ...a, isArchived: true } : a,
+      ),
+    };
+    this.persistState(nextState);
+    return nextState;
+  }
+
+  toggleArticleLike(
+    state: AppPersistedState,
+    articleId: string,
+    userEmail: string,
+  ): { state: AppPersistedState; liked: boolean } {
+    const userKey = userEmail.trim().toLowerCase();
+    if (!userKey) return { state, liked: false };
+
+    let liked = false;
+    const nextState: AppPersistedState = {
+      ...state,
+      articles: state.articles.map((article) => {
+        if (article.id !== articleId) return article;
+        const current = Array.isArray(article.likedBy) ? article.likedBy : [];
+        const hasLiked = current.includes(userKey);
+        liked = !hasLiked;
+        const nextLikedBy = hasLiked
+          ? current.filter((u) => u !== userKey)
+          : [...current, userKey];
+        return {
+          ...article,
+          likedBy: nextLikedBy,
+        };
+      }),
+    };
+    this.persistState(nextState);
+    return { state: nextState, liked };
+  }
+
+  addArticleComment(
+    state: AppPersistedState,
+    payload: {
+      articleId: string;
+      authorName: string;
+      authorEmail: string;
+      body: string;
+    },
+  ): AppPersistedState {
+    const today = getTodayISO();
+    const comment: ArticleCommentItem = {
+      id: `ac-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      articleId: payload.articleId,
+      authorId: payload.authorEmail.trim().toLowerCase(),
+      authorName: payload.authorName,
+      authorEmail: payload.authorEmail,
+      body: payload.body,
+      createdAt: today,
+    };
+    const nextState: AppPersistedState = {
+      ...state,
+      articles: state.articles.map((a) =>
+        a.id === payload.articleId
+          ? {
+              ...a,
+              comments: [comment, ...(Array.isArray(a.comments) ? a.comments : [])],
+            }
+          : a,
+      ),
+    };
+    this.persistState(nextState);
+    return nextState;
+  }
+
+  editArticleComment(
+    state: AppPersistedState,
+    payload: {
+      articleId: string;
+      commentId: string;
+      body: string;
+    },
+  ): AppPersistedState {
+    const today = getTodayISO();
+    const nextState: AppPersistedState = {
+      ...state,
+      articles: state.articles.map((a) =>
+        a.id === payload.articleId
+          ? {
+              ...a,
+              comments: (Array.isArray(a.comments) ? a.comments : []).map((c) =>
+                c.id === payload.commentId
+                  ? { ...c, body: payload.body, updatedAt: today }
+                  : c,
+              ),
+            }
+          : a,
+      ),
+    };
+    this.persistState(nextState);
+    return nextState;
+  }
+
+  deleteArticleComment(
+    state: AppPersistedState,
+    payload: {
+      articleId: string;
+      commentId: string;
+    },
+  ): AppPersistedState {
+    const nextState: AppPersistedState = {
+      ...state,
+      articles: state.articles.map((a) =>
+        a.id === payload.articleId
+          ? {
+              ...a,
+              comments: (Array.isArray(a.comments) ? a.comments : []).filter(
+                (c) => c.id !== payload.commentId,
+              ),
+            }
+          : a,
       ),
     };
     this.persistState(nextState);
