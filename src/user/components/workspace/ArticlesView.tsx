@@ -19,6 +19,7 @@ import type {
 import { Button } from '../ui/Button';
 import { CardGrid } from '../ui/CardGrid';
 import { Textarea } from '../ui/FormControls';
+import { useToast } from '../ui/Toast';
 import { AddArticleModal } from './AddArticleModal';
 import { AttachmentsPanel } from './AttachmentsPanel';
 import { ErrorStateView } from './ScreenStateView';
@@ -157,6 +158,7 @@ export function ArticlesView({
   const deleteDialogTitleId = useId();
 
   const [viewTab, setViewTab] = useState<ArticleTab>('published');
+  const { showToast } = useToast();
   const [selectedTopic, setSelectedTopic] = useState<ArticleTopic | ''>('');
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -442,6 +444,7 @@ export function ArticlesView({
       setViewTab('mine');
       setSelectedTopic('');
       setNoticeMessage('Submitted for approval');
+      showToast('Article submitted for approval');
       setRefreshToken((prev) => prev + 1);
       return;
     }
@@ -451,6 +454,7 @@ export function ArticlesView({
       prev.map((item) => (item.id === saved.id ? { ...item, ...saved } : item)),
     );
     setNoticeMessage('Article updated');
+    showToast('Article updated');
     setRefreshToken((prev) => prev + 1);
     if (selectedArticleId === saved.id) {
       setDetailRefreshToken((prev) => prev + 1);
@@ -500,6 +504,7 @@ export function ArticlesView({
         resetCommentState();
       }
       setNoticeMessage('Article deleted');
+      showToast('Article deleted');
       setRefreshToken((prev) => prev + 1);
     } catch (err) {
       setActionError(classifyScreenError(err));
@@ -517,8 +522,10 @@ export function ArticlesView({
         await navigator.clipboard.writeText(shareText);
       }
       setCopiedArticleId(article.id);
+      showToast('Link copied to clipboard', { tone: 'info' });
     } catch {
       setCopiedArticleId(article.id);
+      showToast('Share text ready', { tone: 'info' });
     }
   };
 
@@ -536,6 +543,7 @@ export function ArticlesView({
         return next;
       });
       setCommentBody('');
+      showToast('Comment posted');
     } catch (err) {
       setCommentsError(classifyScreenError(err));
     } finally {
@@ -566,6 +574,7 @@ export function ArticlesView({
       }
       setEditingCommentId(null);
       setEditingCommentBody('');
+      showToast('Comment updated');
     } catch (err) {
       setCommentsError(classifyScreenError(err));
     } finally {
@@ -585,6 +594,7 @@ export function ArticlesView({
         return next;
       });
       setDeletingCommentId(null);
+      showToast('Comment deleted');
     } catch (err) {
       setCommentsError(classifyScreenError(err));
     } finally {

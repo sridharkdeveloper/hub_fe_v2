@@ -14,6 +14,7 @@ import {
 } from '../../services/attachmentService';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/FormControls';
+import { useToast } from '../ui/Toast';
 import { AttachmentPreviewModal, type PreviewTarget } from './AttachmentPreviewModal';
 
 interface Props {
@@ -77,6 +78,7 @@ export function AttachmentsPanel({
   basePath,
   allowRenameReplace = true,
 }: Props) {
+  const { showToast } = useToast();
   const canDeleteFiles = canDelete ?? canEdit;
   const [files, setFiles] = useState<AttachmentFile[]>([]);
   const [busy, setBusy] = useState(true);
@@ -90,11 +92,16 @@ export function AttachmentsPanel({
   const [previewTarget, setPreviewTarget] = useState<PreviewTarget | null>(null);
 
   const run = useCallback(
-    async (action?: () => Promise<unknown>) => {
+    async (action?: () => Promise<unknown>, successMessage?: string) => {
       setBusy(true);
       setError('');
       try {
-        if (action) await action();
+        if (action) {
+          await action();
+          if (successMessage) {
+            showToast(successMessage);
+          }
+        }
         setFiles(await listFiles(ideaId, basePath));
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Something went wrong.');
@@ -102,7 +109,7 @@ export function AttachmentsPanel({
         setBusy(false);
       }
     },
-    [ideaId, basePath],
+    [ideaId, basePath, showToast],
   );
 
   useEffect(() => {
@@ -138,6 +145,7 @@ export function AttachmentsPanel({
       await deleteFile(ideaId, target.id, basePath);
       setDeleteTarget(null);
       setFiles((prev) => prev.filter((item) => item.id !== target.id));
+      showToast(`Deleted "${target.name}"`);
       try {
         setFiles(await listFiles(ideaId, basePath));
       } catch {
@@ -165,10 +173,14 @@ export function AttachmentsPanel({
     const target = renameTarget;
     setRenameTarget(null);
     setRenameError('');
-    await run(() => renameFile(ideaId, target.id, nextName, basePath));
+    await run(() => renameFile(ideaId, target.id, nextName, basePath), `Renamed to "${nextName}"`);
   };
 
-  const pick = (e: ChangeEvent<HTMLInputElement>, send: (file: File) => Promise<unknown>) => {
+  const pick = (
+    e: ChangeEvent<HTMLInputElement>,
+    send: (file: File) => Promise<unknown>,
+    successLabel: (file: File) => string,
+  ) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
@@ -177,7 +189,7 @@ export function AttachmentsPanel({
       setError(problem);
       return;
     }
-    run(() => send(file));
+    run(() => send(file), successLabel(file));
   };
 
   return (
@@ -375,7 +387,13 @@ export function AttachmentsPanel({
                           hidden
                           accept={ACCEPTED}
                           disabled={busy || isDeleting}
-                          onChange={(e) => pick(e, (file) => replaceFile(ideaId, f.id, file, basePath))}
+                          onChange={(e) =>
+                            pick(
+                              e,
+                              (file) => replaceFile(ideaId, f.id, file, basePath),
+                              (file) => `Replaced with "${file.name}"`,
+                            )
+                          }
                         />
                       </label>
                     </>
@@ -427,7 +445,13 @@ export function AttachmentsPanel({
             hidden
             accept={ACCEPTED}
             disabled={busy}
-            onChange={(e) => pick(e, (file) => uploadFile(ideaId, file, basePath))}
+            onChange={(e) =>
+              pick(
+                e,
+                (file) => uploadFile(ideaId, file, basePath),
+                (file) => `Uploaded "${file.name}"`,
+              )
+            }
           />
         </label>
       )}

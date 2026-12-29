@@ -11,6 +11,7 @@ import {
 } from '../../types/workspace';
 import { Button } from '../ui/Button';
 import { Textarea } from '../ui/FormControls';
+import { useToast } from '../ui/Toast';
 import { AttachmentsPanel } from './AttachmentsPanel';
 import { ErrorStateView } from './ScreenStateView';
 import {
@@ -151,6 +152,7 @@ export function IdeaDetailView({
   onEditIdea,
   onOpenProject,
 }: IdeaDetailViewProps) {
+  const { showToast } = useToast();
   const userId = String(user.id);
   const userEmailLower = user.email.trim().toLowerCase();
 
@@ -438,6 +440,7 @@ export function IdeaDetailView({
       setIdea(nextIdea);
       onIdeaUpdated(nextIdea);
       handleCancelEditComment();
+      showToast('Comment updated');
     } catch (err) {
       setActionError(classifyScreenError(err));
     } finally {
@@ -469,6 +472,7 @@ export function IdeaDetailView({
       if (editingCommentId === commentId) {
         handleCancelEditComment();
       }
+      showToast('Comment deleted');
     } catch (err) {
       setActionError(classifyScreenError(err));
     } finally {
@@ -500,6 +504,7 @@ export function IdeaDetailView({
       setIdea(nextIdea);
       onIdeaUpdated(nextIdea);
       setPostBody('');
+      showToast('Comment posted');
     } catch (err) {
       setActionError(classifyScreenError(err));
     } finally {
@@ -590,6 +595,7 @@ export function IdeaDetailView({
       setIdea(merged);
       onIdeaUpdated(merged);
       onIdeaSubmitted?.(merged);
+      showToast('Idea submitted for approval');
     } catch (err) {
       setSubmitError(classifyScreenError(err));
     } finally {

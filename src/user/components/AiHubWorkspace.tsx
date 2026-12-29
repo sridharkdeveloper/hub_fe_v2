@@ -8,6 +8,7 @@ import { IdeaFormModal } from './workspace/IdeaFormModal';
 import { IdeasView } from './workspace/IdeasView';
 import { ProjectPageView } from './workspace/ProjectPageView';
 import { Button } from './ui/Button';
+import { useToast } from './ui/Toast';
 
 interface AiHubWorkspaceProps {
   user: AuthUser;
@@ -28,6 +29,7 @@ export function AiHubWorkspace({
   onLogout,
   isLoggingOut = false,
 }: AiHubWorkspaceProps) {
+  const { showToast } = useToast();
   const [activeTab, setActiveTab] = useState<'all-ideas' | 'articles'>('all-ideas');
   const [selectedIdeaId, setSelectedIdeaId] = useState<string | null>(null);
   const [scrollToCommentsOnOpen, setScrollToCommentsOnOpen] = useState(false);
@@ -101,6 +103,7 @@ export function AiHubWorkspace({
   };
 
   const handleIdeaSaved = (saved: IdeaItem) => {
+    const isUpdate = Boolean(editingIdea);
     setIdeas((prev) => {
       const exists = prev.some((i) => String(i.id) === String(saved.id));
       return exists
@@ -113,6 +116,7 @@ export function AiHubWorkspace({
     setScrollToCommentsOnOpen(false);
     refreshIdeasList();
     setIdeaDetailRefreshToken((prev) => prev + 1);
+    showToast(isUpdate ? 'Idea updated' : 'Idea saved');
   };
 
   const handleIdeaUpdated = useCallback((updated: IdeaItem) => {
@@ -125,6 +129,7 @@ export function AiHubWorkspace({
     setIdeas((prev) => prev.filter((item) => String(item.id) !== String(ideaId)));
     setSelectedIdeaId(null);
     refreshIdeasList();
+    showToast('Idea deleted');
   };
 
   const handleViewIdea = (ideaId: string) => {
