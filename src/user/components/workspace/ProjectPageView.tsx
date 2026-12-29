@@ -1,6 +1,6 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import type { AuthUser } from '../../api/authApi';
-import { workspaceService } from '../../services/workspaceService';
+import { isUsingMock, workspaceService } from '../../services/workspaceService';
 import type {
   ProjectItem,
   ProjectRole,
@@ -442,6 +442,24 @@ export function ProjectPageView({
           Your role: <strong className="text-light-on-surface">{userRole}</strong>
         </span>
       </div>
+
+      {isUsingMock('getProjectById') && (
+        <div
+          role="note"
+          className="rounded-[0.75rem] bg-[var(--surface-subtle)] border border-[var(--border)] px-3.5 py-2.5 flex items-start gap-2.5 text-[0.8125rem] text-[var(--text-muted)]"
+        >
+          <span
+            aria-hidden="true"
+            className="material-symbols-outlined text-[1.125rem] shrink-0 mt-0.5 text-[var(--text-muted)]"
+          >
+            info
+          </span>
+          <span>
+            Showing preview project data while live project APIs are pending. Updates on this page
+            stay local for preview only and won&apos;t persist after refresh.
+          </span>
+        </div>
+      )}
 
       {/* Project Summary Header */}
       <section className="rounded-[0.875rem] bg-light-surface border border-light-outline-variant/70 p-5 sm:p-6 flex flex-col gap-4 min-w-0">

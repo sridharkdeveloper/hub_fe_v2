@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import { isAbortError } from '../../api/apiClient';
 import type { AuthUser } from '../../api/authApi';
-import { workspaceService } from '../../services/workspaceService';
+import { isUsingMock, workspaceService } from '../../services/workspaceService';
 import {
   IDEA_LIFECYCLE_STAGES,
   type IdeaComment,
@@ -197,6 +197,12 @@ export function IdeaDetailView({
   const [openCommentMenuId, setOpenCommentMenuId] = useState<string | null>(null);
   const [isScrolledDown, setIsScrolledDown] = useState(false);
   const [isPostBtnVisible, setIsPostBtnVisible] = useState(false);
+  const [pendingDiscardAction, setPendingDiscardAction] = useState<
+    | { kind: 'back' }
+    | { kind: 'cancel-edit' }
+    | { kind: 'start-edit'; entry: IdeaComment }
+    | null
+  >(null);
 
   const isLikingRef = useRef(false);
   const ideaRef = useRef<IdeaItem | null>(idea);
@@ -322,15 +328,39 @@ export function IdeaDetailView({
   }, [refreshToken, fetchIdeaDetail]);
 
   useEffect(() => {
-    if (!confirmDeleteIdeaOpen) return;
+    if (!confirmDeleteIdeaOpen && !pendingDiscardAction) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !isDeletingIdea) {
-        setConfirmDeleteIdeaOpen(false);
+        if (pendingDiscardAction) {
+          setPendingDiscardAction(null);
+        } else {
+          setConfirmDeleteIdeaOpen(false);
+        }
       }
     };
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [confirmDeleteIdeaOpen, isDeletingIdea]);
+  }, [confirmDeleteIdeaOpen, pendingDiscardAction, isDeletingIdea]);
+
+  const editingOriginalComment = editingCommentId
+    ? comments.find((entry) => entry.id === editingCommentId) ?? null
+    : null;
+  const isEditingCommentDirty = Boolean(
+    editingCommentId &&
+      editingOriginalComment &&
+      editingCommentBody !== editingOriginalComment.body,
+  );
+  const hasUnsavedCommentChanges = Boolean(postBody.trim()) || isEditingCommentDirty;
+
+  useEffect(() => {
+    if (!hasUnsavedCommentChanges) return;
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [hasUnsavedCommentChanges]);
 
   useEffect(() => {
     if (!openCommentMenuId) return;
@@ -490,15 +520,55 @@ export function IdeaDetailView({
   };
 
   const handleStartEditComment = (entry: IdeaComment) => {
+    if (editingCommentId && editingCommentId !== entry.id && isEditingCommentDirty) {
+      setOpenCommentMenuId(null);
+      setPendingDiscardAction({ kind: 'start-edit', entry });
+      return;
+    }
     setDeletingCommentId(null);
+    setOpenCommentMenuId(null);
     setEditingCommentId(entry.id);
     setEditingCommentBody(entry.body);
     setActionError(null);
   };
 
   const handleCancelEditComment = () => {
+    if (isEditingCommentDirty) {
+      setPendingDiscardAction({ kind: 'cancel-edit' });
+      return;
+    }
     setEditingCommentId(null);
     setEditingCommentBody('');
+  };
+
+  const handleRequestBack = () => {
+    if (hasUnsavedCommentChanges) {
+      setPendingDiscardAction({ kind: 'back' });
+      return;
+    }
+    onBack();
+  };
+
+  const handleConfirmDiscardCommentChanges = () => {
+    const action = pendingDiscardAction;
+    setPendingDiscardAction(null);
+    if (!action) return;
+    if (action.kind === 'back') {
+      onBack();
+      return;
+    }
+    if (action.kind === 'cancel-edit') {
+      setEditingCommentId(null);
+      setEditingCommentBody('');
+      return;
+    }
+    if (action.kind === 'start-edit') {
+      setDeletingCommentId(null);
+      setOpenCommentMenuId(null);
+      setEditingCommentId(action.entry.id);
+      setEditingCommentBody(action.entry.body);
+      setActionError(null);
+    }
   };
 
   const handleSaveEditComment = async (e: FormEvent, commentId: string) => {
@@ -791,7 +861,8 @@ export function IdeaDetailView({
     }
   };
 
-  const showFloatingTop = isScrolledDown && !isPostBtnVisible && !confirmDeleteIdeaOpen;
+  const showFloatingTop =
+    isScrolledDown && !isPostBtnVisible && !confirmDeleteIdeaOpen && !pendingDiscardAction;
 
   return (
     <div ref={topRef} className="w-full max-w-[1280px] mx-auto flex flex-col gap-3 md:gap-6 min-w-0">
@@ -800,7 +871,7 @@ export function IdeaDetailView({
         <div className="flex items-center justify-between gap-2 min-w-0">
           <button
             type="button"
-            onClick={onBack}
+            onClick={handleRequestBack}
             className="min-h-[2.75rem] px-3 rounded-[0.75rem] border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] shadow-[var(--shadow-card)] inline-flex items-center gap-1.5 text-[0.875rem] font-semibold hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] shrink-0 cursor-pointer"
           >
             <span aria-hidden="true" className="material-symbols-outlined text-[1.125rem] text-[var(--text-muted)]">
@@ -883,7 +954,7 @@ export function IdeaDetailView({
       <div className="hidden md:flex items-center justify-between gap-3 flex-wrap min-w-0">
         <Button
           variant="outline"
-          onClick={onBack}
+          onClick={handleRequestBack}
           className="!h-11 !min-h-[2.75rem] px-4 rounded-[0.75rem] bg-[var(--surface)] text-[var(--text)] border-[var(--border)] shadow-[var(--shadow-card)] hover:bg-[var(--surface-hover)] hover:border-[var(--border-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--page-bg)] shrink-0"
         >
           <span aria-hidden="true" className="material-symbols-outlined text-[1.125rem] text-[var(--text-muted)]">
@@ -1895,6 +1966,17 @@ export function IdeaDetailView({
                             >
                               Not now
                             </Button>
+                            {isUsingMock('decideIdeaSuggestion') && (
+                              <span
+                                role="note"
+                                className="inline-flex items-center gap-1 text-[0.75rem] text-[var(--text-muted)]"
+                              >
+                                <span aria-hidden="true" className="material-symbols-outlined text-[0.95rem]">
+                                  info
+                                </span>
+                                <span>Preview only — live API pending</span>
+                              </span>
+                            )}
                           </div>
                         )}
                       </li>
@@ -2241,6 +2323,53 @@ export function IdeaDetailView({
                 className="!h-10 !min-h-[2.5rem] rounded-[0.625rem] bg-[var(--danger-bg)] border-[var(--danger-border)] text-[var(--danger-text)]"
               >
                 {isDeletingIdea ? 'Deleting...' : 'Delete'}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {pendingDiscardAction && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[rgba(15,23,42,0.52)] backdrop-blur-[2px]"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) {
+              setPendingDiscardAction(null);
+            }
+          }}
+        >
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="discard-idea-comment-title"
+            className="w-full max-w-[26rem] rounded-[1rem] bg-[var(--surface)] border border-[var(--border)] shadow-[0_20px_50px_-12px_rgba(15,23,42,0.35)] p-5 flex flex-col gap-4"
+          >
+            <div className="flex flex-col gap-1">
+              <h3
+                id="discard-idea-comment-title"
+                className="font-display text-[1.125rem] font-bold text-[var(--text)]"
+              >
+                Discard unsaved changes?
+              </h3>
+              <p className="font-body text-[0.875rem] text-[var(--text-muted)] break-words">
+                Your comment text hasn&apos;t been saved yet. If you leave now, those changes will
+                be lost.
+              </p>
+            </div>
+            <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2.5">
+              <Button
+                variant="outline"
+                onClick={() => setPendingDiscardAction(null)}
+                className="!h-11 sm:!h-10 !min-h-[2.75rem] sm:!min-h-[2.5rem] rounded-[0.625rem]"
+              >
+                Keep editing
+              </Button>
+              <Button
+                variant="danger"
+                onClick={handleConfirmDiscardCommentChanges}
+                className="!h-11 sm:!h-10 !min-h-[2.75rem] sm:!min-h-[2.5rem] rounded-[0.625rem] bg-[var(--danger-bg)] border-[var(--danger-border)] text-[var(--danger-text)]"
+              >
+                Discard changes
               </Button>
             </div>
           </div>

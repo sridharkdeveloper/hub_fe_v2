@@ -208,10 +208,12 @@ export const realApi: Record<keyof WorkspaceService, boolean> = {
   removeArticleComment: true,
 };
 
+export function isUsingMock<K extends keyof WorkspaceService>(key: K): boolean {
+  return USE_WORKSPACE_MOCKS || !realApi[key];
+}
+
 function pickService<K extends keyof WorkspaceService>(key: K): WorkspaceService[K] {
-  return !USE_WORKSPACE_MOCKS && realApi[key]
-    ? httpWorkspaceService[key]
-    : mockWorkspaceService[key];
+  return !isUsingMock(key) ? httpWorkspaceService[key] : mockWorkspaceService[key];
 }
 
 export const workspaceService: WorkspaceService = {

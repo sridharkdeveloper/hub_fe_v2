@@ -189,6 +189,20 @@ export function ArticlesView({
   const [editingCommentBody, setEditingCommentBody] = useState('');
   const [deletingCommentId, setDeletingCommentId] = useState<string | null>(null);
   const commentsSectionRef = useRef<HTMLElement | null>(null);
+  const topRef = useRef<HTMLDivElement | null>(null);
+  const commentMenuRef = useRef<HTMLDivElement | null>(null);
+  const composerTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const postCommentWrapRef = useRef<HTMLDivElement | null>(null);
+  const discardDialogTitleId = useId();
+  const [openCommentMenuId, setOpenCommentMenuId] = useState<string | null>(null);
+  const [isScrolledDown, setIsScrolledDown] = useState(false);
+  const [isPostBtnVisible, setIsPostBtnVisible] = useState(false);
+  const [pendingDiscardAction, setPendingDiscardAction] = useState<
+    | { kind: 'back' }
+    | { kind: 'cancel-edit' }
+    | { kind: 'start-edit'; comment: ArticleComment }
+    | null
+  >(null);
 
   const [confirmDeleteArticle, setConfirmDeleteArticle] = useState<ArticleItem | null>(null);
   const [copiedArticleId, setCopiedArticleId] = useState<string | null>(null);
@@ -384,18 +398,122 @@ export function ArticlesView({
     return () => window.clearTimeout(timer);
   }, [selectedArticleId, scrollToCommentsOnOpen, activeDetailStatus, commentsLoading]);
 
-  // Escape key closes delete confirmation modal
+  // Escape key closes delete confirmation and discard confirmation modals
   useEffect(() => {
-    if (!confirmDeleteArticle) return;
+    if (!confirmDeleteArticle && !pendingDiscardAction) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !isMutating) {
         event.preventDefault();
-        setConfirmDeleteArticle(null);
+        if (pendingDiscardAction) {
+          setPendingDiscardAction(null);
+        } else {
+          setConfirmDeleteArticle(null);
+        }
       }
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [confirmDeleteArticle, isMutating]);
+  }, [confirmDeleteArticle, pendingDiscardAction, isMutating]);
+
+  // Close mobile comment "more" menu on outside tap or Escape
+  useEffect(() => {
+    if (!openCommentMenuId) return;
+    const handlePointerDown = (event: MouseEvent | TouchEvent) => {
+      if (commentMenuRef.current && !commentMenuRef.current.contains(event.target as Node)) {
+        setOpenCommentMenuId(null);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpenCommentMenuId(null);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('touchstart', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('touchstart', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [openCommentMenuId]);
+
+  // Auto-grow mobile comment composer (< 768px only)
+  useEffect(() => {
+    const syncTextareaHeight = () => {
+      const el = composerTextareaRef.current;
+      if (!el) return;
+      if (window.innerWidth >= 768) {
+        el.style.height = '';
+        return;
+      }
+      el.style.height = 'auto';
+      const maxPx = 160;
+      el.style.height = `${Math.min(el.scrollHeight, maxPx)}px`;
+    };
+    syncTextareaHeight();
+    window.addEventListener('resize', syncTextareaHeight);
+    return () => window.removeEventListener('resize', syncTextareaHeight);
+  }, [commentBody, selectedArticleId]);
+
+  // Track scroll position for mobile floating Back-to-top button
+  useEffect(() => {
+    if (!selectedArticleId) {
+      setIsScrolledDown(false);
+      return;
+    }
+    const mainEl = topRef.current?.closest('main');
+    const handleScroll = () => {
+      const scrollTop = Math.max(window.scrollY, mainEl ? mainEl.scrollTop : 0);
+      setIsScrolledDown(scrollTop > 280);
+    };
+    handleScroll();
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    mainEl?.addEventListener('scroll', handleScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', handleScroll);
+      mainEl?.removeEventListener('scroll', handleScroll);
+    };
+  }, [selectedArticleId, activeDetail?.id]);
+
+  // Hide mobile floating Back-to-top button when Post comment is visible
+  useEffect(() => {
+    const target = postCommentWrapRef.current;
+    if (!target || typeof IntersectionObserver === 'undefined') {
+      setIsPostBtnVisible(false);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        setIsPostBtnVisible(entries.some((entry) => entry.isIntersecting));
+      },
+      { root: null, rootMargin: '0px 0px 80px 0px', threshold: 0 },
+    );
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [selectedArticleId, activeDetail?.id, activeDetailStatus, commentsLoading]);
+
+  const editingOriginalComment = editingCommentId
+    ? comments.find((item) => item.id === editingCommentId) ?? null
+    : null;
+  const isEditingCommentDirty = Boolean(
+    editingCommentId &&
+      editingOriginalComment &&
+      editingCommentBody !== editingOriginalComment.body,
+  );
+  const hasUnsavedCommentChanges =
+    Boolean(selectedArticleId) && (Boolean(commentBody.trim()) || isEditingCommentDirty);
+
+  // Warn before unloading the page when an article comment draft or edit is unsaved
+  useEffect(() => {
+    if (!hasUnsavedCommentChanges) return;
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [hasUnsavedCommentChanges]);
 
   useEffect(() => {
     if (autoOpenComposer) {
@@ -411,8 +529,69 @@ export function ArticlesView({
     setEditingCommentId(null);
     setEditingCommentBody('');
     setDeletingCommentId(null);
+    setOpenCommentMenuId(null);
+    setPendingDiscardAction(null);
     setCommentsError(null);
   }, []);
+
+  const performBackToArticles = useCallback(() => {
+    setSelectedArticleId(null);
+    setDetailArticle(null);
+    setDetailError(null);
+    setCopiedArticleId(null);
+    setScrollToCommentsOnOpen(false);
+    resetCommentState();
+    setActionError(null);
+  }, [resetCommentState]);
+
+  const handleRequestBackToArticles = () => {
+    if (hasUnsavedCommentChanges) {
+      setPendingDiscardAction({ kind: 'back' });
+      return;
+    }
+    performBackToArticles();
+  };
+
+  const handleRequestCancelEditComment = () => {
+    if (isEditingCommentDirty) {
+      setPendingDiscardAction({ kind: 'cancel-edit' });
+      return;
+    }
+    setEditingCommentId(null);
+    setEditingCommentBody('');
+  };
+
+  const handleConfirmDiscardCommentChanges = () => {
+    const action = pendingDiscardAction;
+    setPendingDiscardAction(null);
+    if (!action) return;
+    if (action.kind === 'back') {
+      performBackToArticles();
+      return;
+    }
+    if (action.kind === 'cancel-edit') {
+      setEditingCommentId(null);
+      setEditingCommentBody('');
+      return;
+    }
+    if (action.kind === 'start-edit') {
+      setDeletingCommentId(null);
+      setOpenCommentMenuId(null);
+      setEditingCommentId(action.comment.id);
+      setEditingCommentBody(action.comment.body);
+      setCommentsError(null);
+    }
+  };
+
+  const handleScrollToTop = () => {
+    const mainEl = topRef.current?.closest('main');
+    if (mainEl && mainEl.scrollTop > 0) {
+      mainEl.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+    if (window.scrollY > 0) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
 
   const syncArticleCommentCount = (articleId: string, nextCount: number) => {
     setDetailArticle((prev) =>
@@ -552,7 +731,13 @@ export function ArticlesView({
   };
 
   const handleStartEditComment = (comment: ArticleComment) => {
+    if (editingCommentId && editingCommentId !== comment.id && isEditingCommentDirty) {
+      setOpenCommentMenuId(null);
+      setPendingDiscardAction({ kind: 'start-edit', comment });
+      return;
+    }
     setDeletingCommentId(null);
+    setOpenCommentMenuId(null);
     setEditingCommentId(comment.id);
     setEditingCommentBody(comment.body);
     setCommentsError(null);
@@ -720,21 +905,80 @@ export function ArticlesView({
         canModifyArticle || (activeDetail.attachments?.length ?? 0) > 0;
       const attachmentsBasePath = `/api/auth/articles/${encodeURIComponent(activeDetail.id)}/attachments`;
 
+      const showFloatingTop =
+        isScrolledDown &&
+        !isPostBtnVisible &&
+        !confirmDeleteArticle &&
+        !pendingDiscardAction &&
+        !composerOpen;
+
       return (
-        <div className="w-full max-w-[1280px] mx-auto flex flex-col gap-5 sm:gap-6 min-w-0">
-          <div className="flex items-center justify-between gap-3 flex-wrap min-w-0">
-            <Button
-              variant="outline"
-              onClick={() => {
-                setSelectedArticleId(null);
-                setDetailArticle(null);
-                setDetailError(null);
-                setCopiedArticleId(null);
-                setScrollToCommentsOnOpen(false);
-                resetCommentState();
-                setActionError(null);
-              }}
+        <div
+          ref={topRef}
+          className="w-full max-w-[1280px] mx-auto flex flex-col gap-3 md:gap-6 min-w-0"
+        >
+          {/* Mobile Action Row (< 768px): single compact row */}
+          <div className="flex md:hidden items-center justify-between gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={handleRequestBackToArticles}
+              className="min-h-[2.75rem] px-3 rounded-[0.75rem] border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] shadow-[var(--shadow-card)] inline-flex items-center gap-1.5 text-[0.875rem] font-semibold hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] shrink-0 cursor-pointer"
             >
+              <span
+                aria-hidden="true"
+                className="material-symbols-outlined text-[1.125rem] text-[var(--text-muted)]"
+              >
+                arrow_back
+              </span>
+              <span>Articles</span>
+            </button>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              {canModifyArticle && (
+                <>
+                  <button
+                    type="button"
+                    disabled={isMutating}
+                    aria-label="Edit article"
+                    title="Edit article"
+                    onClick={() => handleOpenEditModal(activeDetail)}
+                    className="w-11 h-11 inline-flex items-center justify-center rounded-[0.75rem] border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] shadow-[var(--shadow-card)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:opacity-50 disabled:pointer-events-none shrink-0 cursor-pointer"
+                  >
+                    <span aria-hidden="true" className="material-symbols-outlined text-[1.1875rem]">
+                      edit
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isMutating}
+                    aria-label="Delete article"
+                    title="Delete article"
+                    onClick={() => setConfirmDeleteArticle(activeDetail)}
+                    className="w-11 h-11 inline-flex items-center justify-center rounded-[0.75rem] border border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger-text)] shadow-[var(--shadow-card)] hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--danger-text)]/40 disabled:opacity-50 disabled:pointer-events-none shrink-0 cursor-pointer"
+                  >
+                    <span aria-hidden="true" className="material-symbols-outlined text-[1.1875rem]">
+                      delete
+                    </span>
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                aria-label="Add article"
+                title="Add article"
+                onClick={handleOpenCreateModal}
+                className="w-11 h-11 inline-flex items-center justify-center rounded-[0.75rem] border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] shadow-[var(--shadow-card)] hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] shrink-0 cursor-pointer"
+              >
+                <span aria-hidden="true" className="material-symbols-outlined text-[1.25rem]">
+                  add
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {/* Desktop Action Row (768px+) — unchanged */}
+          <div className="hidden md:flex items-center justify-between gap-3 flex-wrap min-w-0">
+            <Button variant="outline" onClick={handleRequestBackToArticles}>
               <span className="material-symbols-outlined text-[1rem]">arrow_back</span>
               <span>Back to Articles</span>
             </Button>
@@ -818,9 +1062,27 @@ export function ArticlesView({
               </div>
             )}
 
-            <div className="p-5 sm:p-6 lg:p-8 flex flex-col gap-5 min-w-0">
-              <div className="flex flex-col gap-2.5 min-w-0">
-                <div className="flex items-center gap-2 text-[0.8125rem] text-[var(--text-muted)] flex-wrap min-w-0">
+            <div className="p-3.5 md:p-6 lg:p-8 flex flex-col gap-3.5 md:gap-5 min-w-0">
+              <div className="flex flex-col gap-2 md:gap-2.5 min-w-0">
+                {/* Mobile chips (< 768px) */}
+                <div className="flex md:hidden items-center gap-1.5 flex-wrap min-w-0">
+                  <span
+                    className={`inline-flex items-center px-2 py-0.5 rounded-[0.375rem] text-[0.75rem] font-semibold ${getArticleStatusBadgeClass(
+                      activeDetail.status,
+                    )}`}
+                  >
+                    {activeDetail.status}
+                  </span>
+                  <span
+                    className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[0.75rem] font-semibold border whitespace-nowrap"
+                    style={getTopicBadgeStyle(activeDetail.topic)}
+                  >
+                    {activeDetail.topic}
+                  </span>
+                </div>
+
+                {/* Desktop inline meta line (768px+) — unchanged */}
+                <div className="hidden md:flex items-center gap-2 text-[0.8125rem] text-[var(--text-muted)] flex-wrap min-w-0">
                   <span
                     className={`inline-flex items-center px-2 py-0.5 rounded-[0.375rem] text-[0.75rem] font-semibold ${getArticleStatusBadgeClass(
                       activeDetail.status,
@@ -851,12 +1113,34 @@ export function ArticlesView({
                   <span className="tabular-nums">{activeDetail.readMinutes} min read</span>
                 </div>
 
-                <h1 className="font-display text-[clamp(1.375rem,2vw+0.7rem,1.875rem)] leading-[1.2] font-extrabold text-[var(--text)] break-words">
+                <h1 className="font-display text-[1.25rem] md:text-[clamp(1.375rem,2vw+0.7rem,1.875rem)] leading-[1.22] md:leading-[1.2] font-extrabold text-[var(--text)] break-words">
                   {activeDetail.title}
                 </h1>
 
+                {/* Mobile muted author/date/read-time row (< 768px) — no stray separator dots */}
+                <div className="flex md:hidden items-center gap-x-2.5 gap-y-1 flex-wrap text-[0.8125rem] text-[var(--text-muted)] min-w-0">
+                  <span className="inline-flex items-center gap-1.5 min-w-0">
+                    <CommentAvatar
+                      name={formatAuthorShort(
+                        activeDetail.authorEmail,
+                        activeDetail.authorName,
+                        user,
+                      )}
+                    />
+                    <span className="font-medium text-[var(--text)] truncate">
+                      {formatAuthorShort(
+                        activeDetail.authorEmail,
+                        activeDetail.authorName,
+                        user,
+                      )}
+                    </span>
+                  </span>
+                  <span className="tabular-nums">{activeDetail.createdAt}</span>
+                  <span className="tabular-nums">{activeDetail.readMinutes} min read</span>
+                </div>
+
                 {activeDetail.summary && (
-                  <p className="font-body text-body-md text-[var(--text-muted)] leading-[1.55] break-words">
+                  <p className="font-body text-[0.9375rem] md:text-body-md text-[var(--text-muted)] leading-[1.55] break-words">
                     {activeDetail.summary}
                   </p>
                 )}
@@ -888,19 +1172,19 @@ export function ArticlesView({
                 </div>
               ) : (
                 activeDetail.content && (
-                  <div className="font-body text-body-md text-[var(--text)] leading-[1.75] whitespace-pre-line break-words max-w-3xl">
+                  <div className="font-body text-[0.9375rem] md:text-body-md text-[var(--text)] leading-[1.65] md:leading-[1.75] whitespace-pre-line break-words max-w-3xl">
                     {activeDetail.content}
                   </div>
                 )
               )}
 
               {validLink && (
-                <div className="rounded-[0.75rem] bg-[var(--surface-subtle)] border border-[var(--border)] p-4 flex items-center justify-between gap-3 flex-wrap min-w-0">
+                <div className="rounded-[0.75rem] bg-[var(--surface-subtle)] border border-[var(--border)] p-3 md:p-4 flex items-center justify-between gap-3 flex-wrap min-w-0">
                   <div className="flex flex-col gap-0.5 min-w-0">
                     <span className="text-[0.8125rem] font-semibold text-[var(--text-muted)]">
                       External article link
                     </span>
-                    <span className="text-[0.875rem] text-[var(--text)] truncate max-w-full">
+                    <span className="text-[0.875rem] text-[var(--text)] break-all md:break-normal md:truncate max-w-full">
                       {validLink}
                     </span>
                   </div>
@@ -920,14 +1204,14 @@ export function ArticlesView({
                 Articles are separate from ideas and never become a project.
               </p>
 
-              <div className="flex items-center justify-between gap-3 pt-4 border-t border-[var(--border)] flex-wrap">
+              <div className="flex items-center justify-between gap-3 pt-3 md:pt-4 border-t border-[var(--border)] flex-wrap">
                 <div className="flex items-center gap-2 flex-wrap">
                   {isPublished && (
                     <Button
                       variant={likedByMe ? 'primary' : 'outline'}
                       onClick={() => handleToggleLike(activeDetail.id)}
                       aria-pressed={likedByMe}
-                      className="px-3.5"
+                      className="!min-h-[2.75rem] !h-11 md:!h-10 md:!min-h-[2.5rem] px-3.5"
                     >
                       <span
                         onAnimationEnd={() =>
@@ -952,7 +1236,7 @@ export function ArticlesView({
                   <Button
                     variant="outline"
                     onClick={() => handleShareArticle(activeDetail)}
-                    className="px-3.5"
+                    className="!min-h-[2.75rem] !h-11 md:!h-10 md:!min-h-[2.5rem] px-3.5"
                   >
                     <span className="material-symbols-outlined text-[1rem]">
                       {isCopied ? 'check' : 'share'}
@@ -972,6 +1256,7 @@ export function ArticlesView({
               canEdit={canModifyArticle}
               canDelete={isOwner}
               allowRenameReplace={false}
+              compactMobile
             />
           )}
 
@@ -980,7 +1265,7 @@ export function ArticlesView({
             <section
               ref={commentsSectionRef}
               id="article-comments"
-              className="rounded-[1rem] bg-[var(--surface)] border border-[var(--border)] shadow-[var(--shadow-card)] p-4 sm:p-5 flex flex-col gap-4 min-w-0 scroll-mt-24"
+              className="rounded-[0.875rem] md:rounded-[1rem] bg-[var(--surface)] border border-[var(--border)] shadow-[var(--shadow-card)] p-3.5 md:p-5 flex flex-col gap-3 md:gap-4 min-w-0 scroll-mt-24"
             >
               <div className="flex items-center justify-between gap-3 flex-wrap">
                 <div className="flex items-center gap-3 min-w-0">
@@ -1083,22 +1368,22 @@ export function ArticlesView({
                               }
                             : undefined
                         }
-                        className={`rounded-[0.875rem] border p-3.5 sm:p-4 flex flex-col gap-2.5 min-w-0 ${
+                        className={`rounded-[0.75rem] md:rounded-[0.875rem] border p-3 md:p-4 flex flex-col gap-2 md:gap-2.5 min-w-0 ${
                           isCommentAuthor
                             ? ''
                             : 'bg-[var(--surface-subtle)] border-[var(--border)]'
                         }`}
                       >
-                        <div className="flex items-start justify-between gap-2 flex-wrap min-w-0">
-                          <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="flex items-center md:items-start justify-between gap-2 flex-nowrap md:flex-wrap min-w-0">
+                          <div className="flex items-center gap-2 md:gap-2.5 min-w-0 flex-1">
                             <CommentAvatar name={authorLabel} />
-                            <div className="flex items-center gap-1.5 flex-wrap text-[0.8125rem] min-w-0">
-                              <span className="font-semibold text-[var(--text)]">
+                            <div className="flex items-center gap-x-1.5 gap-y-0.5 flex-nowrap md:flex-wrap overflow-hidden text-[0.8125rem] min-w-0">
+                              <span className="font-semibold text-[var(--text)] truncate md:overflow-visible md:whitespace-normal">
                                 {authorLabel}
                               </span>
                               {isCommentAuthor && (
                                 <span
-                                  className="px-1.5 py-0.5 rounded-full text-[0.6875rem] font-semibold leading-none"
+                                  className="px-1.5 py-0.5 rounded-full text-[0.6875rem] font-semibold leading-none shrink-0"
                                   style={{
                                     backgroundColor:
                                       'color-mix(in srgb, var(--tone-teal) 16%, transparent)',
@@ -1108,59 +1393,133 @@ export function ArticlesView({
                                   You
                                 </span>
                               )}
-                              <span aria-hidden="true" className="text-[var(--text-muted)]">
+                              <span aria-hidden="true" className="hidden md:inline text-[var(--text-muted)]">
                                 ·
                               </span>
-                              <span className="text-[var(--text-muted)] tabular-nums">
+                              <span className="text-[0.75rem] md:text-[0.8125rem] text-[var(--text-muted)] tabular-nums shrink-0">
                                 {entry.createdAt}
                               </span>
                               {entry.updatedAt && (
                                 <>
-                                  <span aria-hidden="true" className="text-[var(--text-muted)]">
+                                  <span aria-hidden="true" className="hidden md:inline text-[var(--text-muted)]">
                                     ·
                                   </span>
-                                  <span className="text-[var(--text-muted)] italic">edited</span>
+                                  <span className="text-[0.75rem] md:text-[0.8125rem] text-[var(--text-muted)] italic shrink-0">
+                                    edited
+                                  </span>
                                 </>
                               )}
                             </div>
                           </div>
 
                           {isCommentAuthor && !isEditingThis && !isConfirmingDelete && (
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => handleStartEditComment(entry)}
-                                disabled={isMutating}
-                                title="Edit comment"
-                                aria-label="Edit comment"
-                                className="w-7 h-7 inline-flex items-center justify-center rounded-[0.4375rem] border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--tone-teal)] hover:border-[var(--tone-teal)] hover:bg-[color-mix(in_srgb,var(--tone-teal)_12%,transparent)] transition-colors disabled:opacity-50 cursor-pointer"
+                            <>
+                              {/* Mobile "more" menu (< 768px) */}
+                              <div
+                                ref={openCommentMenuId === entry.id ? commentMenuRef : null}
+                                className="relative md:hidden shrink-0"
                               >
-                                <span
-                                  aria-hidden="true"
-                                  className="material-symbols-outlined text-[0.95rem]"
+                                <button
+                                  type="button"
+                                  disabled={isMutating}
+                                  aria-label="Comment actions"
+                                  aria-haspopup="menu"
+                                  aria-expanded={openCommentMenuId === entry.id}
+                                  onClick={() =>
+                                    setOpenCommentMenuId((prev) =>
+                                      prev === entry.id ? null : entry.id,
+                                    )
+                                  }
+                                  className="w-11 h-11 -mr-1.5 inline-flex items-center justify-center rounded-[0.5rem] text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:opacity-50 cursor-pointer"
                                 >
-                                  edit
-                                </span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingCommentId(null);
-                                  setDeletingCommentId(entry.id);
-                                }}
-                                disabled={isMutating}
-                                title="Delete comment"
-                                aria-label="Delete comment"
-                                className="w-7 h-7 inline-flex items-center justify-center rounded-[0.4375rem] border border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger-text)] hover:brightness-95 transition-[filter] disabled:opacity-50 cursor-pointer"
-                              >
-                                <span
-                                  aria-hidden="true"
-                                  className="material-symbols-outlined text-[0.95rem]"
+                                  <span
+                                    aria-hidden="true"
+                                    className="material-symbols-outlined text-[1.25rem]"
+                                  >
+                                    more_vert
+                                  </span>
+                                </button>
+
+                                {openCommentMenuId === entry.id && (
+                                  <div
+                                    role="menu"
+                                    className="absolute right-0 top-full mt-1 z-30 min-w-[9.5rem] rounded-[0.75rem] bg-[var(--surface)] border border-[var(--border)] shadow-[0_12px_28px_-8px_rgba(15,23,42,0.3)] p-1 flex flex-col gap-0.5"
+                                  >
+                                    <button
+                                      type="button"
+                                      role="menuitem"
+                                      disabled={isMutating}
+                                      onClick={() => handleStartEditComment(entry)}
+                                      className="min-h-[2.75rem] w-full px-3 rounded-[0.5rem] inline-flex items-center gap-2 text-left text-[0.875rem] font-medium text-[var(--text)] hover:bg-[var(--surface-hover)] disabled:opacity-50 cursor-pointer"
+                                    >
+                                      <span
+                                        aria-hidden="true"
+                                        className="material-symbols-outlined text-[1.0625rem] text-[var(--text-muted)]"
+                                      >
+                                        edit
+                                      </span>
+                                      <span>Edit</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      role="menuitem"
+                                      disabled={isMutating}
+                                      onClick={() => {
+                                        setOpenCommentMenuId(null);
+                                        setEditingCommentId(null);
+                                        setDeletingCommentId(entry.id);
+                                      }}
+                                      className="min-h-[2.75rem] w-full px-3 rounded-[0.5rem] inline-flex items-center gap-2 text-left text-[0.875rem] font-medium text-[var(--danger-text)] hover:bg-[var(--danger-bg)] disabled:opacity-50 cursor-pointer"
+                                    >
+                                      <span
+                                        aria-hidden="true"
+                                        className="material-symbols-outlined text-[1.0625rem]"
+                                      >
+                                        delete
+                                      </span>
+                                      <span>Delete</span>
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+
+                              {/* Desktop inline actions (768px+) — unchanged */}
+                              <div className="hidden md:flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => handleStartEditComment(entry)}
+                                  disabled={isMutating}
+                                  title="Edit comment"
+                                  aria-label="Edit comment"
+                                  className="w-7 h-7 inline-flex items-center justify-center rounded-[0.4375rem] border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--tone-teal)] hover:border-[var(--tone-teal)] hover:bg-[color-mix(in_srgb,var(--tone-teal)_12%,transparent)] transition-colors disabled:opacity-50 cursor-pointer"
                                 >
-                                  delete
-                                </span>
-                              </button>
-                            </div>
+                                  <span
+                                    aria-hidden="true"
+                                    className="material-symbols-outlined text-[0.95rem]"
+                                  >
+                                    edit
+                                  </span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingCommentId(null);
+                                    setDeletingCommentId(entry.id);
+                                  }}
+                                  disabled={isMutating}
+                                  title="Delete comment"
+                                  aria-label="Delete comment"
+                                  className="w-7 h-7 inline-flex items-center justify-center rounded-[0.4375rem] border border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger-text)] hover:brightness-95 transition-[filter] disabled:opacity-50 cursor-pointer"
+                                >
+                                  <span
+                                    aria-hidden="true"
+                                    className="material-symbols-outlined text-[0.95rem]"
+                                  >
+                                    delete
+                                  </span>
+                                </button>
+                              </div>
+                            </>
                           )}
                         </div>
 
@@ -1169,13 +1528,13 @@ export function ArticlesView({
                             <span className="text-[0.8125rem] font-medium text-[var(--danger-text)]">
                               Delete this comment? This cannot be undone.
                             </span>
-                            <div className="flex items-center gap-2 shrink-0">
+                            <div className="flex items-center justify-end gap-2 shrink-0 w-full md:w-auto">
                               <Button
                                 type="button"
                                 variant="outline"
                                 disabled={isMutating}
                                 onClick={() => setDeletingCommentId(null)}
-                                className="!h-8 !min-h-[2rem] px-3 rounded-[0.5rem] text-[0.8125rem]"
+                                className="!h-11 !min-h-[2.75rem] md:!h-8 md:!min-h-[2rem] px-3 rounded-[0.5rem] text-[0.8125rem]"
                               >
                                 Cancel
                               </Button>
@@ -1186,7 +1545,7 @@ export function ArticlesView({
                                 onClick={() =>
                                   handleConfirmDeleteComment(activeDetail.id, entry.id)
                                 }
-                                className="!h-8 !min-h-[2rem] px-3 rounded-[0.5rem] text-[0.8125rem] bg-[var(--danger-bg)] border-[var(--danger-border)] text-[var(--danger-text)]"
+                                className="!h-11 !min-h-[2.75rem] md:!h-8 md:!min-h-[2rem] px-3 rounded-[0.5rem] text-[0.8125rem] bg-[var(--danger-bg)] border-[var(--danger-border)] text-[var(--danger-text)]"
                               >
                                 {isMutating ? 'Deleting...' : 'Delete'}
                               </Button>
@@ -1199,6 +1558,12 @@ export function ArticlesView({
                             onSubmit={(e) =>
                               handleSaveEditComment(e, activeDetail.id, entry.id)
                             }
+                            onKeyDown={(e) => {
+                              if (e.key === 'Escape') {
+                                e.preventDefault();
+                                handleRequestCancelEditComment();
+                              }
+                            }}
                             className="flex flex-col gap-2.5"
                           >
                             <Textarea
@@ -1213,25 +1578,22 @@ export function ArticlesView({
                                 type="button"
                                 variant="outline"
                                 disabled={isMutating}
-                                onClick={() => {
-                                  setEditingCommentId(null);
-                                  setEditingCommentBody('');
-                                }}
-                                className="!h-9 !min-h-[2.25rem] px-3 rounded-[0.5rem] text-[0.8125rem]"
+                                onClick={handleRequestCancelEditComment}
+                                className="!h-11 !min-h-[2.75rem] md:!h-9 md:!min-h-[2.25rem] px-3 rounded-[0.5rem] text-[0.8125rem]"
                               >
                                 Cancel
                               </Button>
                               <Button
                                 type="submit"
                                 disabled={isMutating || !editingCommentBody.trim()}
-                                className="!h-9 !min-h-[2.25rem] px-4 rounded-[0.5rem] text-[0.8125rem] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-on)] font-semibold"
+                                className="!h-11 !min-h-[2.75rem] md:!h-9 md:!min-h-[2.25rem] px-4 rounded-[0.5rem] text-[0.8125rem] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-on)] font-semibold"
                               >
                                 {isMutating ? 'Saving...' : 'Save'}
                               </Button>
                             </div>
                           </form>
                         ) : (
-                          <p className="font-body text-[0.9375rem] leading-[1.6] text-[var(--text)] whitespace-pre-line break-words">
+                          <p className="font-body text-[0.875rem] md:text-[0.9375rem] leading-[1.55] md:leading-[1.6] text-[var(--text)] whitespace-pre-line break-words">
                             {entry.body}
                           </p>
                         )}
@@ -1243,23 +1605,27 @@ export function ArticlesView({
 
               <form
                 onSubmit={(e) => handlePostComment(e, activeDetail.id)}
-                className="flex flex-col gap-3 pt-2 border-t border-[var(--border)]"
+                className="flex flex-col gap-2.5 md:gap-3 pt-2.5 md:pt-2 border-t border-[var(--border)]"
               >
                 <Textarea
+                  ref={composerTextareaRef}
                   label="Add a comment"
-                  rows={4}
+                  rows={1}
                   value={commentBody}
                   onChange={(e) => setCommentBody(e.target.value)}
                   disabled={isMutating}
                   placeholder="Write your thoughts, questions, or takeaways on this article..."
-                  className="min-h-[7rem]"
+                  className="!min-h-[2.75rem] max-h-[10rem] overflow-y-auto resize-none md:!min-h-[7rem] md:max-h-none md:resize-y"
                 />
 
-                <div className="flex items-center justify-end gap-3 flex-wrap">
+                <div
+                  ref={postCommentWrapRef}
+                  className="flex items-center justify-end gap-3 flex-wrap"
+                >
                   <Button
                     type="submit"
                     disabled={isMutating || !commentBody.trim()}
-                    className="!h-10 !min-h-[2.5rem] px-5 rounded-[0.625rem] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-on)] font-semibold shadow-[var(--shadow-card)] disabled:bg-[var(--surface-hover)] disabled:text-[var(--text-muted)] disabled:shadow-none shrink-0"
+                    className="w-full md:w-auto !h-11 !min-h-[2.75rem] md:!h-10 md:!min-h-[2.5rem] px-5 rounded-[0.625rem] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-on)] font-semibold shadow-[var(--shadow-card)] disabled:bg-[var(--surface-hover)] disabled:text-[var(--text-muted)] disabled:shadow-none shrink-0"
                   >
                     <span
                       aria-hidden="true"
@@ -1274,6 +1640,67 @@ export function ArticlesView({
                 </div>
               </form>
             </section>
+          )}
+
+          {/* Mobile Floating Back to Top (< 768px) */}
+          {showFloatingTop && (
+            <button
+              type="button"
+              onClick={handleScrollToTop}
+              aria-label="Back to top"
+              className="md:hidden fixed right-3.5 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-30 w-11 h-11 rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] shadow-[0_8px_24px_-6px_rgba(15,23,42,0.32)] inline-flex items-center justify-center hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] active:scale-[0.96] transition-transform cursor-pointer"
+            >
+              <span aria-hidden="true" className="material-symbols-outlined text-[1.25rem]">
+                arrow_upward
+              </span>
+            </button>
+          )}
+
+          {pendingDiscardAction && (
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[rgba(15,23,42,0.52)] backdrop-blur-[1px]"
+              onClick={(event) => {
+                if (event.target === event.currentTarget) {
+                  setPendingDiscardAction(null);
+                }
+              }}
+            >
+              <div
+                role="alertdialog"
+                aria-modal="true"
+                aria-labelledby={discardDialogTitleId}
+                className="w-full max-w-[26rem] rounded-[1rem] bg-[var(--surface)] border border-[var(--border)] shadow-[0_20px_50px_-12px_rgba(15,23,42,0.35)] p-5 flex flex-col gap-4"
+              >
+                <div className="flex flex-col gap-1.5">
+                  <h3
+                    id={discardDialogTitleId}
+                    className="font-display text-[1.125rem] font-bold text-[var(--text)]"
+                  >
+                    Discard unsaved changes?
+                  </h3>
+                  <p className="font-body text-[0.875rem] text-[var(--text-muted)]">
+                    Your comment text hasn&apos;t been saved yet. If you leave now, those changes
+                    will be lost.
+                  </p>
+                </div>
+                <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2.5">
+                  <Button
+                    variant="outline"
+                    onClick={() => setPendingDiscardAction(null)}
+                    className="min-h-[2.75rem]"
+                  >
+                    Keep editing
+                  </Button>
+                  <Button
+                    variant="danger"
+                    onClick={handleConfirmDiscardCommentChanges}
+                    className="min-h-[2.75rem]"
+                  >
+                    Discard changes
+                  </Button>
+                </div>
+              </div>
+            </div>
           )}
 
           <AddArticleModal

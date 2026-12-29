@@ -210,6 +210,17 @@ export function AddArticleModal({
     onClose();
   };
 
+  // Warn before unloading the page when the modal has unsaved changes
+  useEffect(() => {
+    if (!open || !isDirty) return;
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [open, isDirty]);
+
   // Auto-grow body textarea with a minimum height of 8 rows
   useEffect(() => {
     if (!open) return;

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import type { AuthUser } from '../../api/authApi';
+import { isUsingMock } from '../../services/workspaceService';
 import type {
   DashboardActionItem,
   DashboardData,
@@ -144,6 +145,24 @@ export function DashboardView({
           <span>Share project idea</span>
         </Button>
       </section>
+
+      {isUsingMock('getDashboardData') && (
+        <div
+          role="note"
+          className="rounded-[0.75rem] bg-[var(--surface-subtle)] border border-[var(--border)] px-3.5 py-2.5 flex items-start gap-2.5 text-[0.8125rem] text-[var(--text-muted)]"
+        >
+          <span
+            aria-hidden="true"
+            className="material-symbols-outlined text-[1.125rem] shrink-0 mt-0.5 text-[var(--text-muted)]"
+          >
+            info
+          </span>
+          <span>
+            Showing preview data while live dashboard APIs are pending. Actions on this screen are
+            for preview only.
+          </span>
+        </div>
+      )}
 
       {/* 2. My actions: due, late and returned substages; reviews if I am a captain */}
       <section aria-labelledby="dashboard-actions-heading" className="flex flex-col gap-3 min-w-0">

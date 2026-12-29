@@ -299,6 +299,17 @@ export function IdeaFormModal({
     onClose();
   };
 
+  // Warn before unloading the page when the modal has unsaved changes
+  useEffect(() => {
+    if (!open || !isDirty) return;
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [open, isDirty]);
+
   // Scroll down to the duplicate / similar-idea warning whenever one is returned
   useEffect(() => {
     if (!duplicateNotice) return;

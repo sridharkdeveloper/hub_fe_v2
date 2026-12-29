@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import type { AuthUser } from '../../api/authApi';
+import { isUsingMock } from '../../services/workspaceService';
 import type { ProjectHealth, ProjectItem, ProjectRole, ProjectStatus } from '../../types/workspace';
 import { PROJECT_STAGES } from '../../types/workspace';
 import { CardGrid } from '../ui/CardGrid';
@@ -95,6 +96,24 @@ export function ProjectsListView({
             : 'Projects where you serve as Captain, Assignee, or Contributor.'}
         </p>
       </section>
+
+      {isUsingMock('getProjects') && (
+        <div
+          role="note"
+          className="rounded-[0.75rem] bg-[var(--surface-subtle)] border border-[var(--border)] px-3.5 py-2.5 flex items-start gap-2.5 text-[0.8125rem] text-[var(--text-muted)]"
+        >
+          <span
+            aria-hidden="true"
+            className="material-symbols-outlined text-[1.125rem] shrink-0 mt-0.5 text-[var(--text-muted)]"
+          >
+            info
+          </span>
+          <span>
+            Showing preview projects while live project APIs are pending. Changes won&apos;t persist
+            after refresh.
+          </span>
+        </div>
+      )}
 
       <div className="rounded-[0.75rem] bg-light-surface border border-light-outline-variant/70 p-3.5 sm:p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 min-w-0">
         <Input
