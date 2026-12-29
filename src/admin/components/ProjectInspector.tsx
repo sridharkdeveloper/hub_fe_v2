@@ -137,20 +137,17 @@ export function ProjectInspector({
 
   return (
     <div className="pm-card p-3.5 lg:p-5 space-y-4 lg:space-y-5 min-w-0">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 min-w-0">
-        <div className="space-y-1.5 min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="font-headline text-headline-md text-ink">{project.name}</h2>
-            <StatusChip
-              tone="brand"
-              label={`Stage ${stageStep}: ${project.currentStage}`}
-              size="md"
-            />
-            <StatusChip tone={slaTone} label={slaLabel} size="md" />
-            {project.isArchived && <StatusChip tone="hold" label="Archived" size="md" />}
-          </div>
-          <p className="font-body text-body-md text-ink-muted">{project.description}</p>
+      {/* Sticky Header */}
+      <div className="sticky top-[calc(3.75rem+env(safe-area-inset-top))] lg:top-0 z-20 -mx-3.5 lg:-mx-5 -mt-3.5 lg:-mt-5 px-3.5 lg:px-5 py-3 bg-surface/95 backdrop-blur-sm border-b border-line rounded-t-[var(--radius-md)] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 min-w-0">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <h2 className="font-headline text-headline-md text-ink truncate">{project.name}</h2>
+          <StatusChip
+            tone="brand"
+            label={`Stage ${stageStep}: ${project.currentStage}`}
+            size="md"
+          />
+          <StatusChip tone={slaTone} label={slaLabel} size="md" />
+          {project.isArchived && <StatusChip tone="hold" label="Archived" size="md" />}
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -200,12 +197,16 @@ export function ProjectInspector({
             type="button"
             onClick={onClose}
             aria-label="Close project inspector"
-            className="min-h-[38px] min-w-[38px] p-2 flex items-center justify-center rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink-muted hover:text-ink"
+            className="min-h-[44px] min-w-[44px] p-2 flex items-center justify-center rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink-muted hover:text-ink transition-colors"
           >
             <span className="material-symbols-outlined text-[20px]">close</span>
           </button>
         </div>
       </div>
+
+      {project.description && (
+        <p className="font-body text-body-md text-ink-muted">{project.description}</p>
+      )}
 
       {/* Project Lifecycle Status Controls */}
       <div className="rounded-xl border border-line bg-surface-subtle/50 p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
@@ -283,7 +284,7 @@ export function ProjectInspector({
             accent={captain ? 'admin' : 'neutral'}
           />
           <div className="min-w-0">
-            <p className="font-label text-[11px] font-semibold text-brand-ink uppercase tracking-wide">
+            <p className="font-label text-label-sm font-semibold text-brand-ink uppercase tracking-wide">
               Project Captain (1 per project)
             </p>
             <p className="font-headline text-title-md text-ink mt-0.5 truncate">
@@ -331,70 +332,112 @@ export function ProjectInspector({
         <StageStepper stages={stages} currentStageId={project.currentStage} />
 
         {/* Stage Gate & Gated Advance + Admin Override */}
-        <div className="pt-2 border-t border-line flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="space-y-0.5">
-            <p className="font-label text-label-md text-ink">
-              Stage Gate ({stageDef?.gate ?? 'Admin'} Approval):{' '}
-              <span
-                className={
-                  project.gateStatus === 'Approved'
-                    ? 'text-done-ink font-semibold'
-                    : 'text-brand-ink font-semibold'
-                }
-              >
-                {project.gateStatus}
-              </span>
-            </p>
-            <p className="font-body text-[12px] text-ink-muted">
-              {project.gateStatus === 'Approved'
-                ? `Approved by ${project.gateApprovedBy} on ${project.gateApprovedAt}`
-                : gateCheck.allowed
-                  ? 'All substages are approved. Ready for stage gate sign-off.'
-                  : gateCheck.reason}
-            </p>
-          </div>
+        {(() => {
+          const isApproved = project.gateStatus === 'Approved';
+          const isReadyForApproval = project.gateStatus === 'Pending' && gateCheck.allowed;
+          const gateContainerClass = isApproved
+            ? 'bg-done-bg/70 border-done-border'
+            : isReadyForApproval
+              ? 'bg-brand-tint/60 border-brand/45'
+              : 'bg-surface border-line';
+          const gateIcon = isApproved
+            ? 'check_circle'
+            : isReadyForApproval
+              ? 'verified_user'
+              : 'lock';
+          const gateIconColor = isApproved
+            ? 'text-done-ink'
+            : isReadyForApproval
+              ? 'text-brand-ink'
+              : 'text-ink-muted';
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {project.gateStatus === 'Pending' && (
-              <button
-                type="button"
-                disabled={!gateCheck.allowed}
-                onClick={onApproveStageGate}
-                className="px-3.5 py-2 rounded-lg bg-nav-active-bg hover:bg-brand-tint disabled:bg-surface-subtle disabled:text-ink-subtle text-nav-active-ink border border-brand/40 font-label text-label-sm font-semibold transition-colors whitespace-nowrap"
-              >
-                Approve Gate ({stageDef?.gate ?? 'Admin'})
-              </button>
-            )}
+          return (
+            <div
+              className={`rounded-xl border p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3 ${gateContainerClass}`}
+            >
+              <div className="flex items-start gap-2.5 min-w-0">
+                <span
+                  className={`material-symbols-outlined text-[20px] mt-0.5 shrink-0 ${gateIconColor}`}
+                  aria-hidden="true"
+                >
+                  {gateIcon}
+                </span>
+                <div className="space-y-0.5 min-w-0">
+                  <p className="font-label text-label-md text-ink">
+                    Stage Gate ({stageDef?.gate ?? 'Admin'} Approval):{' '}
+                    <span
+                      className={
+                        isApproved
+                          ? 'text-done-ink font-semibold'
+                          : isReadyForApproval
+                            ? 'text-brand-ink font-semibold'
+                            : 'text-ink-muted font-semibold'
+                      }
+                    >
+                      {project.gateStatus}
+                    </span>
+                  </p>
+                  <p className="font-body text-label-sm text-ink-muted">
+                    {isApproved
+                      ? `Approved by ${project.gateApprovedBy} on ${project.gateApprovedAt}`
+                      : gateCheck.allowed
+                        ? 'All substages are approved. Approve gate sign-off to unlock advancement.'
+                        : gateCheck.reason}
+                  </p>
+                </div>
+              </div>
 
-            {stageIndex < stages.length - 1 && (
-              <button
-                type="button"
-                disabled={!canAdvanceStage}
-                onClick={onAdvanceApprovedStage}
-                title={
-                  canAdvanceStage
-                    ? `Advance to ${stages[stageIndex + 1]?.id}`
-                    : 'Requires all substages Approved + Stage Gate Approved'
-                }
-                className="inline-flex items-center gap-1 px-3.5 py-2 rounded-lg bg-brand hover:bg-brand-hover disabled:bg-surface-subtle disabled:text-ink-subtle text-brand-on font-label text-label-sm font-semibold transition-colors whitespace-nowrap"
-              >
-                <span>Advance to {stages[stageIndex + 1]?.id}</span>
-                <span className="material-symbols-outlined text-[16px]">arrow_forward</span>
-              </button>
-            )}
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {project.gateStatus === 'Pending' && (
+                  <button
+                    type="button"
+                    disabled={!gateCheck.allowed}
+                    onClick={onApproveStageGate}
+                    className={`px-3.5 py-2 rounded-lg font-label text-label-sm font-semibold transition-colors whitespace-nowrap ${
+                      gateCheck.allowed
+                        ? 'bg-brand hover:bg-brand-hover text-brand-on'
+                        : 'bg-surface-subtle text-ink-subtle border border-line'
+                    }`}
+                  >
+                    1. Approve Gate ({stageDef?.gate ?? 'Admin'})
+                  </button>
+                )}
 
-            {session.role === 'Admin' && (
-              <button
-                type="button"
-                onClick={() => setOverrideModalOpen(true)}
-                className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-label-sm transition-colors whitespace-nowrap"
-              >
-                <span className="material-symbols-outlined text-[16px]">admin_panel_settings</span>
-                <span>Admin Override</span>
-              </button>
-            )}
-          </div>
-        </div>
+                {stageIndex < stages.length - 1 && (
+                  <button
+                    type="button"
+                    disabled={!canAdvanceStage}
+                    onClick={onAdvanceApprovedStage}
+                    title={
+                      canAdvanceStage
+                        ? `Advance to ${stages[stageIndex + 1]?.id}`
+                        : 'Requires all substages Approved + Stage Gate Approved'
+                    }
+                    className="inline-flex items-center gap-1 px-3.5 py-2 rounded-lg bg-brand hover:bg-brand-hover disabled:bg-surface-subtle disabled:text-ink-subtle disabled:border disabled:border-line text-brand-on font-label text-label-sm font-semibold transition-colors whitespace-nowrap"
+                  >
+                    <span>2. Advance to {stages[stageIndex + 1]?.id}</span>
+                    <span className="material-symbols-outlined text-[16px]">arrow_forward</span>
+                  </button>
+                )}
+
+                {session.role === 'Admin' && (
+                  <div className="sm:pl-2 sm:border-l sm:border-line">
+                    <button
+                      type="button"
+                      onClick={() => setOverrideModalOpen(true)}
+                      className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-label-sm transition-colors whitespace-nowrap"
+                    >
+                      <span className="material-symbols-outlined text-[16px]">
+                        admin_panel_settings
+                      </span>
+                      <span>Admin Override</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })()}
       </div>
 
       {/* Current Stage Substages Workflow */}
@@ -405,7 +448,7 @@ export function ProjectInspector({
               {project.currentStage} Substages (
               {substages.filter((s) => s.status === 'Approved').length}/{substages.length})
             </h3>
-            <p className="font-body text-[12px] text-ink-muted">
+            <p className="font-body text-label-sm text-ink-muted">
               Flow: Not Started → In Progress → Bug Me Validation (if documented) → Captain/Admin
               Review → Approved. Rework returns to In Progress with a comment.
             </p>
@@ -452,7 +495,7 @@ export function ProjectInspector({
                         <StatusChip tone="hold" label="Captain's own work · Admin review" />
                       )}
                       {linkedDoc && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-surface-subtle border border-line font-label text-[11px] text-brand-ink">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-surface-subtle border border-line font-label text-label-sm text-brand-ink">
                           <span className="material-symbols-outlined text-[13px]">description</span>
                           <span>
                             {linkedDoc.title} ({linkedDoc.validationStatus})
@@ -461,7 +504,7 @@ export function ProjectInspector({
                       )}
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-3 text-[12px] font-body text-ink-muted">
+                    <div className="flex flex-wrap items-center gap-3 text-label-sm font-body text-ink-muted">
                       <span>Owner team: {sub.ownerTeam}</span>
                       <label className="inline-flex items-center gap-1.5">
                         <span>Assignee:</span>
@@ -473,7 +516,7 @@ export function ProjectInspector({
                               project.members.find((m) => m.email === e.target.value) || null;
                             onAssignSubstageMember(project.currentStage, sub.id, member);
                           }}
-                          className="px-2 py-0.5 rounded-lg border border-line bg-surface text-[12px] text-ink focus:border-brand focus:outline-none"
+                          className="px-2 py-0.5 rounded-lg border border-line bg-surface text-label-sm text-ink focus:border-brand focus:outline-none"
                         >
                           <option value="">Unassigned</option>
                           {project.members.map((m) => (
@@ -519,11 +562,11 @@ export function ProjectInspector({
                 </div>
 
                 {transition.blockedReason && sub.status !== 'Approved' && (
-                  <p className="font-body text-[12px] text-risk-ink">{transition.blockedReason}</p>
+                  <p className="font-body text-label-sm text-risk-ink">{transition.blockedReason}</p>
                 )}
 
                 {sub.reworkComment && (
-                  <div className="rounded-lg border border-risk-border bg-risk-bg px-3 py-2 text-[12px] text-risk-ink">
+                  <div className="rounded-lg border border-risk-border bg-risk-bg px-3 py-2 text-label-sm text-risk-ink">
                     <strong>Rework note:</strong> {sub.reworkComment}
                   </div>
                 )}

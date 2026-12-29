@@ -72,54 +72,112 @@ export function Drawer({
           </div>
 
           <nav aria-label="Mobile drawer navigation" className="space-y-1">
-            {items.map((item) => {
-              const isActive = activeNav === item.id;
-              const badgeCount = badges[item.id];
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    onSelectNav(item.id);
-                    onClose();
-                  }}
-                  aria-current={isActive ? 'page' : undefined}
-                  className={`relative w-full min-h-[42px] flex items-center justify-between gap-3 px-3 py-2 rounded-lg font-label text-label-lg transition-colors duration-150 text-left ${
-                    isActive
-                      ? 'bg-nav-active-bg text-nav-active-ink font-semibold'
-                      : 'text-ink-muted hover:bg-surface-subtle hover:text-ink'
-                  }`}
-                >
-                  {isActive && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute left-0 top-2 bottom-2 w-[3px] rounded-r bg-brand"
-                    />
-                  )}
-                  <span className="flex items-center gap-2.5 min-w-0">
-                    <span
-                      className={`material-symbols-outlined text-headline-md shrink-0 ${
-                        isActive ? 'text-brand-ink' : 'text-ink-subtle'
-                      }`}
-                    >
-                      {item.icon}
+            {items
+              .filter((item) => item.id !== 'workflow' && item.id !== 'settings')
+              .map((item) => {
+                const isActive = activeNav === item.id;
+                const badgeCount = badges[item.id];
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      onSelectNav(item.id);
+                      onClose();
+                    }}
+                    aria-current={isActive ? 'page' : undefined}
+                    className={`relative w-full min-h-[42px] flex items-center justify-between gap-3 px-3 py-2 rounded-lg font-label text-label-lg transition-colors duration-150 text-left ${
+                      isActive
+                        ? 'bg-nav-active-bg text-nav-active-ink font-semibold'
+                        : 'text-ink-muted hover:bg-surface-subtle hover:text-ink'
+                    }`}
+                  >
+                    {isActive && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute left-0 top-2 bottom-2 w-[3px] rounded-r bg-brand"
+                      />
+                    )}
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={`material-symbols-outlined text-headline-md shrink-0 ${
+                          isActive ? 'text-brand-ink' : 'text-ink-subtle'
+                        }`}
+                      >
+                        {item.icon}
+                      </span>
+                      <span className="truncate">{item.label}</span>
                     </span>
-                    <span className="truncate">{item.label}</span>
-                  </span>
-                  {typeof badgeCount === 'number' && badgeCount > 0 && (
-                    <span
-                      className={`px-1.5 py-0.5 rounded-md text-[11px] leading-none font-semibold tabular-nums shrink-0 ${
-                        isActive
-                          ? 'bg-brand text-brand-on'
-                          : 'bg-surface-subtle text-ink-muted border border-line'
-                      }`}
-                    >
-                      {badgeCount}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
+                    {typeof badgeCount === 'number' && badgeCount > 0 && (
+                      <span
+                        className={`px-1.5 py-0.5 rounded-md text-label-sm leading-none font-semibold tabular-nums shrink-0 ${
+                          isActive
+                            ? 'bg-brand text-brand-on'
+                            : 'bg-surface-subtle text-ink-muted border border-line'
+                        }`}
+                      >
+                        {badgeCount}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+
+            {items.some((item) => item.id === 'workflow' || item.id === 'settings') && (
+              <div className="pt-2 mt-2 border-t border-line space-y-1">
+                <p className="px-3 pb-0.5 font-label text-label-sm text-ink-subtle">Administration</p>
+                {items
+                  .filter((item) => item.id === 'workflow' || item.id === 'settings')
+                  .map((item) => {
+                    const isActive = activeNav === item.id;
+                    const badgeCount = badges[item.id];
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          onSelectNav(item.id);
+                          onClose();
+                        }}
+                        aria-current={isActive ? 'page' : undefined}
+                        className={`relative w-full min-h-[42px] flex items-center justify-between gap-3 px-3 py-2 rounded-lg font-label text-label-lg transition-colors duration-150 text-left ${
+                          isActive
+                            ? 'bg-nav-active-bg text-nav-active-ink font-semibold'
+                            : 'text-ink-muted hover:bg-surface-subtle hover:text-ink'
+                        }`}
+                      >
+                        {isActive && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute left-0 top-2 bottom-2 w-[3px] rounded-r bg-brand"
+                          />
+                        )}
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          <span
+                            className={`material-symbols-outlined text-headline-md shrink-0 ${
+                              isActive ? 'text-brand-ink' : 'text-ink-subtle'
+                            }`}
+                          >
+                            {item.icon}
+                          </span>
+                          <span className="truncate">{item.label}</span>
+                        </span>
+                        {typeof badgeCount === 'number' && badgeCount > 0 && (
+                          <span
+                            className={`px-1.5 py-0.5 rounded-md text-label-sm leading-none font-semibold tabular-nums shrink-0 ${
+                              isActive
+                                ? 'bg-brand text-brand-on'
+                                : 'bg-surface-subtle text-ink-muted border border-line'
+                            }`}
+                          >
+                            {badgeCount}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+              </div>
+            )}
           </nav>
         </div>
 

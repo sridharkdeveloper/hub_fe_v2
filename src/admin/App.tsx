@@ -78,6 +78,42 @@ interface ErrorDialogState {
   message: string;
 }
 
+type ToastTone = 'success' | 'error' | 'warning' | 'info';
+
+interface ToastState {
+  message: string;
+  tone: ToastTone;
+  actionLabel?: string;
+  onAction?: () => void;
+  durationMs: number;
+}
+
+const TOAST_STYLES: Record<
+  ToastTone,
+  { borderClass: string; icon: string; iconClass: string }
+> = {
+  success: {
+    borderClass: 'border-done-border',
+    icon: 'check_circle',
+    iconClass: 'text-done-ink',
+  },
+  error: {
+    borderClass: 'border-breached-border',
+    icon: 'error',
+    iconClass: 'text-breached-ink',
+  },
+  warning: {
+    borderClass: 'border-risk-border',
+    icon: 'warning',
+    iconClass: 'text-risk-ink',
+  },
+  info: {
+    borderClass: 'border-track-border',
+    icon: 'info',
+    iconClass: 'text-track-ink',
+  },
+};
+
 interface ProjectReturnState {
   nav: NavSection;
   windowScrollY: number;
@@ -141,12 +177,11 @@ export default function App() {
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
   const [errorDialog, setErrorDialog] = useState<ErrorDialogState | null>(null);
 
-  const [toastState, setToastState] = useState<{
-    message: string;
-    actionLabel?: string;
-    onAction?: () => void;
-  } | null>(null);
+  const [toastState, setToastState] = useState<ToastState | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const toastRemainingRef = useRef(3000);
+  const toastStartedAtRef = useRef(0);
+  const toastPausedRef = useRef(false);
 
   const activeStages = appState.stages?.length ? appState.stages : STAGES;
   const allowedDomains = appState.settings.allowedDomains?.length
@@ -176,21 +211,63 @@ export default function App() {
     };
   }, []);
 
-  const showToast = (
-    msg: string,
-    options?: { actionLabel?: string; onAction?: () => void; durationMs?: number },
-  ) => {
-    setToastState({
-      message: msg,
-      actionLabel: options?.actionLabel,
-      onAction: options?.onAction,
-    });
+  const clearToastTimer = () => {
     if (toastTimerRef.current !== null) {
       window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
     }
+  };
+
+  const scheduleToastDismiss = (ms: number) => {
+    clearToastTimer();
+    toastRemainingRef.current = ms;
+    toastStartedAtRef.current = Date.now();
     toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null;
+      toastPausedRef.current = false;
       setToastState(null);
-    }, options?.durationMs ?? 3000);
+    }, ms);
+  };
+
+  const pauseToastTimer = () => {
+    if (toastPausedRef.current || toastTimerRef.current === null) return;
+    const elapsed = Date.now() - toastStartedAtRef.current;
+    toastRemainingRef.current = Math.max(800, toastRemainingRef.current - elapsed);
+    clearToastTimer();
+    toastPausedRef.current = true;
+  };
+
+  const resumeToastTimer = () => {
+    if (!toastPausedRef.current) return;
+    toastPausedRef.current = false;
+    scheduleToastDismiss(toastRemainingRef.current);
+  };
+
+  const dismissToast = () => {
+    clearToastTimer();
+    toastPausedRef.current = false;
+    setToastState(null);
+  };
+
+  const showToast = (
+    msg: string,
+    options?: {
+      tone?: ToastTone;
+      actionLabel?: string;
+      onAction?: () => void;
+      durationMs?: number;
+    },
+  ) => {
+    const durationMs = options?.durationMs ?? 3000;
+    toastPausedRef.current = false;
+    setToastState({
+      message: msg,
+      tone: options?.tone ?? 'success',
+      actionLabel: options?.actionLabel,
+      onAction: options?.onAction,
+      durationMs,
+    });
+    scheduleToastDismiss(durationMs);
   };
 
   const commitState = (next: AppPersistedState) => {
@@ -203,7 +280,7 @@ export default function App() {
     const preset = ROLE_PRESETS[role];
     dataService.saveSession(preset);
     setSession(preset);
-    showToast(`Switched test role to ${role} (${preset.userName})`);
+    showToast(`Switched test role to ${role} (${preset.userName})`, { tone: 'info' });
   };
 
   const handleSelectPersona = (employee: DirectoryEmployee) => {
@@ -215,7 +292,7 @@ export default function App() {
     };
     dataService.saveSession(nextSession);
     setSession(nextSession);
-    showToast(`Active persona: ${employee.name} (${employee.functionalTeam})`);
+    showToast(`Active persona: ${employee.name} (${employee.functionalTeam})`, { tone: 'info' });
   };
 
   // Navigation badges
@@ -320,6 +397,7 @@ export default function App() {
     if (!alreadyInProject && targetProject.status === 'Active' && activeCount >= 2) {
       showToast(
         `Assigned ${payload.employee.name} (Warning: now on ${activeCount + 1} active projects)`,
+        { tone: 'warning' },
       );
     } else {
       showToast(
@@ -380,7 +458,7 @@ export default function App() {
         setAppState(next);
         if (selectedProjectId === project.id) setSelectedProjectId(null);
         setConfirmDialog(null);
-        showToast(`Archived "${project.name}"`);
+        showToast(`Archived "${project.name}"`, { tone: 'warning' });
       },
     });
   };
@@ -403,6 +481,7 @@ export default function App() {
       nextStatus === 'On Hold'
         ? 'Project put On Hold (SLA timer paused)'
         : `Project status updated to ${nextStatus}`,
+      { tone: nextStatus === 'On Hold' || nextStatus === 'Cancelled' ? 'warning' : 'success' },
     );
   };
 
@@ -422,7 +501,10 @@ export default function App() {
       comment,
     });
     setAppState(next);
-    showToast(comment ? 'Substage returned to In Progress for rework' : `Substage moved to ${nextStatus}`);
+    showToast(
+      comment ? 'Substage returned to In Progress for rework' : `Substage moved to ${nextStatus}`,
+      comment ? { tone: 'warning' } : undefined,
+    );
   };
 
   const handleAssignSubstageMember = (
@@ -494,7 +576,7 @@ export default function App() {
       actor: session,
     });
     setAppState(next);
-    showToast(`Admin override logged: moved to ${targetStage}`);
+    showToast(`Admin override logged: moved to ${targetStage}`, { tone: 'warning' });
   };
 
   // Stage config handlers
@@ -629,7 +711,7 @@ export default function App() {
       actor: session,
     });
     setAppState(next);
-    showToast(`Idea marked ${status}`);
+    showToast(`Idea marked ${status}`, { tone: 'warning' });
   };
 
   const handleResubmitIdea = (ideaId: string) => {
@@ -662,7 +744,7 @@ export default function App() {
       return;
     }
     setAppState(res.state);
-    showToast('Idea archived');
+    showToast('Idea archived', { tone: 'warning' });
   };
 
   const handleUnarchiveIdea = (ideaId: string) => {
@@ -728,7 +810,7 @@ export default function App() {
         e.id === employeeId ? { ...e, isArchived: true } : e,
       ),
     });
-    showToast(`Archived ${emp.name} from active directory`);
+    showToast(`Archived ${emp.name} from active directory`, { tone: 'warning' });
   };
 
   // Documents & Articles handlers
@@ -750,13 +832,15 @@ export default function App() {
       actor: session,
     });
     setAppState(next);
-    showToast(`Document marked ${status}`);
+    showToast(`Document marked ${status}`, {
+      tone: status === 'Revision Needed' ? 'warning' : 'success',
+    });
   };
 
   const handleArchiveDocument = (documentId: string) => {
     const next = dataService.archiveDocument(appState, documentId);
     setAppState(next);
-    showToast('Document archived');
+    showToast('Document archived', { tone: 'warning' });
   };
 
   const handleCreateArticle = (article: Omit<ArticleItem, 'id' | 'publishedAt'>) => {
@@ -768,7 +852,7 @@ export default function App() {
   const handleArchiveArticle = (articleId: string) => {
     const next = dataService.archiveArticle(appState, articleId);
     setAppState(next);
-    showToast('Article archived');
+    showToast('Article archived', { tone: 'warning' });
   };
 
   const handleSaveSettings = (nextSettings: HubSettings) => {
@@ -887,6 +971,7 @@ export default function App() {
     showToast(
       `Reassigned "${previousProjectSnapshot.name}" from ${payload.fromEmployee.name} to ${payload.toEmployee.name}`,
       {
+        tone: 'info',
         actionLabel: 'Undo',
         durationMs: 8000,
         onAction: () => {
@@ -905,11 +990,7 @@ export default function App() {
   };
 
   return (
-    <div
-      className={`min-h-[100dvh] lg:h-[100dvh] lg:overflow-hidden flex flex-col w-full bg-canvas text-ink ${
-        activeNav === 'overview' ? 'app-fit' : ''
-      }`}
-    >
+    <div className="min-h-[100dvh] lg:h-[100dvh] lg:overflow-hidden flex flex-col w-full bg-canvas text-ink">
       <AppHeader
         activeNav={activeNav}
         onSelectNav={handleSelectNav}
@@ -1172,29 +1253,54 @@ export default function App() {
         onClose={() => setErrorDialog(null)}
       />
 
-      {toastState && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] left-4 right-4 sm:left-auto sm:right-6 lg:bottom-6 z-50 bg-surface-elevated text-ink border border-brand/45 rounded-xl px-4 py-3 shadow-lg flex items-center justify-between gap-3 max-w-md"
-        >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="material-symbols-outlined text-brand-ink text-headline-md shrink-0">
-              check_circle
-            </span>
-            <span className="font-body text-body-md">{toastState.message}</span>
+      {toastState && (() => {
+        const toneStyle = TOAST_STYLES[toastState.tone];
+        const isAlert = toastState.tone === 'error' || toastState.tone === 'warning';
+        return (
+          <div
+            role={isAlert ? 'alert' : 'status'}
+            aria-live={isAlert ? 'assertive' : 'polite'}
+            onMouseEnter={pauseToastTimer}
+            onMouseLeave={resumeToastTimer}
+            onFocus={pauseToastTimer}
+            onBlur={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                resumeToastTimer();
+              }
+            }}
+            className={`fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] left-4 right-4 sm:left-auto sm:right-6 lg:bottom-6 z-50 bg-surface-elevated text-ink border ${toneStyle.borderClass} rounded-xl px-4 py-3 shadow-lg flex items-center justify-between gap-3 max-w-md`}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span
+                className={`material-symbols-outlined text-headline-md shrink-0 ${toneStyle.iconClass}`}
+                aria-hidden="true"
+              >
+                {toneStyle.icon}
+              </span>
+              <span className="font-body text-body-md">{toastState.message}</span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {toastState.actionLabel && toastState.onAction && (
+                <button
+                  type="button"
+                  onClick={() => toastState.onAction?.()}
+                  className="px-2.5 py-1 rounded-lg bg-brand hover:bg-brand-hover text-brand-on font-label text-label-sm font-semibold whitespace-nowrap shrink-0 transition-colors"
+                >
+                  {toastState.actionLabel}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={dismissToast}
+                aria-label="Dismiss notification"
+                className="min-w-[36px] min-h-[36px] sm:min-w-[32px] sm:min-h-[32px] inline-flex items-center justify-center rounded-lg text-ink-muted hover:text-ink hover:bg-surface-subtle transition-colors shrink-0"
+              >
+                <span className="material-symbols-outlined text-[18px]">close</span>
+              </button>
+            </div>
           </div>
-          {toastState.actionLabel && toastState.onAction && (
-            <button
-              type="button"
-              onClick={() => toastState.onAction?.()}
-              className="px-2.5 py-1 rounded-lg bg-brand hover:bg-brand-hover text-brand-on font-label text-label-sm font-semibold whitespace-nowrap shrink-0 transition-colors"
-            >
-              {toastState.actionLabel}
-            </button>
-          )}
-        </div>
-      )}
+        );
+      })()}
       <ScrollToTopButton
         scrollContainerRef={mainScrollRef}
         resetKey={`${activeNav}:${overviewTab}:${overviewCard ?? 'none'}:${selectedProjectId ?? 'none'}:${activeKpiCard ?? 'none'}`}

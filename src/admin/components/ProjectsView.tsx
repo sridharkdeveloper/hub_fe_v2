@@ -18,13 +18,33 @@ import {
   getProjectSlaMetrics,
   isCaptainOwnWork,
 } from '../utils/workflow';
-import { EmptyState } from './DesignPrimitives';
+import {
+  Avatar,
+  EmptyState,
+  ProgressBar,
+  StatusChip,
+  StatusTone,
+} from './DesignPrimitives';
 import { FAB } from './FAB';
 import { KpiCardType, KpiDetailCard } from './KpiDetailCard';
+import { LikeButton } from './LikeButton';
 import { ProjectCard, ProjectCardSkeleton } from './ProjectCard';
 import { ProjectInspector } from './ProjectInspector';
 import { StageChips } from './StageChips';
 import { StatCard } from './StatCard';
+
+type ProjectViewMode = 'cards' | 'table';
+type SlaHealthFilter = 'all' | 'On Track' | 'At Risk' | 'Late' | 'Paused' | 'Completed';
+type ProjectSortOption = 'sla-urgency' | 'stage-order' | 'name' | 'progress' | 'likes';
+
+const SLA_URGENCY_RANK: Record<string, number> = {
+  Late: 0,
+  'At Risk': 1,
+  'On Track': 2,
+  Paused: 3,
+  Completed: 4,
+  Cancelled: 5,
+};
 
 interface ProjectsViewProps {
   projects: Project[];
@@ -113,6 +133,9 @@ export function ProjectsView({
   isLoading = false,
 }: ProjectsViewProps) {
   const [showArchived, setShowArchived] = useState(false);
+  const [viewMode, setViewMode] = useState<ProjectViewMode>('cards');
+  const [slaFilter, setSlaFilter] = useState<SlaHealthFilter>('all');
+  const [sortBy, setSortBy] = useState<ProjectSortOption>('sla-urgency');
 
   const kpiCardRef = useRef<HTMLDivElement>(null);
   const projectsWorkspaceRef = useRef<HTMLElement>(null);
@@ -123,6 +146,7 @@ export function ProjectsView({
   useEffect(() => {
     if (!resetSignal) return;
     setShowArchived(false);
+    setSlaFilter('all');
   }, [resetSignal]);
 
   useEffect(() => {
@@ -155,21 +179,63 @@ export function ProjectsView({
 
   const visiblePool = projects.filter((p) => (showArchived ? Boolean(p.isArchived) : !p.isArchived));
   const archivedCount = projects.filter((p) => Boolean(p.isArchived)).length;
+  const stageOrderMap = new Map(stages.map((s, idx) => [s.id, idx]));
 
   const q = searchQuery.trim().toLowerCase();
-  const filteredProjects = visiblePool.filter((project) => {
-    const matchesStage = statusFilter === 'all' || project.currentStage === statusFilter;
-    const captain = getCaptain(project);
-    const matchesQuery =
-      !q ||
-      project.name.toLowerCase().includes(q) ||
-      project.description.toLowerCase().includes(q) ||
-      project.currentStage.toLowerCase().includes(q) ||
-      project.status.toLowerCase().includes(q) ||
-      (captain?.name.toLowerCase().includes(q) ?? false) ||
-      project.members.some((m) => m.name.toLowerCase().includes(q));
-    return matchesStage && matchesQuery;
-  });
+  const filteredProjects = visiblePool
+    .map((project) => {
+      const sla = getProjectSlaMetrics(project, stages);
+      const subs = getCurrentStageSubstages(project);
+      const approvedSubs = subs.filter((s) => s.status === 'Approved').length;
+      const progressRatio = subs.length > 0 ? approvedSubs / subs.length : 0;
+      const likesCount = Array.isArray(project.likedBy) ? project.likedBy.length : 0;
+      return { project, sla, subs, approvedSubs, progressRatio, likesCount };
+    })
+    .filter(({ project, sla }) => {
+      const matchesStage = statusFilter === 'all' || project.currentStage === statusFilter;
+      const matchesSla = slaFilter === 'all' || sla.health === slaFilter;
+      const captain = getCaptain(project);
+      const matchesQuery =
+        !q ||
+        project.name.toLowerCase().includes(q) ||
+        project.description.toLowerCase().includes(q) ||
+        project.currentStage.toLowerCase().includes(q) ||
+        project.status.toLowerCase().includes(q) ||
+        (captain?.name.toLowerCase().includes(q) ?? false) ||
+        project.members.some((m) => m.name.toLowerCase().includes(q));
+      return matchesStage && matchesSla && matchesQuery;
+    })
+    .sort((a, b) => {
+      switch (sortBy) {
+        case 'stage-order': {
+          const diff =
+            (stageOrderMap.get(a.project.currentStage) ?? 999) -
+            (stageOrderMap.get(b.project.currentStage) ?? 999);
+          return diff !== 0 ? diff : a.project.name.localeCompare(b.project.name);
+        }
+        case 'name':
+          return a.project.name.localeCompare(b.project.name);
+        case 'progress':
+          return (
+            b.progressRatio - a.progressRatio || a.project.name.localeCompare(b.project.name)
+          );
+        case 'likes':
+          return b.likesCount - a.likesCount || a.project.name.localeCompare(b.project.name);
+        case 'sla-urgency':
+        default: {
+          const rankDiff =
+            (SLA_URGENCY_RANK[a.sla.health] ?? 9) - (SLA_URGENCY_RANK[b.sla.health] ?? 9);
+          if (rankDiff !== 0) return rankDiff;
+          const overdueDiff = b.sla.overdueWorkingDays - a.sla.overdueWorkingDays;
+          if (overdueDiff !== 0) return overdueDiff;
+          const elapsedDiff = b.sla.elapsedWorkingDays - a.sla.elapsedWorkingDays;
+          if (elapsedDiff !== 0) return elapsedDiff;
+          return a.project.name.localeCompare(b.project.name);
+        }
+      }
+    });
+
+  const hasActiveFilters = statusFilter !== 'all' || slaFilter !== 'all' || searchQuery.trim() !== '';
 
   const nonArchived = projects.filter((p) => !p.isArchived);
   const lateOrRiskCount = nonArchived.filter((p) => {
@@ -450,35 +516,151 @@ export function ProjectsView({
             </div>
           )}
 
-          {/* Project Cards Grid */}
+          {/* Project Cards / Table Workspace */}
           {!isLoading && (
             <section
               ref={projectsWorkspaceRef}
-              className="scroll-mt-24 lg:scroll-mt-6 grid grid-cols-1 gap-4 items-start"
+              className="scroll-mt-24 lg:scroll-mt-6 grid grid-cols-1 gap-3.5 items-start"
             >
+              {/* Workspace Filter, Sort & View Mode Toolbar */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl bg-surface border border-line">
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                  <span className="font-label text-label-md font-semibold text-ink tabular-nums">
+                    {filteredProjects.length} {filteredProjects.length === 1 ? 'project' : 'projects'}
+                  </span>
+                  {statusFilter !== 'all' && (
+                    <span className="px-2 py-0.5 rounded-md bg-brand-tint text-brand-tint-ink font-label text-label-sm font-medium border border-brand/25">
+                      Stage: {statusFilter}
+                    </span>
+                  )}
+                  {slaFilter !== 'all' && (
+                    <span className="px-2 py-0.5 rounded-md bg-surface-subtle text-ink-muted font-label text-label-sm border border-line">
+                      Health: {slaFilter}
+                    </span>
+                  )}
+                  {archivedCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowArchived((prev) => !prev);
+                        onSelectProject(null);
+                      }}
+                      className={`lg:hidden inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border font-label text-label-sm transition-colors ${
+                        showArchived
+                          ? 'bg-nav-active-bg text-nav-active-ink border-brand/45 font-semibold'
+                          : 'border-line bg-surface text-ink-muted hover:text-ink'
+                      }`}
+                    >
+                      <span className="material-symbols-outlined text-[15px]">inventory_2</span>
+                      <span>{showArchived ? 'Viewing Archived' : `Archived (${archivedCount})`}</span>
+                    </button>
+                  )}
+                  {hasActiveFilters && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onStatusFilterChange('all');
+                        setSlaFilter('all');
+                        onSearchChange('');
+                      }}
+                      className="font-label text-label-sm text-brand-ink font-semibold hover:underline"
+                    >
+                      Reset filters
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <select
+                    aria-label="Filter projects by SLA health"
+                    value={slaFilter}
+                    onChange={(e) => setSlaFilter(e.target.value as SlaHealthFilter)}
+                    className="h-9 px-2.5 rounded-lg border border-line bg-surface text-ink font-label text-label-sm focus:border-brand focus:outline-none"
+                  >
+                    <option value="all">All Health</option>
+                    <option value="On Track">On Track</option>
+                    <option value="At Risk">At Risk</option>
+                    <option value="Late">Late (SLA Breached)</option>
+                    <option value="Paused">Paused (On Hold)</option>
+                    <option value="Completed">Completed</option>
+                  </select>
+
+                  <select
+                    aria-label="Sort projects"
+                    value={sortBy}
+                    onChange={(e) => setSortBy(e.target.value as ProjectSortOption)}
+                    className="h-9 px-2.5 rounded-lg border border-line bg-surface text-ink font-label text-label-sm focus:border-brand focus:outline-none"
+                  >
+                    <option value="sla-urgency">Sort: SLA Urgency</option>
+                    <option value="stage-order">Sort: Stage Order</option>
+                    <option value="name">Sort: Name (A–Z)</option>
+                    <option value="progress">Sort: Substage Progress</option>
+                    <option value="likes">Sort: Most Liked</option>
+                  </select>
+
+                  <div
+                    role="group"
+                    aria-label="Project view mode"
+                    className="inline-flex items-center p-0.5 rounded-lg bg-surface-subtle border border-line"
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={viewMode === 'cards'}
+                      onClick={() => setViewMode('cards')}
+                      className={`h-8 inline-flex items-center gap-1.5 px-2.5 rounded-md font-label text-label-sm transition-colors ${
+                        viewMode === 'cards'
+                          ? 'bg-surface text-brand-ink font-semibold shadow-xs border border-line'
+                          : 'text-ink-muted hover:text-ink'
+                      }`}
+                    >
+                      <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                        grid_view
+                      </span>
+                      <span>Cards</span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={viewMode === 'table'}
+                      onClick={() => setViewMode('table')}
+                      className={`h-8 inline-flex items-center gap-1.5 px-2.5 rounded-md font-label text-label-sm transition-colors ${
+                        viewMode === 'table'
+                          ? 'bg-surface text-brand-ink font-semibold shadow-xs border border-line'
+                          : 'text-ink-muted hover:text-ink'
+                      }`}
+                    >
+                      <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                        table_rows
+                      </span>
+                      <span>Table</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
               <div className="min-w-0">
                 {filteredProjects.length === 0 ? (
                   <EmptyState
                     icon="folder_open"
                     title="No projects match this filter"
-                    description="Clear the stage or search filter, or create a new project."
-                    actionLabel={
-                      statusFilter !== 'all' || searchQuery.trim() !== ''
-                        ? 'Reset Filters'
-                        : 'Create Project'
+                    description={
+                      hasActiveFilters
+                        ? 'No projects match the current stage, SLA health, or search filters.'
+                        : 'Clear filters or create a new project to start tracking.'
                     }
+                    actionLabel={hasActiveFilters ? 'Reset Filters' : 'Create Project'}
                     onAction={() => {
-                      if (statusFilter !== 'all' || searchQuery.trim() !== '') {
+                      if (hasActiveFilters) {
                         onStatusFilterChange('all');
+                        setSlaFilter('all');
                         onSearchChange('');
                       } else {
                         onOpenCreateProject();
                       }
                     }}
                   />
-                ) : (
-                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-                    {filteredProjects.map((project) => (
+                ) : viewMode === 'cards' ? (
+                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
+                    {filteredProjects.map(({ project }) => (
                       <ProjectCard
                         key={project.id}
                         project={project}
@@ -494,6 +676,186 @@ export function ProjectsView({
                         }
                       />
                     ))}
+                  </div>
+                ) : (
+                  <div className="pm-card overflow-hidden stack-table-mobile">
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse">
+                        <thead className="bg-surface-subtle border-b border-line font-label text-label-sm text-ink-muted">
+                          <tr>
+                            <th className="py-2.5 px-3.5">Project</th>
+                            <th className="py-2.5 px-3.5">Stage</th>
+                            <th className="py-2.5 px-3.5">SLA Health</th>
+                            <th className="py-2.5 px-3.5">Substages</th>
+                            <th className="py-2.5 px-3.5">Captain</th>
+                            <th className="py-2.5 px-3.5">Gate</th>
+                            <th className="py-2.5 px-3.5 text-right">Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-line font-body text-body-sm">
+                          {filteredProjects.map(({ project, sla, subs, approvedSubs }) => {
+                            const captain = getCaptain(project);
+                            const stageDef = stages.find((s) => s.id === project.currentStage);
+                            const awaitingGate =
+                              project.status === 'Active' &&
+                              areAllSubstagesApproved(project) &&
+                              project.gateStatus === 'Pending';
+                            const isSelected = project.id === selectedProjectId;
+                            const likedBy = Array.isArray(project.likedBy) ? project.likedBy : [];
+                            const normalizedEmail = session.userEmail.trim().toLowerCase();
+                            const isLiked = Boolean(
+                              normalizedEmail && likedBy.includes(normalizedEmail),
+                            );
+
+                            const slaBadgeText =
+                              sla.health === 'Late'
+                                ? `Late +${sla.overdueWorkingDays}d`
+                                : sla.health === 'Paused'
+                                  ? `Paused ${sla.elapsedWorkingDays}/${sla.slaDays}d`
+                                  : sla.health === 'Completed'
+                                    ? 'Completed'
+                                    : sla.health === 'Cancelled'
+                                      ? 'Cancelled'
+                                      : `${sla.elapsedWorkingDays}/${sla.slaDays}d SLA`;
+
+                            const slaTone: StatusTone =
+                              sla.health === 'Late'
+                                ? 'breached'
+                                : sla.health === 'At Risk'
+                                  ? 'risk'
+                                  : sla.health === 'Paused' || sla.health === 'Cancelled'
+                                    ? 'hold'
+                                    : sla.health === 'Completed'
+                                      ? 'done'
+                                      : 'track';
+
+                            const rowToneClass = isSelected
+                              ? 'bg-nav-active-bg/50 border-l-2 border-l-brand'
+                              : sla.isLate
+                                ? 'bg-breached-bg/20 border-l-2 border-l-breached-dot hover:bg-breached-bg/35'
+                                : 'hover:bg-surface-subtle/60';
+
+                            return (
+                              <tr
+                                key={project.id}
+                                onClick={() => onSelectProject(project.id)}
+                                className={`cursor-pointer transition-colors ${rowToneClass}`}
+                              >
+                                <td data-label="Project" className="py-3 px-3.5 min-w-[200px]">
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onSelectProject(project.id);
+                                    }}
+                                    className="font-label text-label-md font-semibold text-ink hover:text-brand-ink text-left block"
+                                  >
+                                    {project.name}
+                                  </button>
+                                  <p className="font-body text-label-sm text-ink-muted truncate max-w-xs">
+                                    {project.description}
+                                  </p>
+                                </td>
+
+                                <td data-label="Stage" className="py-3 px-3.5 whitespace-nowrap">
+                                  <StatusChip tone="brand" label={project.currentStage} />
+                                </td>
+
+                                <td data-label="SLA Health" className="py-3 px-3.5 whitespace-nowrap">
+                                  <StatusChip tone={slaTone} label={slaBadgeText} />
+                                </td>
+
+                                <td data-label="Substages" className="py-3 px-3.5 min-w-[140px]">
+                                  <div className="flex items-center gap-2">
+                                    <div className="flex-1 min-w-[68px]">
+                                      <ProgressBar
+                                        value={approvedSubs}
+                                        max={Math.max(1, subs.length)}
+                                        tone={sla.isLate ? 'breached' : 'brand'}
+                                        height="xs"
+                                      />
+                                    </div>
+                                    <span className="font-label text-label-sm text-ink-muted tabular-nums shrink-0">
+                                      {approvedSubs}/{subs.length}
+                                    </span>
+                                  </div>
+                                </td>
+
+                                <td data-label="Captain" className="py-3 px-3.5 whitespace-nowrap">
+                                  <div className="flex items-center gap-1.5 min-w-0">
+                                    <Avatar
+                                      name={captain ? captain.name : '?'}
+                                      size="xs"
+                                      accent={captain ? 'captain' : 'neutral'}
+                                    />
+                                    <span
+                                      className={`font-label text-label-sm truncate ${
+                                        captain ? 'text-ink font-medium' : 'text-ink-muted'
+                                      }`}
+                                    >
+                                      {captain ? captain.name : 'No Captain'}
+                                    </span>
+                                  </div>
+                                </td>
+
+                                <td data-label="Gate" className="py-3 px-3.5 whitespace-nowrap">
+                                  {awaitingGate ? (
+                                    <StatusChip
+                                      tone="track"
+                                      label={`Awaiting ${stageDef?.gate ?? 'Admin'} Gate`}
+                                    />
+                                  ) : project.gateStatus === 'Approved' ? (
+                                    <StatusChip tone="done" label="Approved" />
+                                  ) : (
+                                    <span className="font-label text-label-sm text-ink-muted">
+                                      Pending
+                                    </span>
+                                  )}
+                                </td>
+
+                                <td
+                                  data-label="Actions"
+                                  className="py-3 px-3.5 whitespace-nowrap text-right"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  <div className="inline-flex items-center justify-end gap-1">
+                                    {onToggleProjectLike && (
+                                      <LikeButton
+                                        liked={isLiked}
+                                        count={likedBy.length}
+                                        labelContext={project.name}
+                                        onToggle={() => onToggleProjectLike(project.id)}
+                                        size="sm"
+                                      />
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => onSelectProject(project.id)}
+                                      aria-label={`Inspect ${project.name}`}
+                                      className="w-9 h-9 rounded-lg flex items-center justify-center text-brand-ink hover:bg-brand-tint transition-colors"
+                                    >
+                                      <span className="material-symbols-outlined text-[19px]">
+                                        visibility
+                                      </span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => onOpenEditProject(project.id)}
+                                      aria-label={`Edit ${project.name}`}
+                                      className="w-9 h-9 rounded-lg flex items-center justify-center text-ink-muted hover:bg-surface-subtle hover:text-ink transition-colors"
+                                    >
+                                      <span className="material-symbols-outlined text-[19px]">
+                                        edit
+                                      </span>
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 )}
               </div>

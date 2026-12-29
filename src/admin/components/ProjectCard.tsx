@@ -75,7 +75,7 @@ export function ProjectCard({
           onSelect();
         }
       }}
-      className={`pm-card pm-card-interactive p-3.5 cursor-pointer flex flex-col justify-between min-w-0 ${
+      className={`pm-card pm-card-interactive p-4 cursor-pointer flex flex-col justify-between min-w-0 ${
         isSelected
           ? 'border-brand ring-2 ring-brand/30'
           : sla.isLate
@@ -115,16 +115,16 @@ export function ProjectCard({
         </div>
       </div>
 
-      <div className="mt-2 min-w-0 space-y-1.5">
-        <h3 className="font-headline font-bold text-[15px] leading-[21px] text-ink line-clamp-2">
+      <div className="mt-2.5 min-w-0 space-y-2">
+        <h3 className="font-headline text-title-md text-ink line-clamp-2">
           {project.name}
         </h3>
-        <p className="font-body text-[13px] leading-[18px] text-ink-muted line-clamp-2">
+        <p className="font-body text-body-sm text-ink-muted line-clamp-2">
           {project.description}
         </p>
 
-        <div className="pt-1 space-y-1">
-          <div className="flex items-center justify-between gap-2 font-label text-[11.5px] text-ink-muted tabular-nums">
+        <div className="pt-1 space-y-1.5">
+          <div className="flex items-center justify-between gap-2 font-label text-label-sm text-ink-muted tabular-nums">
             <span>
               Substages {approvedSubs}/{subs.length} · Owner: {stageDef?.defaultOwner ?? 'Captain'}
             </span>
@@ -145,7 +145,7 @@ export function ProjectCard({
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
           <div className="flex items-center gap-1 text-ink-muted shrink-0">
             <span className="material-symbols-outlined text-[16px]">groups</span>
-            <span className="font-label text-[12px] font-medium tabular-nums">
+            <span className="font-label text-label-sm font-medium tabular-nums">
               {project.members.length} · {project.status}
             </span>
           </div>
@@ -156,7 +156,7 @@ export function ProjectCard({
               size="xs"
               accent={captain ? 'captain' : 'neutral'}
             />
-            <span className="font-label text-[12px] font-medium truncate text-ink">
+            <span className="font-label text-label-sm font-medium truncate text-ink">
               {captain ? captain.name : 'No Captain'}
             </span>
           </div>

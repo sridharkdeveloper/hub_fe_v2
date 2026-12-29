@@ -367,7 +367,7 @@ export function OverviewView({
                 role="tab"
                 aria-selected={isSelected}
                 onClick={() => handleSelectTab(tab.id)}
-                className={`min-h-[32px] px-2.5 py-1 rounded-lg border font-label text-[clamp(11.5px,0.82vw,12.5px)] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                className={`min-h-[32px] px-2.5 py-1 rounded-lg border font-label text-label-sm inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
                   isSelected
                     ? 'bg-nav-active-bg text-nav-active-ink border-brand/45 font-semibold'
                     : 'bg-surface text-ink-muted border-line hover:text-ink hover:bg-surface-subtle'
@@ -383,7 +383,7 @@ export function OverviewView({
                 <span>{tab.label}</span>
                 {typeof tab.count === 'number' && (
                   <span
-                    className={`px-1.5 py-0.5 rounded text-[10.5px] leading-none font-semibold tabular-nums ${
+                    className={`px-1.5 py-0.5 rounded text-label-sm leading-none font-semibold tabular-nums ${
                       isSelected
                         ? 'bg-brand text-brand-on'
                         : 'bg-surface-subtle text-ink-muted'
@@ -409,23 +409,23 @@ export function OverviewView({
           {selectedCard === null && (
             <section
               aria-label="Tracker overview KPIs"
-              className="ov-kpis grid grid-cols-2 lg:grid-cols-4 gap-2.5 shrink-0"
+              className="ov-kpis grid grid-cols-2 lg:grid-cols-4 gap-3 shrink-0"
             >
               {/* KPI 1: Late (SLA Breached) */}
               <button
                 type="button"
                 onClick={() => handleToggleCard('late')}
-                className={`pm-card pm-card-interactive text-left p-3 lg:p-3.5 flex flex-col justify-between gap-2 ${
+                className={`pm-card pm-card-interactive text-left p-4 flex flex-col justify-between gap-2.5 ${
                   lateProjects.length > 0 ? 'border-breached-border' : ''
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="font-label text-[11.5px] font-medium text-ink-muted">
+                    <p className="font-label text-label-md font-medium text-ink-muted">
                       Late (SLA Breached)
                     </p>
                     <p
-                      className={`font-headline font-extrabold text-[clamp(24px,2vw,30px)] leading-[1.08] tabular-nums mt-1 ${
+                      className={`font-headline text-headline-lg lg:text-display-lg tabular-nums mt-1 ${
                         lateProjects.length > 0 ? 'text-breached-ink' : 'text-ink'
                       }`}
                     >
@@ -442,8 +442,8 @@ export function OverviewView({
                     <span className="material-symbols-outlined text-[19px]">schedule</span>
                   </div>
                 </div>
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between gap-2 text-[11px] font-label tabular-nums">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 text-label-sm font-label tabular-nums">
                     <span className="inline-flex items-center gap-1 text-ink-muted truncate">
                       <HealthDot tone={lateProjects.length > 0 ? 'breached' : 'done'} size="sm" />
                       {lateProjects.length > 0
@@ -465,14 +465,14 @@ export function OverviewView({
               <button
                 type="button"
                 onClick={() => handleToggleCard('awaiting')}
-                className="pm-card pm-card-interactive text-left p-3 lg:p-3.5 flex flex-col justify-between gap-2"
+                className="pm-card pm-card-interactive text-left p-4 flex flex-col justify-between gap-2.5"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="font-label text-[11.5px] font-medium text-ink-muted">
+                    <p className="font-label text-label-md font-medium text-ink-muted">
                       Awaiting Approval
                     </p>
-                    <p className="font-headline font-extrabold text-[clamp(24px,2vw,30px)] leading-[1.08] text-ink tabular-nums mt-1">
+                    <p className="font-headline text-headline-lg lg:text-display-lg text-ink tabular-nums mt-1">
                       {awaitingTotalCount}
                     </p>
                   </div>
@@ -480,8 +480,8 @@ export function OverviewView({
                     <span className="material-symbols-outlined text-[19px]">verified_user</span>
                   </div>
                 </div>
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between gap-2 text-[11px] font-label tabular-nums">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 text-label-sm font-label tabular-nums">
                     <span className="inline-flex items-center gap-1 text-ink-muted truncate">
                       <HealthDot tone={awaitingTotalCount > 0 ? 'track' : 'done'} size="sm" />
                       {awaitingApprovalProjects.length} gates · {pendingIdeas.length} ideas
@@ -501,14 +501,14 @@ export function OverviewView({
               <button
                 type="button"
                 onClick={() => handleToggleCard('onhold')}
-                className="pm-card pm-card-interactive text-left p-3 lg:p-3.5 flex flex-col justify-between gap-2"
+                className="pm-card pm-card-interactive text-left p-4 flex flex-col justify-between gap-2.5"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="font-label text-[11.5px] font-medium text-ink-muted">
+                    <p className="font-label text-label-md font-medium text-ink-muted">
                       On Hold (SLA Paused)
                     </p>
-                    <p className="font-headline font-extrabold text-[clamp(24px,2vw,30px)] leading-[1.08] text-ink tabular-nums mt-1">
+                    <p className="font-headline text-headline-lg lg:text-display-lg text-ink tabular-nums mt-1">
                       {onHoldProjects.length}
                     </p>
                   </div>
@@ -516,8 +516,8 @@ export function OverviewView({
                     <span className="material-symbols-outlined text-[19px]">pause_circle</span>
                   </div>
                 </div>
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between gap-2 text-[11px] font-label tabular-nums">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 text-label-sm font-label tabular-nums">
                     <span className="inline-flex items-center gap-1 text-ink-muted truncate">
                       <HealthDot tone="hold" size="sm" />
                       {activeProjects.length} active running
@@ -539,17 +539,17 @@ export function OverviewView({
               <button
                 type="button"
                 onClick={() => handleToggleCard('overloaded')}
-                className={`pm-card pm-card-interactive text-left p-3 lg:p-3.5 flex flex-col justify-between gap-2 ${
+                className={`pm-card pm-card-interactive text-left p-4 flex flex-col justify-between gap-2.5 ${
                   overloadedEmployees.length > 0 ? 'border-risk-border' : ''
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="font-label text-[11.5px] font-medium text-ink-muted">
+                    <p className="font-label text-label-md font-medium text-ink-muted">
                       Overloaded (&gt;2 Active)
                     </p>
                     <p
-                      className={`font-headline font-extrabold text-[clamp(24px,2vw,30px)] leading-[1.08] tabular-nums mt-1 ${
+                      className={`font-headline text-headline-lg lg:text-display-lg tabular-nums mt-1 ${
                         overloadedEmployees.length > 0 ? 'text-risk-ink' : 'text-ink'
                       }`}
                     >
@@ -566,8 +566,8 @@ export function OverviewView({
                     <span className="material-symbols-outlined text-[19px]">warning</span>
                   </div>
                 </div>
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between gap-2 text-[11px] font-label tabular-nums">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 text-label-sm font-label tabular-nums">
                     <span className="inline-flex items-center gap-1 text-ink-muted truncate">
                       <HealthDot
                         tone={overloadedEmployees.length > 0 ? 'risk' : 'done'}
@@ -594,7 +594,7 @@ export function OverviewView({
           {selectedCard === 'late' && (
             <section
               aria-label="Late projects list"
-              className="pm-card border-breached-border p-3.5 lg:p-4 flex flex-col gap-3"
+              className="pm-card border-breached-border p-4 flex flex-col gap-3"
             >
               <div className="flex flex-wrap items-center justify-between gap-2.5 pb-2.5 border-b border-line shrink-0">
                 <div className="flex items-center gap-2.5 min-w-0">
@@ -607,11 +607,11 @@ export function OverviewView({
                     <span>Back</span>
                   </button>
                   <div className="min-w-0">
-                    <h2 className="font-headline text-[clamp(15px,1.1vw,16px)] leading-tight text-breached-ink truncate tabular-nums">
+                    <h2 className="font-headline text-title-md text-breached-ink truncate tabular-nums">
                       Late (SLA Breached) · {lateProjects.length}{' '}
                       {lateProjects.length === 1 ? 'item' : 'items'}
                     </h2>
-                    <p className="font-body text-[12px] text-ink-muted">
+                    <p className="font-body text-label-sm text-ink-muted">
                       Projects whose active stage working days have exceeded the SLA target.
                     </p>
                   </div>
@@ -646,7 +646,7 @@ export function OverviewView({
                             label={`Late +${sla.overdueWorkingDays}d`}
                           />
                         </div>
-                        <p className="font-body text-[12px] text-ink-muted tabular-nums">
+                        <p className="font-body text-label-sm text-ink-muted tabular-nums">
                           {sla.elapsedWorkingDays}/{sla.slaDays} working days · Stage:{' '}
                           {project.currentStage} · Captain: {captain ? captain.name : 'Unassigned'}{' '}
                           · Owner: {stageDef?.defaultOwner ?? 'Captain'}
@@ -683,11 +683,11 @@ export function OverviewView({
                     <span>Back</span>
                   </button>
                   <div className="min-w-0">
-                    <h2 className="font-headline text-[clamp(15px,1.1vw,16px)] leading-tight text-ink truncate tabular-nums">
+                    <h2 className="font-headline text-title-md text-ink truncate tabular-nums">
                       Awaiting Approval · {awaitingTotalCount}{' '}
                       {awaitingTotalCount === 1 ? 'item' : 'items'}
                     </h2>
-                    <p className="font-body text-[12px] text-ink-muted tabular-nums">
+                    <p className="font-body text-label-sm text-ink-muted tabular-nums">
                       {awaitingApprovalProjects.length} project gates or Admin reviews ·{' '}
                       {pendingIdeas.length} submitted ideas awaiting approval
                     </p>
@@ -728,7 +728,7 @@ export function OverviewView({
                               }
                             />
                           </div>
-                          <p className="font-body text-[12px] text-ink-muted">
+                          <p className="font-body text-label-sm text-ink-muted">
                             Stage: {project.currentStage} · Captain:{' '}
                             {captain ? captain.name : 'No Captain'}
                           </p>
@@ -759,7 +759,7 @@ export function OverviewView({
                           </p>
                           <StatusChip tone="brand" icon="lightbulb" label="Submitted Idea" />
                         </div>
-                        <p className="font-body text-[12px] text-ink-muted tabular-nums">
+                        <p className="font-body text-label-sm text-ink-muted tabular-nums">
                           {idea.domain} · Owner: {idea.proposerName} ({idea.proposerTeam}) ·{' '}
                           {idea.createdAt}
                         </p>
@@ -782,7 +782,7 @@ export function OverviewView({
           {selectedCard === 'onhold' && (
             <section
               aria-label="On hold projects"
-              className="pm-card p-3.5 lg:p-4 flex flex-col gap-3"
+              className="pm-card p-4 flex flex-col gap-3"
             >
               <div className="flex flex-wrap items-center justify-between gap-2.5 pb-2.5 border-b border-line shrink-0">
                 <div className="flex items-center gap-2.5 min-w-0">
@@ -795,11 +795,11 @@ export function OverviewView({
                     <span>Back</span>
                   </button>
                   <div className="min-w-0">
-                    <h2 className="font-headline text-[clamp(15px,1.1vw,16px)] leading-tight text-ink truncate tabular-nums">
+                    <h2 className="font-headline text-title-md text-ink truncate tabular-nums">
                       On Hold (SLA Paused) · {onHoldProjects.length}{' '}
                       {onHoldProjects.length === 1 ? 'project' : 'projects'}
                     </h2>
-                    <p className="font-body text-[12px] text-ink-muted">
+                    <p className="font-body text-label-sm text-ink-muted">
                       Projects paused with logged blocker reasons and target resume dates.
                     </p>
                   </div>
@@ -834,7 +834,7 @@ export function OverviewView({
                             label={`Paused ${sla.elapsedWorkingDays}/${sla.slaDays}d`}
                           />
                         </div>
-                        <p className="font-body text-[12px] text-ink-muted tabular-nums">
+                        <p className="font-body text-label-sm text-ink-muted tabular-nums">
                           Stage: {project.currentStage} · Resume: {project.resumeDate || 'TBD'} ·
                           Reason: {project.onHoldReason || 'Pending update'} · Captain:{' '}
                           {captain ? captain.name : 'Unassigned'}
@@ -872,7 +872,7 @@ export function OverviewView({
           {selectedCard === null && (
             <section
               aria-label="Tracker Snapshot"
-              className="ov-snapshot grid gap-2.5 md:grid-cols-2"
+              className="ov-snapshot grid grid-cols-1 md:grid-cols-2 gap-3.5 lg:gap-4"
             >
               {/* Snapshot 1: Action Required (Top 3) */}
               <article
@@ -885,16 +885,16 @@ export function OverviewView({
                     handleSelectTab('action');
                   }
                 }}
-                className="pm-card pm-card-interactive cursor-pointer text-left p-3 flex flex-col gap-2 min-w-0 overflow-hidden"
+                className="pm-card pm-card-interactive cursor-pointer text-left p-4 flex flex-col gap-3 min-w-0"
               >
                 <div className="flex items-center justify-between gap-2 shrink-0">
-                  <span className="inline-flex items-center gap-1.5 font-headline text-[14px] font-bold text-ink truncate">
+                  <span className="inline-flex items-center gap-1.5 font-headline text-title-md text-ink truncate">
                     <span className="material-symbols-outlined text-[18px] text-breached-ink shrink-0">
                       notifications_active
                     </span>
                     <span className="truncate">Action Required</span>
                   </span>
-                  <span className="inline-flex items-center gap-1 font-label text-[12px] text-brand-ink font-semibold tabular-nums whitespace-nowrap shrink-0">
+                  <span className="inline-flex items-center gap-1 font-label text-label-sm text-brand-ink font-semibold tabular-nums whitespace-nowrap shrink-0">
                     <span>
                       {actionRequiredCount > 3
                         ? `View all (${actionRequiredCount})`
@@ -905,23 +905,23 @@ export function OverviewView({
                 </div>
 
                 {topActionItems.length === 0 ? (
-                  <div className="flex-1 min-h-0 flex items-center justify-center py-3 text-center border border-line rounded-lg bg-surface-subtle/35 px-3">
-                    <p className="font-body text-[12px] text-ink-muted">
+                  <div className="flex-1 flex items-center justify-center py-4 text-center border border-line rounded-lg bg-surface-subtle/35 px-3">
+                    <p className="font-body text-label-sm text-ink-muted">
                       No overdue SLAs or pending approvals right now.
                     </p>
                   </div>
                 ) : (
-                  <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar divide-y divide-line border border-line rounded-lg bg-surface-subtle/35">
+                  <div className="divide-y divide-line border border-line rounded-lg bg-surface-subtle/35">
                     {topActionItems.map((item) => (
                       <div
                         key={item.id}
-                        className="min-h-[44px] px-2.5 py-1.5 flex items-center justify-between gap-2 min-w-0"
+                        className="min-h-[48px] px-3 py-2 flex items-center justify-between gap-2.5 min-w-0"
                       >
                         <div className="min-w-0">
-                          <p className="font-label text-[12px] leading-[16px] font-semibold text-ink truncate">
+                          <p className="font-label text-label-sm font-semibold text-ink truncate">
                             {item.title}
                           </p>
-                          <p className="font-body text-[11px] leading-[14px] text-ink-muted truncate">
+                          <p className="font-body text-label-sm text-ink-muted truncate">
                             {item.subtitle}
                           </p>
                         </div>
@@ -932,7 +932,7 @@ export function OverviewView({
                 )}
               </article>
 
-              {/* Snapshot 2: Workload & Holds (At most 3 people, compact ~44px rows) */}
+              {/* Snapshot 2: Workload & Holds (At most 3 people, comfortable touch rows) */}
               <article
                 role="button"
                 tabIndex={0}
@@ -943,16 +943,16 @@ export function OverviewView({
                     handleSelectTab('workload');
                   }
                 }}
-                className="pm-card pm-card-interactive cursor-pointer text-left p-3 flex flex-col gap-2 min-w-0 overflow-hidden"
+                className="pm-card pm-card-interactive cursor-pointer text-left p-4 flex flex-col gap-3 min-w-0"
               >
                 <div className="flex items-center justify-between gap-2 shrink-0">
-                  <span className="inline-flex items-center gap-1.5 font-headline text-[14px] font-bold text-ink truncate">
+                  <span className="inline-flex items-center gap-1.5 font-headline text-title-md text-ink truncate">
                     <span className="material-symbols-outlined text-[18px] text-risk-ink shrink-0">
                       monitoring
                     </span>
                     <span className="truncate">Workload &amp; Holds</span>
                   </span>
-                  <span className="inline-flex items-center gap-1 font-label text-[12px] text-brand-ink font-semibold tabular-nums whitespace-nowrap shrink-0">
+                  <span className="inline-flex items-center gap-1 font-label text-label-sm text-brand-ink font-semibold tabular-nums whitespace-nowrap shrink-0">
                     <span>
                       {activeEmployees.length > 3
                         ? `View all (${activeEmployees.length})`
@@ -963,19 +963,19 @@ export function OverviewView({
                 </div>
 
                 {topLoadedEmployees.length === 0 ? (
-                  <div className="flex-1 min-h-0 flex items-center justify-center py-3 text-center border border-line rounded-lg bg-surface-subtle/35 px-3">
-                    <p className="font-body text-[12px] text-ink-muted">
+                  <div className="flex-1 flex items-center justify-center py-4 text-center border border-line rounded-lg bg-surface-subtle/35 px-3">
+                    <p className="font-body text-label-sm text-ink-muted">
                       No active employee allocations recorded.
                     </p>
                   </div>
                 ) : (
-                  <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar divide-y divide-line border border-line rounded-lg bg-surface-subtle/35">
+                  <div className="divide-y divide-line border border-line rounded-lg bg-surface-subtle/35">
                     {topLoadedEmployees.map(({ employee, projects: list }) => {
                       const isOver = list.length > 2;
                       return (
                         <div
                           key={employee.id}
-                          className="min-h-[44px] px-2.5 py-1.5 flex flex-col justify-center gap-1 min-w-0"
+                          className="min-h-[48px] px-3 py-2 flex flex-col justify-center gap-1.5 min-w-0"
                         >
                           <div className="flex items-center justify-between gap-2 min-w-0">
                             <div className="flex items-center gap-1.5 min-w-0 flex-1">
@@ -984,15 +984,15 @@ export function OverviewView({
                                 size="xs"
                                 accent={isOver ? 'risk' : 'neutral'}
                               />
-                              <span className="font-label text-[12px] leading-[16px] font-semibold text-ink truncate">
+                              <span className="font-label text-label-sm font-semibold text-ink truncate">
                                 {employee.name}
                               </span>
-                              <span className="font-body text-[11px] leading-[15px] text-ink-muted truncate shrink-0">
+                              <span className="font-body text-label-sm text-ink-muted truncate shrink-0">
                                 · {employee.functionalTeam}
                               </span>
                             </div>
                             <span
-                              className={`font-label text-[11px] leading-[15px] font-semibold tabular-nums whitespace-nowrap shrink-0 ${
+                              className={`font-label text-label-sm font-semibold tabular-nums whitespace-nowrap shrink-0 ${
                                 isOver ? 'text-breached-ink' : 'text-ink-muted'
                               }`}
                             >
@@ -1023,16 +1023,16 @@ export function OverviewView({
                     handleSelectTab('projects');
                   }
                 }}
-                className="pm-card pm-card-interactive cursor-pointer text-left p-3 flex flex-col gap-2 min-w-0 overflow-hidden"
+                className="pm-card pm-card-interactive cursor-pointer text-left p-4 flex flex-col gap-3 min-w-0"
               >
                 <div className="flex items-center justify-between gap-2 shrink-0">
-                  <span className="inline-flex items-center gap-1.5 font-headline text-[14px] font-bold text-ink truncate">
+                  <span className="inline-flex items-center gap-1.5 font-headline text-title-md text-ink truncate">
                     <span className="material-symbols-outlined text-[18px] text-brand-ink shrink-0">
                       table_rows
                     </span>
                     <span className="truncate">All Projects</span>
                   </span>
-                  <span className="inline-flex items-center gap-1 font-label text-[12px] text-brand-ink font-semibold tabular-nums whitespace-nowrap shrink-0">
+                  <span className="inline-flex items-center gap-1 font-label text-label-sm text-brand-ink font-semibold tabular-nums whitespace-nowrap shrink-0">
                     <span>
                       {visibleProjects.length > 3
                         ? `View all (${visibleProjects.length})`
@@ -1042,13 +1042,13 @@ export function OverviewView({
                   </span>
                 </div>
 
-                <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar border border-line rounded-lg bg-surface-subtle/35 p-2.5 flex flex-col">
+                <div className="flex-1 border border-line rounded-lg bg-surface-subtle/35 p-3 flex flex-col justify-center">
                   {visibleProjects.length === 0 ? (
-                    <p className="font-body text-[12px] text-ink-muted text-center py-2 my-auto">
+                    <p className="font-body text-label-sm text-ink-muted text-center py-2">
                       No active projects in the pipeline yet.
                     </p>
                   ) : (
-                    <div className="flex flex-col gap-2 my-auto">
+                    <div className="flex flex-col gap-2.5">
                       <div
                         className="h-3 w-full rounded-full overflow-hidden flex bg-surface-subtle border border-line shrink-0"
                         aria-label="Project distribution across stages"
@@ -1069,7 +1069,7 @@ export function OverviewView({
                         {stageCounts.map(({ stage, index, count }) => (
                           <div
                             key={stage.id}
-                            className="flex items-center justify-between gap-1.5 min-w-0 text-[11px]"
+                            className="flex items-center justify-between gap-1.5 min-w-0 text-label-sm"
                           >
                             <span className="flex items-center gap-1.5 min-w-0 text-ink-muted">
                               <span
@@ -1100,16 +1100,16 @@ export function OverviewView({
                     handleSelectTab('ideas');
                   }
                 }}
-                className="pm-card pm-card-interactive cursor-pointer text-left p-3 flex flex-col gap-2 min-w-0 overflow-hidden"
+                className="pm-card pm-card-interactive cursor-pointer text-left p-4 flex flex-col gap-3 min-w-0"
               >
                 <div className="flex items-center justify-between gap-2 shrink-0">
-                  <span className="inline-flex items-center gap-1.5 font-headline text-[14px] font-bold text-ink truncate">
+                  <span className="inline-flex items-center gap-1.5 font-headline text-title-md text-ink truncate">
                     <span className="material-symbols-outlined text-[18px] text-brand-ink shrink-0">
                       lightbulb
                     </span>
                     <span className="truncate">Ideas Queue</span>
                   </span>
-                  <span className="inline-flex items-center gap-1 font-label text-[12px] text-brand-ink font-semibold tabular-nums whitespace-nowrap shrink-0">
+                  <span className="inline-flex items-center gap-1 font-label text-label-sm text-brand-ink font-semibold tabular-nums whitespace-nowrap shrink-0">
                     <span>
                       {visibleIdeas.length > 3
                         ? `View all (${visibleIdeas.length})`
@@ -1120,13 +1120,13 @@ export function OverviewView({
                 </div>
 
                 {latestIdeas.length === 0 ? (
-                  <div className="flex-1 min-h-0 flex items-center justify-center py-3 text-center border border-line rounded-lg bg-surface-subtle/35 px-3">
-                    <p className="font-body text-[12px] text-ink-muted">
+                  <div className="flex-1 flex items-center justify-center py-4 text-center border border-line rounded-lg bg-surface-subtle/35 px-3">
+                    <p className="font-body text-label-sm text-ink-muted">
                       No open pre-project ideas in the queue.
                     </p>
                   </div>
                 ) : (
-                  <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar divide-y divide-line border border-line rounded-lg bg-surface-subtle/35">
+                  <div className="divide-y divide-line border border-line rounded-lg bg-surface-subtle/35">
                     {latestIdeas.map((idea) => {
                       const ideaTone: StatusTone =
                         idea.status === 'Submitted'
@@ -1137,13 +1137,13 @@ export function OverviewView({
                       return (
                         <div
                           key={idea.id}
-                          className="min-h-[44px] px-2.5 py-1.5 flex items-center justify-between gap-2 min-w-0"
+                          className="min-h-[48px] px-3 py-2 flex items-center justify-between gap-2.5 min-w-0"
                         >
                           <div className="min-w-0">
-                            <p className="font-label text-[12px] leading-[16px] font-semibold text-ink truncate">
+                            <p className="font-label text-label-sm font-semibold text-ink truncate">
                               {idea.title}
                             </p>
-                            <p className="font-body text-[11px] leading-[14px] text-ink-muted truncate tabular-nums">
+                            <p className="font-body text-label-sm text-ink-muted truncate tabular-nums">
                               {idea.proposerName} · {idea.proposerTeam} · {idea.createdAt}
                             </p>
                           </div>
@@ -1164,14 +1164,14 @@ export function OverviewView({
         <section
           role="tabpanel"
           aria-label="Action Required Now"
-          className="pm-card p-3.5 lg:p-4 flex flex-col gap-3"
+          className="pm-card p-4 flex flex-col gap-3"
         >
           <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
             <div>
-              <h2 className="font-headline text-[clamp(15px,1.1vw,16px)] text-ink">
+              <h2 className="font-headline text-title-md text-ink">
                 Action Required Now
               </h2>
-              <p className="font-body text-[12px] text-ink-muted">
+              <p className="font-body text-label-sm text-ink-muted">
                 Immediate overdue SLAs, pending stage gates, and ideas awaiting decision.
               </p>
             </div>
@@ -1200,7 +1200,7 @@ export function OverviewView({
                       label={`Late +${sla.overdueWorkingDays}d`}
                     />
                   </div>
-                  <p className="font-body text-[12px] text-ink-muted tabular-nums">
+                  <p className="font-body text-label-sm text-ink-muted tabular-nums">
                     {project.currentStage} · {captain ? `Captain: ${captain.name}` : 'No Captain'}
                   </p>
                 </div>
@@ -1234,7 +1234,7 @@ export function OverviewView({
                       }
                     />
                   </div>
-                  <p className="font-body text-[12px] text-ink-muted">
+                  <p className="font-body text-label-sm text-ink-muted">
                     Stage: {project.currentStage}
                   </p>
                 </div>
@@ -1260,7 +1260,7 @@ export function OverviewView({
                     </p>
                     <StatusChip tone="brand" icon="lightbulb" label="Submitted" />
                   </div>
-                  <p className="font-body text-[12px] text-ink-muted tabular-nums">
+                  <p className="font-body text-label-sm text-ink-muted tabular-nums">
                     Submitted by {idea.proposerName} ({idea.proposerTeam}) · {idea.createdAt}
                   </p>
                 </div>
@@ -1288,14 +1288,14 @@ export function OverviewView({
         <section
           role="tabpanel"
           aria-label="Workload Alerts and Paused SLA Watch"
-          className="pm-card p-3.5 lg:p-4 flex flex-col gap-3"
+          className="pm-card p-4 flex flex-col gap-3"
         >
           <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
             <div>
-              <h2 className="font-headline text-[clamp(15px,1.1vw,16px)] text-ink">
+              <h2 className="font-headline text-title-md text-ink">
                 Workload Alerts &amp; Paused SLA Watch
               </h2>
-              <p className="font-body text-[12px] text-ink-muted">
+              <p className="font-body text-label-sm text-ink-muted">
                 Team members above 2 active projects and projects with paused SLA clocks.
               </p>
             </div>
@@ -1331,7 +1331,7 @@ export function OverviewView({
                   />
                 </div>
                 <ProgressBar value={list.length} max={2} tone="breached" height="xs" />
-                <p className="font-body text-[12px] text-ink-muted">
+                <p className="font-body text-label-sm text-ink-muted">
                   Assigned to: {list.map((p) => p.name).join(' · ')}
                 </p>
               </div>
@@ -1349,7 +1349,7 @@ export function OverviewView({
                     </p>
                     <StatusChip tone="hold" icon="pause_circle" label="On Hold" />
                   </div>
-                  <p className="font-body text-[12px] text-ink-muted">
+                  <p className="font-body text-label-sm text-ink-muted">
                     Reason: {project.onHoldReason} · Resume target:{' '}
                     <span className="tabular-nums font-medium">{project.resumeDate}</span> ·{' '}
                     {captain ? captain.name : 'No Captain'}
@@ -1384,12 +1384,12 @@ export function OverviewView({
           aria-label="Every Project at a Glance"
           className="pm-card overflow-hidden flex flex-col"
         >
-          <div className="p-3.5 lg:p-4 border-b border-line flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 shrink-0">
+          <div className="p-4 border-b border-line flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 shrink-0">
             <div>
-              <h2 className="font-headline text-[clamp(15px,1.1vw,16px)] text-ink">
+              <h2 className="font-headline text-title-md text-ink">
                 Every Project at a Glance
               </h2>
-              <p className="font-body text-[12px] text-ink-muted">
+              <p className="font-body text-label-sm text-ink-muted">
                 Stage, owner, substage completion, status, and working-day SLA tracking.
               </p>
             </div>
@@ -1471,7 +1471,7 @@ export function OverviewView({
                           <p className="font-label text-label-md font-semibold text-ink">
                             {project.name}
                           </p>
-                          <p className="text-[12px] text-ink-muted line-clamp-2">
+                          <p className="text-label-sm text-ink-muted line-clamp-2">
                             {project.description}
                           </p>
                         </div>
@@ -1485,7 +1485,7 @@ export function OverviewView({
                         </button>
                       </div>
 
-                      <div className="grid grid-cols-2 gap-2 text-[12px] pt-1">
+                      <div className="grid grid-cols-2 gap-2 text-label-sm pt-1">
                         <div>
                           <p className="text-ink-muted">Stage</p>
                           <p className="font-label text-ink tabular-nums">
@@ -1580,7 +1580,7 @@ export function OverviewView({
                             <p className="font-label text-label-md font-semibold text-ink">
                               {project.name}
                             </p>
-                            <p className="text-[12px] text-ink-muted line-clamp-1">
+                            <p className="text-label-sm text-ink-muted line-clamp-1">
                               {project.description}
                             </p>
                           </td>
@@ -1588,7 +1588,7 @@ export function OverviewView({
                             <p className="font-label text-label-sm text-ink tabular-nums">
                               {stageIdx + 1}. {project.currentStage}
                             </p>
-                            <p className="text-[12px] text-ink-muted tabular-nums">
+                            <p className="text-label-sm text-ink-muted tabular-nums">
                               {approvedCount}/{substages.length} substages ·{' '}
                               {awaitingGate
                                 ? `Gate pending (${stageDef?.gate ?? 'Admin'})`
@@ -1608,7 +1608,7 @@ export function OverviewView({
                                 <p className="font-label text-label-sm text-ink truncate">
                                   {captain ? captain.name : 'No Captain'}
                                 </p>
-                                <p className="text-[11.5px] text-ink-muted truncate">
+                                <p className="text-label-sm text-ink-muted truncate">
                                   {stageDef?.defaultOwner ?? 'Captain'} · {project.members.length}{' '}
                                   members
                                 </p>
@@ -1618,7 +1618,7 @@ export function OverviewView({
                           <td className="py-2.5 px-3.5">
                             <StatusChip tone={statusTone} label={project.status} />
                             {project.status === 'On Hold' && project.resumeDate && (
-                              <p className="text-[11px] text-ink-muted tabular-nums mt-0.5">
+                              <p className="text-label-sm text-ink-muted tabular-nums mt-0.5">
                                 Resume {project.resumeDate}
                               </p>
                             )}
@@ -1626,7 +1626,7 @@ export function OverviewView({
                           <td className="py-2.5 px-3.5 text-right tabular-nums">
                             <div className="inline-flex flex-col items-end gap-0.5">
                               <StatusChip tone={slaTone} label={slaLabel} />
-                              <span className="text-[11px] text-ink-subtle">
+                              <span className="text-label-sm text-ink-subtle">
                                 SLA {sla.slaDays} working days
                               </span>
                             </div>
@@ -1659,14 +1659,14 @@ export function OverviewView({
         <section
           role="tabpanel"
           aria-label="Pre-Project Ideas Queue"
-          className="pm-card p-3.5 lg:p-4 flex flex-col gap-3"
+          className="pm-card p-4 flex flex-col gap-3"
         >
           <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
             <div>
-              <h2 className="font-headline text-[clamp(15px,1.1vw,16px)] text-ink tabular-nums">
+              <h2 className="font-headline text-title-md text-ink tabular-nums">
                 Pre-Project Ideas Queue ({visibleIdeas.length})
               </h2>
-              <p className="font-body text-[12px] text-ink-muted">
+              <p className="font-body text-label-sm text-ink-muted">
                 Submitted, changes requested, and rejected proposals before project promotion.
               </p>
             </div>
@@ -1702,17 +1702,17 @@ export function OverviewView({
                 return (
                   <div
                     key={idea.id}
-                    className="pm-card p-3.5 flex flex-col justify-between gap-3"
+                    className="pm-card p-4 flex flex-col justify-between gap-3"
                   >
                     <div className="space-y-1.5 min-w-0">
-                      <div className="flex items-center justify-between gap-2 text-[12px] font-label">
+                      <div className="flex items-center justify-between gap-2 text-label-sm font-label">
                         <StatusChip tone={ideaTone} label={idea.status} />
                         <span className="text-ink-muted tabular-nums">{idea.createdAt}</span>
                       </div>
                       <p className="font-label text-label-md font-semibold text-ink truncate">
                         {idea.title}
                       </p>
-                      <p className="font-body text-[12px] text-ink-muted truncate">
+                      <p className="font-body text-label-sm text-ink-muted truncate">
                         Owner: {idea.proposerName} · {idea.proposerTeam}
                       </p>
                     </div>

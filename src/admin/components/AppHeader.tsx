@@ -31,7 +31,10 @@ export const NAV_ITEMS: MobileNavItem[] = [
   { id: 'settings', label: 'Hub Settings', shortLabel: 'Settings', icon: 'settings' },
 ];
 
-const ROLES: UserRole[] = ['Admin', 'Captain', 'Member'];
+const SETTINGS_DESCRIPTIONS: Record<'workflow' | 'settings', string> = {
+  workflow: 'Stages, SLAs & gate rules',
+  settings: 'Branding, domains & defaults',
+};
 
 const chip =
   'min-h-[2.25rem] inline-flex items-center gap-2 rounded-[0.5rem] border border-line bg-surface text-ink text-[0.8125rem] font-semibold hover:bg-surface-hover transition-colors whitespace-nowrap shrink-0';
@@ -51,9 +54,20 @@ export function AppHeader({
   const [logoFailed, setLogoFailed] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const accountRef = useRef<HTMLDivElement>(null);
+  const settingsRef = useRef<HTMLDivElement>(null);
+  const settingsBtnRef = useRef<HTMLButtonElement>(null);
   const isDark = theme === 'dark';
   const logo = settings.logoUrl || AI_HUB_LOGO_URL;
+
+  const primaryNavItems = NAV_ITEMS.filter((item) => item.id !== 'workflow' && item.id !== 'settings');
+  const settingsNavItems = NAV_ITEMS.filter(
+    (item): item is MobileNavItem & { id: 'workflow' | 'settings' } =>
+      item.id === 'workflow' || item.id === 'settings',
+  );
+  const isSettingsActive = activeNav === 'workflow' || activeNav === 'settings';
+  const settingsBadgeTotal = settingsNavItems.reduce((sum, item) => sum + (badges[item.id] ?? 0), 0);
 
   useEffect(() => setLogoFailed(false), [settings.logoUrl]);
 
@@ -72,9 +86,30 @@ export function AppHeader({
     };
   }, [accountOpen]);
 
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const close = (e: Event) => {
+      if (e instanceof KeyboardEvent) {
+        if (e.key === 'Escape') {
+          setSettingsOpen(false);
+          settingsBtnRef.current?.focus();
+        }
+      } else if (!settingsRef.current?.contains(e.target as Node)) {
+        setSettingsOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', close);
+    document.addEventListener('keydown', close);
+    return () => {
+      document.removeEventListener('pointerdown', close);
+      document.removeEventListener('keydown', close);
+    };
+  }, [settingsOpen]);
+
   const select = (id: NavSection) => {
     onSelectNav(id);
     setDrawerOpen(false);
+    setSettingsOpen(false);
   };
 
   return (
@@ -89,7 +124,7 @@ export function AppHeader({
                   alt=""
                   referrerPolicy="no-referrer"
                   onError={() => setLogoFailed(true)}
-                  className="h-8 w-8 rounded-lg border border-line bg-white object-contain p-0.5 shrink-0"
+                  className="h-8 w-8 rounded-lg border border-line bg-surface dark:bg-surface-elevated object-contain p-0.5 shrink-0"
                 />
               ) : (
                 <span className="material-symbols-outlined text-brand-ink text-[1.5rem] shrink-0">hub</span>
@@ -106,7 +141,10 @@ export function AppHeader({
                   type="button"
                   aria-expanded={accountOpen}
                   aria-label="Account and test role"
-                  onClick={() => setAccountOpen((v) => !v)}
+                  onClick={() => {
+                    setSettingsOpen(false);
+                    setAccountOpen((v) => !v);
+                  }}
                   className={`${chip} !rounded-full pl-1.5 pr-2`}
                 >
                   <Avatar name={session.userName} size="xs" accent={session.role === 'Admin' ? 'admin' : 'captain'} />
@@ -187,32 +225,119 @@ export function AppHeader({
             </div>
           </div>
 
-          <nav aria-label="Primary navigation" className="hidden lg:flex items-center gap-1 pb-2 overflow-x-auto no-scrollbar">
-            {NAV_ITEMS.map((item) => {
-              const active = activeNav === item.id;
-              const count = badges[item.id];
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => select(item.id)}
-                  aria-current={active ? 'page' : undefined}
-                  className={`min-h-[2.25rem] inline-flex items-center gap-1.5 px-2.5 xl:px-3 rounded-[0.5rem] border text-[0.875rem] font-semibold whitespace-nowrap shrink-0 transition-colors ${
-                    active
-                      ? 'bg-nav-active-bg border-brand/40 text-nav-active-ink'
-                      : 'border-transparent text-ink-muted hover:bg-surface-subtle hover:text-ink'
+          <nav aria-label="Primary navigation" className="hidden lg:flex items-center justify-between gap-2 pb-2">
+            <div className="flex items-center gap-1 min-w-0 overflow-x-auto no-scrollbar">
+              {primaryNavItems.map((item) => {
+                const active = activeNav === item.id;
+                const count = badges[item.id];
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => select(item.id)}
+                    aria-current={active ? 'page' : undefined}
+                    className={`min-h-[2.25rem] inline-flex items-center gap-1.5 px-2.5 xl:px-3 rounded-[0.5rem] border text-[0.875rem] font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                      active
+                        ? 'bg-nav-active-bg border-brand/40 text-nav-active-ink'
+                        : 'border-transparent text-ink-muted hover:bg-surface-subtle hover:text-ink'
+                    }`}
+                  >
+                    <span className="xl:hidden">{item.shortLabel}</span>
+                    <span className="hidden xl:inline">{item.label}</span>
+                    {typeof count === 'number' && count > 0 && (
+                      <span className="px-1.5 py-0.5 rounded-md bg-surface-subtle border border-line text-[0.6875rem] leading-none tabular-nums">
+                        {count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div ref={settingsRef} className="relative shrink-0">
+              <button
+                ref={settingsBtnRef}
+                type="button"
+                aria-haspopup="menu"
+                aria-expanded={settingsOpen}
+                onClick={() => {
+                  setAccountOpen(false);
+                  setSettingsOpen((v) => !v);
+                }}
+                className={`min-h-[2.25rem] inline-flex items-center gap-1.5 px-2.5 xl:px-3 rounded-[0.5rem] border text-[0.875rem] font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                  isSettingsActive
+                    ? 'bg-nav-active-bg border-brand/40 text-nav-active-ink'
+                    : 'border-transparent text-ink-muted hover:bg-surface-subtle hover:text-ink'
+                }`}
+              >
+                <span className="material-symbols-outlined text-[1.125rem]" aria-hidden="true">
+                  settings
+                </span>
+                <span>Settings</span>
+                {settingsBadgeTotal > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-md bg-surface-subtle border border-line text-[0.6875rem] leading-none tabular-nums">
+                    {settingsBadgeTotal}
+                  </span>
+                )}
+                <span
+                  className={`material-symbols-outlined text-[1.125rem] transition-transform duration-150 ${
+                    settingsOpen ? 'rotate-180' : ''
                   }`}
+                  aria-hidden="true"
                 >
-                  <span className="xl:hidden">{item.shortLabel}</span>
-                  <span className="hidden xl:inline">{item.label}</span>
-                  {typeof count === 'number' && count > 0 && (
-                    <span className="px-1.5 py-0.5 rounded-md bg-surface-subtle border border-line text-[0.6875rem] leading-none tabular-nums">
-                      {count}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
+                  expand_more
+                </span>
+              </button>
+
+              {settingsOpen && (
+                <div
+                  role="menu"
+                  aria-label="Settings sections"
+                  className="absolute right-0 top-full mt-2 w-72 pm-modal-surface rounded-xl p-1.5 z-40 space-y-1"
+                >
+                  {settingsNavItems.map((item) => {
+                    const active = activeNav === item.id;
+                    const count = badges[item.id];
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        role="menuitem"
+                        aria-current={active ? 'page' : undefined}
+                        onClick={() => select(item.id)}
+                        className={`w-full flex items-start gap-2.5 px-3 py-2.5 rounded-lg text-left transition-colors ${
+                          active
+                            ? 'bg-nav-active-bg text-nav-active-ink'
+                            : 'text-ink hover:bg-surface-subtle'
+                        }`}
+                      >
+                        <span
+                          className={`material-symbols-outlined text-[1.25rem] mt-0.5 shrink-0 ${
+                            active ? 'text-brand-ink' : 'text-ink-muted'
+                          }`}
+                          aria-hidden="true"
+                        >
+                          {item.icon}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-label text-label-md font-semibold truncate">{item.label}</span>
+                            {typeof count === 'number' && count > 0 && (
+                              <span className="px-1.5 py-0.5 rounded-md bg-surface-subtle border border-line text-[0.6875rem] leading-none tabular-nums">
+                                {count}
+                              </span>
+                            )}
+                          </div>
+                          <p className="font-body text-label-sm text-ink-muted mt-0.5">
+                            {SETTINGS_DESCRIPTIONS[item.id]}
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </nav>
         </div>
       </header>
