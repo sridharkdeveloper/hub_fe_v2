@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { getCurrentUser, type AuthUser } from '../api/authApi';
 import type { IdeaItem, NavTabKey, ProjectItem } from '../types/workspace';
 import { AppLayout, type AppNavItem } from './layout/AppLayout';
@@ -30,11 +31,14 @@ export function AiHubWorkspace({
   isLoggingOut = false,
 }: AiHubWorkspaceProps) {
   const { showToast } = useToast();
-  const [activeTab, setActiveTab] = useState<'all-ideas' | 'articles'>('all-ideas');
-  const [selectedIdeaId, setSelectedIdeaId] = useState<string | null>(null);
-  const [scrollToCommentsOnOpen, setScrollToCommentsOnOpen] = useState(false);
-  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
-  const [focusSubstageId, setFocusSubstageId] = useState<string | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  const activeTab: 'all-ideas' | 'articles' =
+    searchParams.get('tab') === 'articles' ? 'articles' : 'all-ideas';
+  const selectedIdeaId = searchParams.get('idea') || null;
+  const scrollToCommentsOnOpen = searchParams.get('comments') === '1';
+  const selectedProjectId = searchParams.get('project') || null;
+  const focusSubstageId = searchParams.get('substage') || null;
 
   const [ideaModalOpen, setIdeaModalOpen] = useState(false);
   const [editingIdea, setEditingIdea] = useState<IdeaItem | null>(null);
@@ -71,6 +75,18 @@ export function AiHubWorkspace({
     setIdeasRefreshToken((prev) => prev + 1);
   }, []);
 
+  const clearScrollToComments = useCallback(() => {
+    setSearchParams(
+      (prev) => {
+        if (!prev.has('comments')) return prev;
+        const next = new URLSearchParams(prev);
+        next.delete('comments');
+        return next;
+      },
+      { replace: true },
+    );
+  }, [setSearchParams]);
+
   const handleNavChange = (key: string) => {
     if (key === 'share-idea') {
       setEditingIdea(null);
@@ -78,21 +94,33 @@ export function AiHubWorkspace({
       setIdeaModalOpen(true);
       return;
     }
-    setSelectedProjectId(null);
-    setSelectedIdeaId(null);
-    setScrollToCommentsOnOpen(false);
-    setFocusSubstageId(null);
-    setActiveTab(key === 'articles' ? 'articles' : 'all-ideas');
+    const next = new URLSearchParams();
+    if (key === 'articles') {
+      next.set('tab', 'articles');
+    }
+    setSearchParams(next);
   };
 
   const handleOpenProject = (projectId: string, substageId?: string) => {
-    setSelectedProjectId(projectId);
-    setFocusSubstageId(substageId ?? null);
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.set('project', projectId);
+      if (substageId) {
+        next.set('substage', substageId);
+      } else {
+        next.delete('substage');
+      }
+      return next;
+    });
   };
 
   const handleBackFromProject = () => {
-    setSelectedProjectId(null);
-    setFocusSubstageId(null);
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.delete('project');
+      next.delete('substage');
+      return next;
+    });
     if (activeTab === 'all-ideas') {
       refreshIdeasList();
     }
@@ -110,10 +138,18 @@ export function AiHubWorkspace({
         ? prev.map((i) => (String(i.id) === String(saved.id) ? saved : i))
         : [saved, ...prev];
     });
-    setSelectedProjectId(null);
-    setActiveTab('all-ideas');
-    setSelectedIdeaId(saved.id);
-    setScrollToCommentsOnOpen(false);
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.delete('tab');
+      next.delete('article');
+      next.delete('atab');
+      next.delete('topic');
+      next.delete('project');
+      next.delete('substage');
+      next.delete('comments');
+      next.set('idea', String(saved.id));
+      return next;
+    });
     refreshIdeasList();
     setIdeaDetailRefreshToken((prev) => prev + 1);
     showToast(isUpdate ? 'Idea updated' : 'Idea saved');
@@ -127,7 +163,15 @@ export function AiHubWorkspace({
 
   const handleIdeaDeleted = (ideaId: string) => {
     setIdeas((prev) => prev.filter((item) => String(item.id) !== String(ideaId)));
-    setSelectedIdeaId(null);
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete('idea');
+        next.delete('comments');
+        return next;
+      },
+      { replace: true },
+    );
     refreshIdeasList();
     showToast('Idea deleted');
   };
@@ -137,16 +181,24 @@ export function AiHubWorkspace({
     setIdeaModalOpen(false);
     setEditingIdea(null);
     setIdeaModalInitialError(undefined);
-    setSelectedProjectId(null);
-    setActiveTab('all-ideas');
-    setScrollToCommentsOnOpen(false);
-    setSelectedIdeaId(ideaId);
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.delete('tab');
+      next.delete('article');
+      next.delete('atab');
+      next.delete('topic');
+      next.delete('project');
+      next.delete('substage');
+      next.delete('comments');
+      next.set('idea', String(ideaId));
+      return next;
+    });
   };
 
   const handleOpenAddArticle = () => {
-    setSelectedProjectId(null);
-    setSelectedIdeaId(null);
-    setActiveTab('articles');
+    const next = new URLSearchParams();
+    next.set('tab', 'articles');
+    setSearchParams(next);
     setOpenAddArticle(true);
   };
 
@@ -193,10 +245,14 @@ export function AiHubWorkspace({
           initialIdea={selectedIdea}
           refreshToken={ideaDetailRefreshToken}
           scrollToComments={scrollToCommentsOnOpen}
-          onScrolledToComments={() => setScrollToCommentsOnOpen(false)}
+          onScrolledToComments={clearScrollToComments}
           onBack={() => {
-            setSelectedIdeaId(null);
-            setScrollToCommentsOnOpen(false);
+            setSearchParams((prev) => {
+              const next = new URLSearchParams(prev);
+              next.delete('idea');
+              next.delete('comments');
+              return next;
+            });
           }}
           onIdeaUpdated={handleIdeaUpdated}
           onIdeaSubmitted={() => {
@@ -225,8 +281,16 @@ export function AiHubWorkspace({
           onIdeasUpdated={setIdeas}
           refreshToken={ideasRefreshToken}
           onSelectIdea={(ideaId, options) => {
-            setSelectedIdeaId(ideaId);
-            setScrollToCommentsOnOpen(Boolean(options?.scrollToComments));
+            setSearchParams((prev) => {
+              const next = new URLSearchParams(prev);
+              next.set('idea', String(ideaId));
+              if (options?.scrollToComments) {
+                next.set('comments', '1');
+              } else {
+                next.delete('comments');
+              }
+              return next;
+            });
           }}
           onOpenNewIdea={() => {
             setEditingIdea(null);

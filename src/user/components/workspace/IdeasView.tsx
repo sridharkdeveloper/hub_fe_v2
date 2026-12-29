@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { isAbortError } from '../../api/apiClient';
 import type { AuthUser } from '../../api/authApi';
 import { workspaceService } from '../../services/workspaceService';
@@ -43,6 +44,19 @@ const OUTCOME_FILTERS: readonly (IdeaOutcome | 'Draft')[] = [
   'Rejected',
   'Draft',
 ];
+
+const VALID_IDEA_FILTERS: ReadonlySet<IdeaFilterKey> = new Set<IdeaFilterKey>([
+  'all',
+  'mine',
+  ...IDEA_LIFECYCLE_STAGES.map((s) => s.stage),
+  ...OUTCOME_FILTERS,
+]);
+
+function parseIdeaFilterParam(value: string | null): IdeaFilterKey {
+  return value && VALID_IDEA_FILTERS.has(value as IdeaFilterKey)
+    ? (value as IdeaFilterKey)
+    : 'all';
+}
 
 const DEFAULT_PAGE_LIMIT = 12;
 const SEARCH_DEBOUNCE_MS = 300;
@@ -200,9 +214,10 @@ export function IdeasView({
   onAddArticle,
   refreshToken = 0,
 }: IdeasViewProps) {
-  const [filter, setFilter] = useState<IdeaFilterKey>('all');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const filter = parseIdeaFilterParam(searchParams.get('filter'));
+  const debouncedSearch = (searchParams.get('q') ?? '').trim();
+  const [searchQuery, setSearchQuery] = useState(debouncedSearch);
 
   const [items, setItems] = useState<IdeaItem[]>([]);
   const [nextCursor, setNextCursor] = useState<string | number | null>(null);
@@ -226,24 +241,51 @@ export function IdeasView({
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const toolbarRef = useRef<HTMLElement | null>(null);
 
-  const handleFilterSelect = useCallback((nextFilter: IdeaFilterKey) => {
-    setFilter(nextFilter);
-    requestAnimationFrame(() => {
-      toolbarRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    });
-  }, []);
+  // Sync local search input when URL changes via Back/Forward or reset
+  useEffect(() => {
+    setSearchQuery((prev) => (prev.trim() === debouncedSearch ? prev : debouncedSearch));
+  }, [debouncedSearch]);
 
-  // 300ms debounce on search input
+  const handleFilterSelect = useCallback(
+    (nextFilter: IdeaFilterKey) => {
+      setSearchParams((prev) => {
+        const next = new URLSearchParams(prev);
+        if (nextFilter === 'all') {
+          next.delete('filter');
+        } else {
+          next.set('filter', nextFilter);
+        }
+        return next;
+      });
+      requestAnimationFrame(() => {
+        toolbarRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    },
+    [setSearchParams],
+  );
+
+  // 300ms debounce on search input synced with URL (replace so typing doesn't spam history)
   useEffect(() => {
     const trimmed = searchQuery.trim();
     if (trimmed === debouncedSearch) return;
     const timer = window.setTimeout(() => {
-      setDebouncedSearch(trimmed);
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (trimmed) {
+            next.set('q', trimmed);
+          } else {
+            next.delete('q');
+          }
+          return next;
+        },
+        { replace: true },
+      );
     }, SEARCH_DEBOUNCE_MS);
     return () => {
       window.clearTimeout(timer);
     };
-  }, [searchQuery, debouncedSearch]);
+  }, [searchQuery, debouncedSearch, setSearchParams]);
 
   const fetchIdeasPage = useCallback(
     async (cursor: string | number | null) => {
@@ -421,9 +463,13 @@ export function IdeasView({
   };
 
   const handleResetFilters = () => {
-    setFilter('all');
     setSearchQuery('');
-    setDebouncedSearch('');
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.delete('filter');
+      next.delete('q');
+      return next;
+    });
   };
 
   const primaryTabs: ReadonlyArray<FilterTabItem<IdeaFilterKey>> = [
@@ -456,7 +502,7 @@ export function IdeasView({
   ];
 
   return (
-    <div className="w-full max-w-[1280px] mx-auto flex flex-col gap-6 min-w-0">
+    <div className="w-full max-w-[1280px] mx-auto flex flex-col gap-4 sm:gap-6 min-w-0">
       <PageHeader
         icon="lightbulb"
         title="All Ideas"
@@ -469,7 +515,7 @@ export function IdeasView({
       )}
 
       {/* Toolbar: Segmented Tabs, Full-Width Search, Quiet Outcome/Draft Chips */}
-      <section ref={toolbarRef} className="scroll-mt-5 flex flex-col gap-4 min-w-0">
+      <section ref={toolbarRef} className="scroll-mt-5 flex flex-col gap-3 sm:gap-4 min-w-0">
         <FilterTabs
           tabs={primaryTabs}
           activeKey={filter}
@@ -499,7 +545,7 @@ export function IdeasView({
                 aria-pressed={active}
                 onClick={() => handleFilterSelect(active ? 'all' : key)}
                 style={chip.style}
-                className={`inline-flex items-center gap-1.5 h-8 min-h-[2rem] px-3 rounded-full text-[0.75rem] leading-none tabular-nums border cursor-pointer transition-[filter,box-shadow,background-color,border-color] duration-150 hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tone-teal)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--page-bg)] ${
+                className={`inline-flex items-center gap-1.5 min-h-[2.5rem] sm:min-h-[2rem] h-10 sm:h-8 px-3 rounded-full text-[0.75rem] leading-none tabular-nums border cursor-pointer transition-[filter,box-shadow,background-color,border-color] duration-150 hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tone-teal)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--page-bg)] ${
                   active ? 'font-semibold' : 'font-medium'
                 }`}
               >
@@ -527,7 +573,7 @@ export function IdeasView({
         <ErrorStateView error={listError} onRetry={() => fetchIdeasPage(null)} />
       ) : isLoadingFirst ? (
         <div role="status" aria-live="polite" aria-label="Loading ideas...">
-          <CardGrid className="gap-4 sm:gap-6">
+          <CardGrid className="gap-3.5 sm:gap-6">
             <ContentCardSkeleton count={6} />
           </CardGrid>
         </div>
@@ -552,7 +598,7 @@ export function IdeasView({
         />
       ) : (
         <>
-          <CardGrid className="gap-4 sm:gap-6">
+          <CardGrid className="gap-3.5 sm:gap-6">
             {visibleIdeas.map((idea, idx) => {
               const likedByMe = idea.likedByUserIds.includes(userId);
               const shortAuthor = formatAuthorShort(idea.authorEmail, idea.authorName, user);

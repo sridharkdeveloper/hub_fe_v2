@@ -55,7 +55,7 @@ export function StageChips({
           aria-selected={statusFilter === 'all'}
           aria-current={statusFilter === 'all' ? 'true' : undefined}
           onClick={() => onSelectStage('all')}
-          className={`min-h-[42px] px-3 py-1.5 rounded-lg border font-label text-[13px] leading-[18px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors duration-150 ${
+          className={`min-h-[44px] px-3 py-1.5 rounded-lg border font-label text-[13px] leading-[18px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors duration-150 ${
             statusFilter === 'all'
               ? 'bg-nav-active-bg text-nav-active-ink border-brand/50'
               : 'bg-surface text-ink border-line hover:border-brand/50'
@@ -87,7 +87,7 @@ export function StageChips({
               aria-selected={isSelected}
               aria-current={isSelected ? 'true' : undefined}
               onClick={() => onSelectStage(isSelected ? 'all' : stage.id)}
-              className={`min-h-[42px] px-3 py-1.5 rounded-lg border font-label text-[13px] leading-[18px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors duration-150 ${
+              className={`min-h-[44px] px-3 py-1.5 rounded-lg border font-label text-[13px] leading-[18px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors duration-150 ${
                 isSelected
                   ? 'bg-nav-active-bg text-nav-active-ink border-brand/50'
                   : 'bg-surface text-ink border-line hover:border-brand/50'
@@ -114,7 +114,7 @@ export function StageChips({
             type="button"
             onClick={onOpenAddStage}
             aria-label={`Add Stage ${stages.length + 1}`}
-            className="min-h-[42px] px-3 py-1.5 rounded-lg border border-dashed border-brand/60 bg-surface hover:bg-brand-tint text-brand-ink font-label text-[13px] leading-[18px] font-semibold inline-flex items-center gap-1 whitespace-nowrap transition-colors duration-150"
+            className="min-h-[44px] px-3 py-1.5 rounded-lg border border-dashed border-brand/60 bg-surface hover:bg-brand-tint text-brand-ink font-label text-[13px] leading-[18px] font-semibold inline-flex items-center gap-1 whitespace-nowrap transition-colors duration-150"
           >
             <span className="material-symbols-outlined text-[18px]">add</span>
             <span>Add Stage</span>
@@ -126,7 +126,7 @@ export function StageChips({
             type="button"
             onClick={onOpenEditStages}
             aria-label="Edit project stages"
-            className="min-h-[42px] px-3 py-1.5 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-[13px] leading-[18px] font-semibold inline-flex items-center gap-1 whitespace-nowrap transition-colors duration-150"
+            className="min-h-[44px] px-3 py-1.5 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-[13px] leading-[18px] font-semibold inline-flex items-center gap-1 whitespace-nowrap transition-colors duration-150"
           >
             <span className="material-symbols-outlined text-[18px]">swap_vert</span>
             <span>Edit Stages</span>
@@ -134,7 +134,7 @@ export function StageChips({
         )}
       </div>
 
-      <p className="font-body text-[13px] leading-[18px] text-ink-muted truncate">
+      <p className="font-body text-[13px] leading-[19px] text-ink-muted break-words">
         {activeStageDef
           ? `${activeStageIndex + 1}. ${activeStageDef.id} · ${activeStageDef.slaWorkingDays}d SLA · Owner: ${activeStageDef.defaultOwner} · Gate: ${activeStageDef.gate}`
           : 'Tap any stage above to inspect its projects.'}

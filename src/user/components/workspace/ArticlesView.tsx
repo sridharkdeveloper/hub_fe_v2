@@ -7,6 +7,7 @@ import {
   type CSSProperties,
   type FormEvent,
 } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import type { AuthUser } from '../../api/authApi';
 import { workspaceService } from '../../services/workspaceService';
 import type {
@@ -50,6 +51,10 @@ const ARTICLE_TOPICS: readonly ArticleTopic[] = [
   'Product',
   'Architecture',
 ];
+
+function parseArticleTopicParam(value: string | null): ArticleTopic | '' {
+  return value && ARTICLE_TOPICS.includes(value as ArticleTopic) ? (value as ArticleTopic) : '';
+}
 
 const ARTICLES_PAGE_LIMIT = 12;
 const SEARCH_DEBOUNCE_MS = 300;
@@ -157,11 +162,12 @@ export function ArticlesView({
   const userEmailLower = user.email.trim().toLowerCase();
   const deleteDialogTitleId = useId();
 
-  const [viewTab, setViewTab] = useState<ArticleTab>('published');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const viewTab: ArticleTab = searchParams.get('atab') === 'mine' ? 'mine' : 'published';
   const { showToast } = useToast();
-  const [selectedTopic, setSelectedTopic] = useState<ArticleTopic | ''>('');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [debouncedQuery, setDebouncedQuery] = useState('');
+  const selectedTopic = parseArticleTopicParam(searchParams.get('topic'));
+  const debouncedQuery = (searchParams.get('q') ?? '').trim();
+  const [searchQuery, setSearchQuery] = useState(debouncedQuery);
 
   const [articles, setArticles] = useState<ArticleItem[]>([]);
   const [counts, setCounts] = useState<ArticlesListCounts>({ published: 0, mine: 0 });
@@ -174,12 +180,12 @@ export function ArticlesView({
   const [composerOpen, setComposerOpen] = useState(false);
   const [editingArticle, setEditingArticle] = useState<ArticleItem | null>(null);
 
-  const [selectedArticleId, setSelectedArticleId] = useState<string | null>(null);
+  const selectedArticleId = searchParams.get('article') || null;
+  const scrollToCommentsOnOpen = searchParams.get('comments') === '1';
   const [detailArticle, setDetailArticle] = useState<ArticleItem | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<ScreenErrorInfo | null>(null);
   const [detailRefreshToken, setDetailRefreshToken] = useState(0);
-  const [scrollToCommentsOnOpen, setScrollToCommentsOnOpen] = useState(false);
 
   const [comments, setComments] = useState<ArticleComment[]>([]);
   const [commentsLoading, setCommentsLoading] = useState(false);
@@ -206,20 +212,37 @@ export function ArticlesView({
 
   const [confirmDeleteArticle, setConfirmDeleteArticle] = useState<ArticleItem | null>(null);
   const [copiedArticleId, setCopiedArticleId] = useState<string | null>(null);
-  const [noticeMessage, setNoticeMessage] = useState<string | null>(null);
 
   const [isMutating, setIsMutating] = useState(false);
   const [actionError, setActionError] = useState<ScreenErrorInfo | null>(null);
   const [jumpingLikes, setJumpingLikes] = useState<Record<string, boolean>>({});
   const [brokenCovers, setBrokenCovers] = useState<Record<string, boolean>>({});
 
-  // Debounce search input before hitting the backend
+  // Sync local search input when URL changes via Back/Forward or reset
   useEffect(() => {
+    setSearchQuery((prev) => (prev.trim() === debouncedQuery ? prev : debouncedQuery));
+  }, [debouncedQuery]);
+
+  // Debounce search input before updating URL (replace so typing doesn't spam history)
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (trimmed === debouncedQuery) return;
     const timer = window.setTimeout(() => {
-      setDebouncedQuery(searchQuery.trim());
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (trimmed) {
+            next.set('q', trimmed);
+          } else {
+            next.delete('q');
+          }
+          return next;
+        },
+        { replace: true },
+      );
     }, SEARCH_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
-  }, [searchQuery]);
+  }, [searchQuery, debouncedQuery, setSearchParams]);
 
   // Fetch articles list from real backend whenever tab, topic, search, or refresh changes
   useEffect(() => {
@@ -381,22 +404,23 @@ export function ArticlesView({
     };
   }, [user, selectedArticleId, activeDetailStatus, detailRefreshToken]);
 
-  // Auto-dismiss transient toast notice
-  useEffect(() => {
-    if (!noticeMessage) return;
-    const timer = window.setTimeout(() => setNoticeMessage(null), 4000);
-    return () => window.clearTimeout(timer);
-  }, [noticeMessage]);
-
   // Scroll to comments section when opened via the card's comment icon
   useEffect(() => {
     if (!selectedArticleId || !scrollToCommentsOnOpen || activeDetailStatus !== 'Published') return;
     const timer = window.setTimeout(() => {
       commentsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      setScrollToCommentsOnOpen(false);
+      setSearchParams(
+        (prev) => {
+          if (!prev.has('comments')) return prev;
+          const next = new URLSearchParams(prev);
+          next.delete('comments');
+          return next;
+        },
+        { replace: true },
+      );
     }, 80);
     return () => window.clearTimeout(timer);
-  }, [selectedArticleId, scrollToCommentsOnOpen, activeDetailStatus, commentsLoading]);
+  }, [selectedArticleId, scrollToCommentsOnOpen, activeDetailStatus, commentsLoading, setSearchParams]);
 
   // Escape key closes delete confirmation and discard confirmation modals
   useEffect(() => {
@@ -517,12 +541,20 @@ export function ArticlesView({
 
   useEffect(() => {
     if (autoOpenComposer) {
-      setSelectedArticleId(null);
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.delete('article');
+          next.delete('comments');
+          return next;
+        },
+        { replace: true },
+      );
       setEditingArticle(null);
       setComposerOpen(true);
       onComposerOpened?.();
     }
-  }, [autoOpenComposer, onComposerOpened]);
+  }, [autoOpenComposer, onComposerOpened, setSearchParams]);
 
   const resetCommentState = useCallback(() => {
     setCommentBody('');
@@ -535,14 +567,18 @@ export function ArticlesView({
   }, []);
 
   const performBackToArticles = useCallback(() => {
-    setSelectedArticleId(null);
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.delete('article');
+      next.delete('comments');
+      return next;
+    });
     setDetailArticle(null);
     setDetailError(null);
     setCopiedArticleId(null);
-    setScrollToCommentsOnOpen(false);
     resetCommentState();
     setActionError(null);
-  }, [resetCommentState]);
+  }, [resetCommentState, setSearchParams]);
 
   const handleRequestBackToArticles = () => {
     if (hasUnsavedCommentChanges) {
@@ -619,10 +655,15 @@ export function ArticlesView({
     setEditingArticle(null);
 
     if (mode === 'create') {
-      setSelectedArticleId(null);
-      setViewTab('mine');
-      setSelectedTopic('');
-      setNoticeMessage('Submitted for approval');
+      setSearchParams((prev) => {
+        const next = new URLSearchParams(prev);
+        next.set('tab', 'articles');
+        next.set('atab', 'mine');
+        next.delete('topic');
+        next.delete('article');
+        next.delete('comments');
+        return next;
+      });
       showToast('Article submitted for approval');
       setRefreshToken((prev) => prev + 1);
       return;
@@ -632,7 +673,6 @@ export function ArticlesView({
     setArticles((prev) =>
       prev.map((item) => (item.id === saved.id ? { ...item, ...saved } : item)),
     );
-    setNoticeMessage('Article updated');
     showToast('Article updated');
     setRefreshToken((prev) => prev + 1);
     if (selectedArticleId === saved.id) {
@@ -677,12 +717,19 @@ export function ArticlesView({
       setConfirmDeleteArticle(null);
       setArticles((prev) => prev.filter((item) => item.id !== targetId));
       if (selectedArticleId === targetId) {
-        setSelectedArticleId(null);
+        setSearchParams(
+          (prev) => {
+            const next = new URLSearchParams(prev);
+            next.delete('article');
+            next.delete('comments');
+            return next;
+          },
+          { replace: true },
+        );
         setDetailArticle(null);
         setCopiedArticleId(null);
         resetCommentState();
       }
-      setNoticeMessage('Article deleted');
       showToast('Article deleted');
       setRefreshToken((prev) => prev + 1);
     } catch (err) {
@@ -864,13 +911,7 @@ export function ArticlesView({
           <div>
             <Button
               variant="outline"
-              onClick={() => {
-                setSelectedArticleId(null);
-                setDetailArticle(null);
-                setDetailError(null);
-                setCopiedArticleId(null);
-                resetCommentState();
-              }}
+              onClick={performBackToArticles}
             >
               <span className="material-symbols-outlined text-[1rem]">arrow_back</span>
               <span>Back to Articles</span>
@@ -1010,32 +1051,6 @@ export function ArticlesView({
               </Button>
             </div>
           </div>
-
-          {noticeMessage && (
-            <div
-              role="status"
-              aria-live="polite"
-              className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 rounded-[0.75rem] bg-[var(--surface)] border border-[var(--accent-soft-border)] text-[var(--text)] shadow-[0_12px_32px_-8px_rgba(15,23,42,0.28)] px-4 py-3 flex items-center gap-2.5 text-[0.875rem] font-semibold max-w-[calc(100vw-2rem)]"
-            >
-              <span
-                aria-hidden="true"
-                className="material-symbols-outlined text-[1.125rem] text-[var(--accent-text)]"
-              >
-                check_circle
-              </span>
-              <span>{noticeMessage}</span>
-              <button
-                type="button"
-                onClick={() => setNoticeMessage(null)}
-                aria-label="Dismiss notification"
-                className="ml-1 inline-flex items-center justify-center rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)]"
-              >
-                <span aria-hidden="true" className="material-symbols-outlined text-[1rem]">
-                  close
-                </span>
-              </button>
-            </div>
-          )}
 
           {detailError && (
             <ErrorStateView
@@ -1750,7 +1765,7 @@ export function ArticlesView({
   const hasActiveFilters = Boolean(searchQuery.trim()) || Boolean(selectedTopic);
 
   return (
-    <div className="w-full max-w-[1280px] mx-auto flex flex-col gap-6 min-w-0">
+    <div className="w-full max-w-[1280px] mx-auto flex flex-col gap-4 sm:gap-6 min-w-0">
       <PageHeader
         icon="article"
         title="Articles"
@@ -1758,43 +1773,26 @@ export function ArticlesView({
         actions={headerActions}
       />
 
-      {noticeMessage && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 rounded-[0.75rem] bg-[var(--surface)] border border-[var(--accent-soft-border)] text-[var(--text)] shadow-[0_12px_32px_-8px_rgba(15,23,42,0.28)] px-4 py-3 flex items-center gap-2.5 text-[0.875rem] font-semibold max-w-[calc(100vw-2rem)]"
-        >
-          <span
-            aria-hidden="true"
-            className="material-symbols-outlined text-[1.125rem] text-[var(--accent-text)]"
-          >
-            check_circle
-          </span>
-          <span>{noticeMessage}</span>
-          <button
-            type="button"
-            onClick={() => setNoticeMessage(null)}
-            aria-label="Dismiss notification"
-            className="ml-1 inline-flex items-center justify-center rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-          >
-            <span aria-hidden="true" className="material-symbols-outlined text-[1rem]">
-              close
-            </span>
-          </button>
-        </div>
-      )}
-
       {actionError && (
         <ErrorStateView error={actionError} onRetry={() => setActionError(null)} />
       )}
 
       {/* Toolbar: Segmented Tabs, Search, Topic Chips */}
-      <section className="flex flex-col gap-4 min-w-0">
+      <section className="flex flex-col gap-3 sm:gap-4 min-w-0">
         <FilterTabs
           tabs={articleTabs}
           activeKey={viewTab}
           onChange={(tab) => {
-            setViewTab(tab);
+            setSearchParams((prev) => {
+              const next = new URLSearchParams(prev);
+              next.set('tab', 'articles');
+              if (tab === 'mine') {
+                next.set('atab', 'mine');
+              } else {
+                next.delete('atab');
+              }
+              return next;
+            });
             setActionError(null);
           }}
           ariaLabel="Filter articles"
@@ -1815,8 +1813,14 @@ export function ArticlesView({
           <button
             type="button"
             aria-pressed={selectedTopic === ''}
-            onClick={() => setSelectedTopic('')}
-            className={`min-h-[2.125rem] px-3 py-1 rounded-full text-[0.8125rem] font-semibold border transition-colors cursor-pointer ${
+            onClick={() => {
+              setSearchParams((prev) => {
+                const next = new URLSearchParams(prev);
+                next.delete('topic');
+                return next;
+              });
+            }}
+            className={`min-h-[2.5rem] sm:min-h-[2.125rem] px-3 py-1 rounded-full text-[0.8125rem] font-semibold border transition-colors cursor-pointer ${
               selectedTopic === ''
                 ? 'bg-[var(--accent-soft)] border-[var(--accent-soft-border)] text-[var(--accent-text)]'
                 : 'bg-[var(--surface)] border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)]'
@@ -1832,7 +1836,17 @@ export function ArticlesView({
                 key={topic}
                 type="button"
                 aria-pressed={active}
-                onClick={() => setSelectedTopic(active ? '' : topic)}
+                onClick={() => {
+                  setSearchParams((prev) => {
+                    const next = new URLSearchParams(prev);
+                    if (active) {
+                      next.delete('topic');
+                    } else {
+                      next.set('topic', topic);
+                    }
+                    return next;
+                  });
+                }}
                 style={
                   active
                     ? {
@@ -1842,7 +1856,7 @@ export function ArticlesView({
                       }
                     : undefined
                 }
-                className={`min-h-[2.125rem] px-3 py-1 rounded-full text-[0.8125rem] font-semibold border transition-colors cursor-pointer ${
+                className={`min-h-[2.5rem] sm:min-h-[2.125rem] px-3 py-1 rounded-full text-[0.8125rem] font-semibold border transition-colors cursor-pointer ${
                   active
                     ? ''
                     : 'bg-[var(--surface)] border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)]'
@@ -1862,7 +1876,7 @@ export function ArticlesView({
           onRetry={() => setRefreshToken((prev) => prev + 1)}
         />
       ) : loading ? (
-        <CardGrid className="gap-4 sm:gap-6">
+        <CardGrid className="gap-3.5 sm:gap-6">
           <ContentCardSkeleton count={6} />
         </CardGrid>
       ) : articles.length === 0 ? (
@@ -1884,8 +1898,12 @@ export function ArticlesView({
           onAction={() => {
             if (hasActiveFilters) {
               setSearchQuery('');
-              setDebouncedQuery('');
-              setSelectedTopic('');
+              setSearchParams((prev) => {
+                const next = new URLSearchParams(prev);
+                next.delete('topic');
+                next.delete('q');
+                return next;
+              });
             } else {
               handleOpenCreateModal();
             }
@@ -1896,7 +1914,7 @@ export function ArticlesView({
         />
       ) : (
         <>
-          <CardGrid className="gap-4 sm:gap-6">
+          <CardGrid className="gap-3.5 sm:gap-6">
             {articles.map((article, idx) => {
               const isPublished = article.status === 'Published';
               const likedByMe = article.likedByUserIds.includes(userId);
@@ -1918,10 +1936,15 @@ export function ArticlesView({
                   coverImageUrl={validCover}
                   coverImageAlt={article.title}
                   onClick={() => {
-                    setSelectedArticleId(article.id);
+                    setSearchParams((prev) => {
+                      const next = new URLSearchParams(prev);
+                      next.set('tab', 'articles');
+                      next.set('article', article.id);
+                      next.delete('comments');
+                      return next;
+                    });
                     setDetailArticle(article);
                     setCopiedArticleId(null);
-                    setScrollToCommentsOnOpen(false);
                     resetCommentState();
                     setActionError(null);
                   }}
@@ -1973,10 +1996,15 @@ export function ArticlesView({
                   onOpenComments={
                     isPublished
                       ? () => {
-                          setSelectedArticleId(article.id);
+                          setSearchParams((prev) => {
+                            const next = new URLSearchParams(prev);
+                            next.set('tab', 'articles');
+                            next.set('article', article.id);
+                            next.set('comments', '1');
+                            return next;
+                          });
                           setDetailArticle(article);
                           setCopiedArticleId(null);
-                          setScrollToCommentsOnOpen(true);
                           resetCommentState();
                           setActionError(null);
                         }
