@@ -15,6 +15,7 @@ import { ForgotPasswordStep } from './components/ForgotPasswordStep';
 import { AuthLayout } from './components/layout/AuthLayout';
 import { RegistrationSuccessStep } from './components/RegistrationSuccessStep';
 import { ResetPasswordStep } from './components/ResetPasswordStep';
+import { ToastProvider } from './components/ui/Toast';
 
 interface LoginLocationState {
   email?: string;
@@ -336,62 +337,64 @@ export default function App() {
   const isAuthenticated = Boolean(currentUser && hasInMemorySession());
 
   return (
-    <Routes>
-      <Route path="/" element={<Navigate to={isAuthenticated ? '/app' : '/login'} replace />} />
+    <ToastProvider>
+      <Routes>
+        <Route path="/" element={<Navigate to={isAuthenticated ? '/app' : '/login'} replace />} />
 
-      <Route
-        path="/login"
-        element={
-          isAuthenticated ? (
-            <Navigate to="/app" replace />
-          ) : (
-            <LoginRoute onLoginSuccess={handleLoginSuccess} />
-          )
-        }
-      />
+        <Route
+          path="/login"
+          element={
+            isAuthenticated ? (
+              <Navigate to="/app" replace />
+            ) : (
+              <LoginRoute onLoginSuccess={handleLoginSuccess} />
+            )
+          }
+        />
 
-      <Route
-        path="/register"
-        element={isAuthenticated ? <Navigate to="/app" replace /> : <RegisterRoute />}
-      />
+        <Route
+          path="/register"
+          element={isAuthenticated ? <Navigate to="/app" replace /> : <RegisterRoute />}
+        />
 
-      <Route
-        path="/verify-email"
-        element={isAuthenticated ? <Navigate to="/app" replace /> : <VerifyEmailRoute />}
-      />
+        <Route
+          path="/verify-email"
+          element={isAuthenticated ? <Navigate to="/app" replace /> : <VerifyEmailRoute />}
+        />
 
-      <Route
-        path="/registration-success"
-        element={isAuthenticated ? <Navigate to="/app" replace /> : <RegistrationSuccessRoute />}
-      />
+        <Route
+          path="/registration-success"
+          element={isAuthenticated ? <Navigate to="/app" replace /> : <RegistrationSuccessRoute />}
+        />
 
-      <Route
-        path="/forgot-password"
-        element={isAuthenticated ? <Navigate to="/app" replace /> : <ForgotPasswordRoute />}
-      />
+        <Route
+          path="/forgot-password"
+          element={isAuthenticated ? <Navigate to="/app" replace /> : <ForgotPasswordRoute />}
+        />
 
-      <Route
-        path="/reset-password"
-        element={isAuthenticated ? <Navigate to="/app" replace /> : <ResetPasswordRoute />}
-      />
+        <Route
+          path="/reset-password"
+          element={isAuthenticated ? <Navigate to="/app" replace /> : <ResetPasswordRoute />}
+        />
 
-      <Route
-        path="/app"
-        element={
-          isAuthenticated && currentUser ? (
-            <AiHubWorkspace
-              user={currentUser}
-              onUserUpdated={setCurrentUser}
-              onLogout={handleLogout}
-              isLoggingOut={isLoggingOut}
-            />
-          ) : (
-            <Navigate to="/login" replace />
-          )
-        }
-      />
+        <Route
+          path="/app"
+          element={
+            isAuthenticated && currentUser ? (
+              <AiHubWorkspace
+                user={currentUser}
+                onUserUpdated={setCurrentUser}
+                onLogout={handleLogout}
+                isLoggingOut={isLoggingOut}
+              />
+            ) : (
+              <Navigate to="/login" replace />
+            )
+          }
+        />
 
-      <Route path="*" element={<Navigate to={isAuthenticated ? '/app' : '/login'} replace />} />
-    </Routes>
+        <Route path="*" element={<Navigate to={isAuthenticated ? '/app' : '/login'} replace />} />
+      </Routes>
+    </ToastProvider>
   );
 }
