@@ -422,6 +422,85 @@
   animation: sheetSlideUp 180ms cubic-bezier(0.2, 0, 0, 1);
 }
 
+@media (max-width: 639px) {
+  @keyframes stageDragPillIn {
+    from {
+      opacity: 0;
+      transform: translate(-50%, calc(-100% + 6px)) scale(0.92);
+    }
+    to {
+      opacity: 1;
+      transform: translate(-50%, -100%) scale(1);
+    }
+  }
+
+  @keyframes stageDropLinePulse {
+    0%, 100% {
+      transform: scaleX(0.985);
+      box-shadow: 0 0 0 0 color-mix(in srgb, var(--token-brand) 38%, transparent);
+    }
+    50% {
+      transform: scaleX(1);
+      box-shadow: 0 0 0 4px color-mix(in srgb, var(--token-brand) 22%, transparent);
+    }
+  }
+
+  @keyframes stageCardLand {
+    0% {
+      transform: scale(1.03);
+      border-color: var(--token-brand);
+      box-shadow:
+        0 0 0 3px color-mix(in srgb, var(--token-brand) 36%, transparent),
+        0 10px 24px -6px rgba(15, 23, 42, 0.24);
+      background-color: color-mix(in srgb, var(--token-brand) 14%, var(--token-surface));
+    }
+    38% {
+      transform: scale(0.985);
+      border-color: var(--token-brand);
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--token-brand) 26%, transparent);
+      background-color: color-mix(in srgb, var(--token-brand) 10%, var(--token-surface));
+    }
+    68% {
+      transform: scale(1.012);
+      border-color: color-mix(in srgb, var(--token-brand) 75%, var(--token-line));
+      box-shadow: 0 0 0 1px color-mix(in srgb, var(--token-brand) 16%, transparent);
+      background-color: color-mix(in srgb, var(--token-brand) 5%, var(--token-surface));
+    }
+    100% {
+      transform: scale(1);
+      border-color: var(--token-line);
+      box-shadow: none;
+      background-color: var(--token-surface);
+    }
+  }
+
+  .stage-drag-pill-mobile {
+    animation: stageDragPillIn 140ms cubic-bezier(0.2, 0, 0, 1);
+  }
+
+  .stage-card-lifted-mobile {
+    transform: scale(1.03);
+    box-shadow:
+      0 14px 28px -8px rgba(15, 23, 42, 0.28),
+      0 0 0 2px color-mix(in srgb, var(--token-brand) 48%, transparent);
+    border-color: var(--token-brand);
+    transition: transform 140ms cubic-bezier(0.2, 0, 0, 1), box-shadow 140ms ease, border-color 140ms ease;
+    position: relative;
+    z-index: 10;
+    opacity: 1;
+    background-color: var(--token-surface-elevated);
+  }
+
+  .stage-drop-line-mobile {
+    transform-origin: center;
+    animation: stageDropLinePulse 900ms ease-in-out infinite;
+  }
+
+  .stage-card-landed-mobile {
+    animation: stageCardLand 500ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
@@ -431,6 +510,17 @@
 
   .pm-card-interactive:hover {
     transform: none !important;
+  }
+
+  .stage-card-lifted-mobile {
+    transform: none !important;
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--token-brand) 50%, transparent) !important;
+  }
+
+  .stage-drag-pill-mobile,
+  .stage-drop-line-mobile,
+  .stage-card-landed-mobile {
+    animation: none !important;
   }
 }
 

@@ -1107,6 +1107,7 @@ export function EditStageModal({
   const [targetIndex, setTargetIndex] = useState<number | null>(null);
   const [dragPointer, setDragPointer] = useState<{ x: number; y: number } | null>(null);
   const [autoScrollDir, setAutoScrollDir] = useState<'up' | 'down' | null>(null);
+  const [justDroppedKey, setJustDroppedKey] = useState<string | null>(null);
   const [isScrolledDown, setIsScrolledDown] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [showUnsavedWarning, setShowUnsavedWarning] = useState(false);
@@ -1119,6 +1120,9 @@ export function EditStageModal({
   const pointerYRef = useRef<number | null>(null);
   const rafIdRef = useRef<number | null>(null);
   const pendingDragRef = useRef<{ idx: number; startX: number; startY: number } | null>(null);
+  const activeDragIsMobileRef = useRef(false);
+  const capturedPointerRef = useRef<{ target: HTMLElement; pointerId: number } | null>(null);
+  const dropAnimTimerRef = useRef<number | null>(null);
 
   draftStagesRef.current = draftStages;
 
@@ -1179,14 +1183,29 @@ export function EditStageModal({
     targetIndexRef.current = null;
     pointerYRef.current = null;
     pendingDragRef.current = null;
+    activeDragIsMobileRef.current = false;
+    capturedPointerRef.current = null;
+    if (dropAnimTimerRef.current !== null) {
+      window.clearTimeout(dropAnimTimerRef.current);
+      dropAnimTimerRef.current = null;
+    }
     setDraggedIndex(null);
     setTargetIndex(null);
     setDragPointer(null);
     setAutoScrollDir(null);
+    setJustDroppedKey(null);
     setIsScrolledDown(false);
     setValidationError(null);
     setShowUnsavedWarning(false);
   }, [isOpen, stages]);
+
+  useEffect(() => {
+    return () => {
+      if (dropAnimTimerRef.current !== null) {
+        window.clearTimeout(dropAnimTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -1294,6 +1313,7 @@ export function EditStageModal({
 
   const beginDrag = useCallback((idx: number, clientX: number, clientY: number) => {
     pendingDragRef.current = null;
+    activeDragIsMobileRef.current = window.innerWidth < 640;
     draggedIndexRef.current = idx;
     targetIndexRef.current = idx;
     pointerYRef.current = clientY;
@@ -1383,6 +1403,9 @@ export function EditStageModal({
     rafIdRef.current = requestAnimationFrame(tick);
 
     const handlePointerMove = (e: PointerEvent) => {
+      if (activeDragIsMobileRef.current && e.cancelable) {
+        e.preventDefault();
+      }
       pointerYRef.current = e.clientY;
       setDragPointer({ x: e.clientX, y: e.clientY });
       const nextTarget = computeTargetIndexAtY(e.clientY);
@@ -1392,14 +1415,35 @@ export function EditStageModal({
       }
     };
 
+    const handleTouchMove = (e: TouchEvent) => {
+      if (activeDragIsMobileRef.current && e.cancelable) {
+        e.preventDefault();
+      }
+    };
+
     const finishDrag = (commit: boolean) => {
       stopLoop();
       const from = draggedIndexRef.current;
       const to = targetIndexRef.current;
+      const wasMobile = activeDragIsMobileRef.current;
+      const movedKey = from !== null ? draftStagesRef.current[from]?.key ?? null : null;
+
+      if (capturedPointerRef.current) {
+        try {
+          capturedPointerRef.current.target.releasePointerCapture(
+            capturedPointerRef.current.pointerId,
+          );
+        } catch {
+          // Ignore if pointer capture was already released
+        }
+        capturedPointerRef.current = null;
+      }
+
       draggedIndexRef.current = null;
       targetIndexRef.current = null;
       pointerYRef.current = null;
       pendingDragRef.current = null;
+      activeDragIsMobileRef.current = false;
       setDraggedIndex(null);
       setTargetIndex(null);
       setDragPointer(null);
@@ -1407,6 +1451,19 @@ export function EditStageModal({
 
       if (commit && from !== null && to !== null && from !== to) {
         moveItem(from, to);
+        if (wasMobile && movedKey) {
+          if (dropAnimTimerRef.current !== null) {
+            window.clearTimeout(dropAnimTimerRef.current);
+          }
+          setJustDroppedKey(null);
+          requestAnimationFrame(() => {
+            setJustDroppedKey(movedKey);
+            dropAnimTimerRef.current = window.setTimeout(() => {
+              setJustDroppedKey((prev) => (prev === movedKey ? null : prev));
+              dropAnimTimerRef.current = null;
+            }, 520);
+          });
+        }
       }
     };
 
@@ -1416,7 +1473,11 @@ export function EditStageModal({
       if (e.key === 'Escape') finishDrag(false);
     };
 
-    window.addEventListener('pointermove', handlePointerMove, { passive: true });
+    const isMobileDrag = activeDragIsMobileRef.current;
+    window.addEventListener('pointermove', handlePointerMove, { passive: !isMobileDrag });
+    if (isMobileDrag) {
+      document.addEventListener('touchmove', handleTouchMove, { passive: false });
+    }
     window.addEventListener('pointerup', handlePointerUp);
     window.addEventListener('pointercancel', handlePointerCancel);
     window.addEventListener('keydown', handleKeyDown);
@@ -1424,6 +1485,9 @@ export function EditStageModal({
     return () => {
       stopLoop();
       window.removeEventListener('pointermove', handlePointerMove);
+      if (isMobileDrag) {
+        document.removeEventListener('touchmove', handleTouchMove);
+      }
       window.removeEventListener('pointerup', handlePointerUp);
       window.removeEventListener('pointercancel', handlePointerCancel);
       window.removeEventListener('keydown', handleKeyDown);
@@ -1434,6 +1498,14 @@ export function EditStageModal({
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     e.preventDefault();
     e.stopPropagation();
+    if (window.innerWidth < 640) {
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        capturedPointerRef.current = { target: e.currentTarget, pointerId: e.pointerId };
+      } catch {
+        capturedPointerRef.current = null;
+      }
+    }
     beginDrag(idx, e.clientX, e.clientY);
   };
 
@@ -1591,11 +1663,12 @@ export function EditStageModal({
         <div
           ref={listRef}
           className={`space-y-2.5 lg:max-h-[58vh] lg:overflow-y-auto lg:pr-1 ${
-            draggedIndex !== null ? 'select-none' : ''
+            draggedIndex !== null ? 'select-none max-sm:touch-none' : ''
           }`}
         >
           {draftStages.map((stage, idx) => {
             const isDragging = draggedIndex === idx;
+            const isJustDropped = justDroppedKey === stage.key;
             const assignedProjects = projectCountByStage[stage.originalId] || 0;
             const archiveDisabled = draftStages.length <= 1 || assignedProjects > 0;
 
@@ -1604,7 +1677,7 @@ export function EditStageModal({
                 {showDropLineBefore(idx) && (
                   <div
                     aria-hidden="true"
-                    className="h-1.5 rounded-full bg-brand shadow-sm transition-all duration-150"
+                    className="h-1.5 rounded-full bg-brand shadow-sm transition-all duration-150 stage-drop-line-mobile"
                   />
                 )}
 
@@ -1615,10 +1688,12 @@ export function EditStageModal({
                   onPointerDown={(e) => handleCardPointerDown(idx, e)}
                   className={`rounded-xl border p-3 transition-all duration-150 flex flex-col sm:flex-row sm:items-start gap-3 ${
                     isDragging
-                      ? 'border-brand ring-2 ring-brand/40 shadow-lg scale-[1.01] bg-brand-tint/40 opacity-65 cursor-grabbing'
+                      ? 'border-brand ring-2 ring-brand/40 shadow-lg scale-[1.01] bg-brand-tint/40 opacity-65 cursor-grabbing stage-card-lifted-mobile'
                       : draggedIndex !== null && targetIndex === idx
                         ? 'border-brand bg-brand-tint/25 ring-1 ring-brand/50'
-                        : 'border-line bg-surface hover:border-line-strong sm:cursor-grab'
+                        : `border-line bg-surface hover:border-line-strong sm:cursor-grab${
+                            isJustDropped ? ' stage-card-landed-mobile' : ''
+                          }`
                   }`}
                 >
                   <div className="flex flex-wrap sm:flex-nowrap items-center justify-between sm:justify-start gap-2 shrink-0 sm:pt-1">
@@ -1843,7 +1918,7 @@ export function EditStageModal({
                 {showDropLineAfter(idx) && (
                   <div
                     aria-hidden="true"
-                    className="h-1.5 rounded-full bg-brand shadow-sm transition-all duration-150"
+                    className="h-1.5 rounded-full bg-brand shadow-sm transition-all duration-150 stage-drop-line-mobile"
                   />
                 )}
               </React.Fragment>
@@ -1864,21 +1939,55 @@ export function EditStageModal({
       </div>
 
       {draggedStage && dragPointer && (
-        <div
-          aria-hidden="true"
-          style={{ left: dragPointer.x + 14, top: dragPointer.y - 18 }}
-          className="pointer-events-none fixed z-[70] hidden sm:inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-surface-elevated text-ink border border-brand shadow-xl"
-        >
-          <GripVertical className="w-3.5 h-3.5 text-brand-ink" />
-          <span className="font-label text-label-sm text-brand-ink tabular-nums">
-            {targetIndex !== null && targetIndex !== draggedIndex
-              ? `Stage ${draggedIndex! + 1} → Stage ${targetIndex + 1}`
-              : `Stage ${draggedIndex! + 1}`}
-          </span>
-          <span className="font-label text-label-sm max-w-[200px] truncate">
-            {draggedStage.title || 'Untitled stage'}
-          </span>
-        </div>
+        <>
+          <div
+            aria-hidden="true"
+            style={{
+              left:
+                typeof window !== 'undefined'
+                  ? Math.max(
+                      Math.min(140, window.innerWidth / 2),
+                      Math.min(
+                        window.innerWidth - Math.min(140, window.innerWidth / 2),
+                        dragPointer.x,
+                      ),
+                    )
+                  : dragPointer.x,
+              top: Math.max(48, dragPointer.y - 34),
+              transform: 'translate(-50%, -100%)',
+            }}
+            className="sm:hidden pointer-events-none fixed z-[70] inline-flex items-center gap-1.5 max-w-[calc(100vw-24px)] px-3 py-1.5 rounded-lg bg-surface-elevated text-ink border border-brand shadow-xl stage-drag-pill-mobile"
+          >
+            <GripVertical className="w-3.5 h-3.5 text-brand-ink shrink-0" />
+            <span className="inline-flex items-center min-w-0 font-label text-label-sm">
+              <span className="max-w-[116px] truncate">
+                {draggedStage.title.trim() || 'Untitled stage'}
+              </span>
+              <span className="shrink-0">:</span>
+            </span>
+            <span className="font-label text-label-sm text-brand-ink tabular-nums whitespace-nowrap shrink-0">
+              {targetIndex !== null && targetIndex !== draggedIndex
+                ? `Stage ${draggedIndex! + 1} → Stage ${targetIndex + 1}`
+                : `Stage ${draggedIndex! + 1}`}
+            </span>
+          </div>
+
+          <div
+            aria-hidden="true"
+            style={{ left: dragPointer.x + 14, top: dragPointer.y - 18 }}
+            className="pointer-events-none fixed z-[70] hidden sm:inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-surface-elevated text-ink border border-brand shadow-xl"
+          >
+            <GripVertical className="w-3.5 h-3.5 text-brand-ink" />
+            <span className="font-label text-label-sm text-brand-ink tabular-nums">
+              {targetIndex !== null && targetIndex !== draggedIndex
+                ? `Stage ${draggedIndex! + 1} → Stage ${targetIndex + 1}`
+                : `Stage ${draggedIndex! + 1}`}
+            </span>
+            <span className="font-label text-label-sm max-w-[200px] truncate">
+              {draggedStage.title || 'Untitled stage'}
+            </span>
+          </div>
+        </>
       )}
       {showUnsavedWarning && (
         <div
