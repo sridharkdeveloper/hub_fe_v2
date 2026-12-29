@@ -1,0 +1,1205 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ArticlesView } from './components/ArticlesView';
+import { ConfirmDialogModal, ErrorDialogModal } from './components/DialogModals';
+import { DocumentsView } from './components/DocumentsView';
+import { EmployeeDirectoryView } from './components/EmployeeDirectoryView';
+import { FunctionalTeamsView } from './components/FunctionalTeamsView';
+import { HubSettingsView } from './components/HubSettingsView';
+import { IdeaPipelineView } from './components/IdeaPipelineView';
+import { KpiCardType } from './components/KpiDetailCard';
+import {
+  OverviewCardId,
+  OverviewTab,
+  OverviewView,
+  RadarFilter,
+} from './components/OverviewView';
+import {
+  AddStageModal,
+  EditStageModal,
+  OrderedStageDraft,
+  ProjectMemberModal,
+  ProjectModal,
+} from './components/ProjectModals';
+import { ProjectsView } from './components/ProjectsView';
+import { ScrollToTopButton } from './components/ScrollToTopButton';
+import { AppHeader, NAV_ITEMS } from './components/AppHeader';
+import { WorkflowSettingsView } from './components/WorkflowSettingsView';
+import { ROLE_PRESETS, STAGES } from './data/seedData';
+import { dataService } from './services/dataService';
+import {
+  AppPersistedState,
+  ArticleItem,
+  DirectoryEmployee,
+  DocumentValidationStatus,
+  FunctionalTeamId,
+  GateApprover,
+  HubSettings,
+  IdeaItem,
+  IdeaStatus,
+  NavSection,
+  Project,
+  ProjectDocument,
+  ProjectMember,
+  ProjectStatus,
+  RoleSession,
+  StageDefinition,
+  StageId,
+  StageOwner,
+  SubstageStatus,
+  UserRole,
+} from './types';
+import {
+  applyThemeToDocument,
+  getInitialTheme,
+  getSavedTheme,
+  saveThemePreference,
+  subscribeSystemTheme,
+  ThemeMode,
+} from './utils/theme';
+import {
+  ALLOWED_EMAIL_DOMAINS,
+  areAllSubstagesApproved,
+  buildAllSubstagesMap,
+  canApproveStageGate,
+  getActiveProjectCountsByEmail,
+  getProjectSlaMetrics,
+  getTodayISO,
+} from './utils/workflow';
+
+interface ConfirmDialogState {
+  title: string;
+  message: string;
+  confirmLabel: string;
+  onConfirm: () => void;
+}
+
+interface ErrorDialogState {
+  title: string;
+  message: string;
+}
+
+interface ProjectReturnState {
+  nav: NavSection;
+  windowScrollY: number;
+  mainScrollTop: number;
+  overviewInnerScrollTop?: number;
+  projectsKpiCard?: KpiCardType | null;
+}
+
+function readAdminSection(): NavSection {
+  const section = window.location.pathname.split('/')[2];
+  return NAV_ITEMS.find((item) => item.id === section)?.id ?? 'overview';
+}
+
+export default function App() {
+  const [appState, setAppState] = useState<AppPersistedState>(() =>
+    dataService.getInitialState(),
+  );
+  const [session, setSession] = useState<RoleSession>(() => dataService.getSession());
+  const [activeNav, setActiveNavState] = useState<NavSection>(readAdminSection);
+  const setActiveNav = (nav: NavSection) => {
+    const path = nav === 'overview' ? '/admin' : '/admin/' + nav;
+    if (window.location.pathname.replace(/\/$/, '') !== path) {
+      window.history.pushState(null, '', path);
+    }
+    setActiveNavState(nav);
+  };
+  useEffect(() => {
+    const onPopState = () => setActiveNavState(readAdminSection());
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+  const [navResetCounter, setNavResetCounter] = useState(0);
+  const [theme, setTheme] = useState<ThemeMode>(() => getInitialTheme());
+  const mainScrollRef = useRef<HTMLElement>(null);
+
+  // Lifted Overview state so X returns to the exact Overview tab/card/filter/scroll
+  const [overviewTab, setOverviewTab] = useState<OverviewTab>('overview');
+  const [overviewCard, setOverviewCard] = useState<OverviewCardId | null>(null);
+  const [overviewRadarFilter, setOverviewRadarFilter] = useState<RadarFilter>('all');
+  const [overviewSearchQuery, setOverviewSearchQuery] = useState('');
+  const [overviewRestoreScroll, setOverviewRestoreScroll] = useState<number | null>(null);
+
+  // Projects workspace state
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | StageId>('all');
+  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
+  const [projectReturnState, setProjectReturnState] = useState<ProjectReturnState | null>(null);
+  const [focusedIdeaId, setFocusedIdeaId] = useState<string | null>(null);
+  const [activeKpiCard, setActiveKpiCard] = useState<KpiCardType | null>(null);
+
+  // Modals
+  const [projectModalOpen, setProjectModalOpen] = useState(false);
+  const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
+  const [addStageModalOpen, setAddStageModalOpen] = useState(false);
+  const [editStageModalOpen, setEditStageModalOpen] = useState(false);
+
+  const [memberModalOpen, setMemberModalOpen] = useState(false);
+  const [memberModalProjectId, setMemberModalProjectId] = useState('');
+  const [memberModalAllowProjectChange, setMemberModalAllowProjectChange] = useState(false);
+
+  const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
+  const [errorDialog, setErrorDialog] = useState<ErrorDialogState | null>(null);
+
+  const [toastState, setToastState] = useState<{
+    message: string;
+    actionLabel?: string;
+    onAction?: () => void;
+  } | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const activeStages = appState.stages?.length ? appState.stages : STAGES;
+  const allowedDomains = appState.settings.allowedDomains?.length
+    ? appState.settings.allowedDomains
+    : [...ALLOWED_EMAIL_DOMAINS];
+
+  useEffect(() => {
+    applyThemeToDocument(theme);
+    return subscribeSystemTheme((systemTheme) => {
+      if (getSavedTheme() === null) {
+        setTheme(systemTheme);
+      }
+    });
+  }, []);
+
+  const handleToggleTheme = () => {
+    const next: ThemeMode = theme === 'dark' ? 'light' : 'dark';
+    saveThemePreference(next);
+    setTheme(next);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const showToast = (
+    msg: string,
+    options?: { actionLabel?: string; onAction?: () => void; durationMs?: number },
+  ) => {
+    setToastState({
+      message: msg,
+      actionLabel: options?.actionLabel,
+      onAction: options?.onAction,
+    });
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastState(null);
+    }, options?.durationMs ?? 3000);
+  };
+
+  const commitState = (next: AppPersistedState) => {
+    dataService.persistState(next);
+    setAppState(next);
+  };
+
+  // Role switcher (Admin / Captain / Member)
+  const handleSwitchRole = (role: UserRole) => {
+    const preset = ROLE_PRESETS[role];
+    dataService.saveSession(preset);
+    setSession(preset);
+    showToast(`Switched test role to ${role} (${preset.userName})`);
+  };
+
+  const handleSelectPersona = (employee: DirectoryEmployee) => {
+    const nextSession: RoleSession = {
+      role: session.role,
+      userName: employee.name,
+      userEmail: employee.email,
+      functionalTeam: employee.functionalTeam,
+    };
+    dataService.saveSession(nextSession);
+    setSession(nextSession);
+    showToast(`Active persona: ${employee.name} (${employee.functionalTeam})`);
+  };
+
+  // Navigation badges
+  const navBadges = useMemo<Partial<Record<NavSection, number>>>(() => {
+    const visibleProjects = appState.projects.filter((p) => !p.isArchived);
+    const lateCount = visibleProjects.filter(
+      (p) => getProjectSlaMetrics(p, activeStages).isLate,
+    ).length;
+    const pendingIdeas = appState.ideas.filter(
+      (i) => !i.isArchived && i.status === 'Submitted',
+    ).length;
+    const pendingBugMeDocs = appState.documents.filter(
+      (d) => !d.isArchived && d.validationStatus === 'Pending Bug Me',
+    ).length;
+    return {
+      overview: lateCount,
+      ideas: pendingIdeas,
+      projects: visibleProjects.length,
+      documents: pendingBugMeDocs,
+    };
+  }, [appState, activeStages]);
+
+  const editingProject = useMemo(
+    () => appState.projects.find((p) => p.id === editingProjectId) || null,
+    [appState.projects, editingProjectId],
+  );
+
+  // Project CRUD + Archive
+  const handleSaveProject = (payload: {
+    editingId: string | null;
+    name: string;
+    description: string;
+    stage: StageId;
+    captain?: DirectoryEmployee;
+  }) => {
+    if (payload.editingId) {
+      const next = dataService.updateProjectMeta(appState, payload.editingId, {
+        name: payload.name,
+        description: payload.description,
+      });
+      setAppState(next);
+      showToast(`Updated "${payload.name}"`);
+    } else {
+      const { state, project } = dataService.createProject(appState, {
+        name: payload.name,
+        description: payload.description,
+        stage: payload.stage,
+        captain: payload.captain,
+      });
+      setAppState(state);
+      setSelectedProjectId(project.id);
+      showToast(`Created project "${project.name}"`);
+    }
+    setProjectModalOpen(false);
+    setEditingProjectId(null);
+  };
+
+  const handleAssignProjectMember = (payload: {
+    projectId: string;
+    employee: DirectoryEmployee;
+    makeCaptain: boolean;
+  }) => {
+    const activeMap = getActiveProjectCountsByEmail(appState.projects);
+    const targetProject = appState.projects.find((p) => p.id === payload.projectId);
+    if (!targetProject) return;
+
+    const alreadyInProject = targetProject.members.some(
+      (m) => m.email.toLowerCase() === payload.employee.email.toLowerCase(),
+    );
+    const activeCount = activeMap.get(payload.employee.email.toLowerCase())?.length ?? 0;
+
+    const nextProjects = appState.projects.map((proj) => {
+      if (proj.id !== payload.projectId) return proj;
+      let nextMembers: ProjectMember[];
+      if (alreadyInProject) {
+        nextMembers = proj.members.map((m) =>
+          payload.makeCaptain
+            ? { ...m, isCaptain: m.email.toLowerCase() === payload.employee.email.toLowerCase() }
+            : m,
+        );
+      } else {
+        const base = payload.makeCaptain
+          ? proj.members.map((m) => ({ ...m, isCaptain: false }))
+          : [...proj.members];
+        base.push({
+          id: `pm-${Date.now()}`,
+          employeeId: payload.employee.id,
+          name: payload.employee.name,
+          role: payload.employee.role,
+          email: payload.employee.email,
+          functionalTeam: payload.employee.functionalTeam,
+          isCaptain: payload.makeCaptain,
+        });
+        nextMembers = base;
+      }
+      return { ...proj, members: nextMembers };
+    });
+
+    commitState({ ...appState, projects: nextProjects });
+    setMemberModalOpen(false);
+
+    if (!alreadyInProject && targetProject.status === 'Active' && activeCount >= 2) {
+      showToast(
+        `Assigned ${payload.employee.name} (Warning: now on ${activeCount + 1} active projects)`,
+      );
+    } else {
+      showToast(
+        payload.makeCaptain
+          ? `${payload.employee.name} assigned as Captain on ${targetProject.name}`
+          : `Assigned ${payload.employee.name} to ${targetProject.name}`,
+      );
+    }
+  };
+
+  const handleMakeCaptain = (projectId: string, memberId: string) => {
+    const project = appState.projects.find((p) => p.id === projectId);
+    const promoted = project?.members.find((m) => m.id === memberId);
+    if (!project || !promoted) return;
+    commitState({
+      ...appState,
+      projects: appState.projects.map((p) =>
+        p.id === projectId
+          ? {
+              ...p,
+              members: p.members.map((m) => ({ ...m, isCaptain: m.id === memberId })),
+            }
+          : p,
+      ),
+    });
+    showToast(`${promoted.name} is now Captain of ${project.name}`);
+  };
+
+  const handleRemoveProjectMember = (projectId: string, member: ProjectMember) => {
+    const project = appState.projects.find((p) => p.id === projectId);
+    if (!project) return;
+    setConfirmDialog({
+      title: 'Unassign Project Member',
+      message: `Unassign ${member.name} from "${project.name}"? Their employee record remains active in ${member.functionalTeam}.`,
+      confirmLabel: 'Unassign',
+      onConfirm: () => {
+        commitState({
+          ...appState,
+          projects: appState.projects.map((p) =>
+            p.id === projectId
+              ? { ...p, members: p.members.filter((m) => m.id !== member.id) }
+              : p,
+          ),
+        });
+        setConfirmDialog(null);
+        showToast(`Unassigned ${member.name} from ${project.name}`);
+      },
+    });
+  };
+
+  const handleArchiveProject = (project: Project) => {
+    setConfirmDialog({
+      title: 'Archive Project',
+      message: `Archive "${project.name}"? Records are never permanently deleted and can be restored from the Archived filter.`,
+      confirmLabel: 'Archive Project',
+      onConfirm: () => {
+        const next = dataService.archiveProject(appState, project.id);
+        setAppState(next);
+        if (selectedProjectId === project.id) setSelectedProjectId(null);
+        setConfirmDialog(null);
+        showToast(`Archived "${project.name}"`);
+      },
+    });
+  };
+
+  const handleRestoreArchivedProject = (projectId: string) => {
+    const next = dataService.restoreArchivedProject(appState, projectId);
+    setAppState(next);
+    showToast('Restored project from archive');
+  };
+
+  // Project execution status & stage gates
+  const handleSetProjectStatus = (
+    projectId: string,
+    nextStatus: ProjectStatus,
+    details?: { reason?: string; resumeDate?: string },
+  ) => {
+    const next = dataService.setProjectStatus(appState, projectId, nextStatus, details);
+    setAppState(next);
+    showToast(
+      nextStatus === 'On Hold'
+        ? 'Project put On Hold (SLA timer paused)'
+        : `Project status updated to ${nextStatus}`,
+    );
+  };
+
+  const handleTransitionSubstage = (
+    projectId: string,
+    stageId: StageId,
+    substageId: string,
+    nextStatus: SubstageStatus,
+    comment?: string,
+  ) => {
+    const next = dataService.transitionSubstage(appState, {
+      projectId,
+      stageId,
+      substageId,
+      nextStatus,
+      actor: session,
+      comment,
+    });
+    setAppState(next);
+    showToast(comment ? 'Substage returned to In Progress for rework' : `Substage moved to ${nextStatus}`);
+  };
+
+  const handleAssignSubstageMember = (
+    projectId: string,
+    stageId: StageId,
+    substageId: string,
+    member: ProjectMember | null,
+  ) => {
+    const next = dataService.assignSubstageMember(appState, {
+      projectId,
+      stageId,
+      substageId,
+      member,
+    });
+    setAppState(next);
+    showToast(member ? `Assigned to ${member.name}` : 'Substage unassigned');
+  };
+
+  const handleApproveStageGate = (projectId: string) => {
+    const project = appState.projects.find((p) => p.id === projectId);
+    const stageDef = activeStages.find((s) => s.id === project?.currentStage);
+    if (!project) return;
+    const check = canApproveStageGate(project, stageDef, session);
+    if (!check.allowed) {
+      setErrorDialog({
+        title: 'Gate Approval Blocked',
+        message: check.reason || 'Gate approval requirements are not met.',
+      });
+      return;
+    }
+    const next = dataService.approveStageGate(appState, projectId, session);
+    setAppState(next);
+    showToast(`Approved ${project.currentStage} stage gate`);
+  };
+
+  const handleAdvanceApprovedStage = (projectId: string) => {
+    const project = appState.projects.find((p) => p.id === projectId);
+    if (!project) return;
+    if (!areAllSubstagesApproved(project) || project.gateStatus !== 'Approved') {
+      setErrorDialog({
+        title: 'Stage Advancement Blocked',
+        message:
+          'A project stage advances only when all substages and its stage gate are Approved (or via logged Admin Override).',
+      });
+      return;
+    }
+    const next = dataService.advanceApprovedStage(appState, projectId);
+    setAppState(next);
+    const updated = next.projects.find((p) => p.id === projectId);
+    showToast(`Advanced "${project.name}" to ${updated?.currentStage}`);
+  };
+
+  const handleAdminOverrideStage = (
+    projectId: string,
+    targetStage: StageId,
+    reason: string,
+  ) => {
+    if (session.role !== 'Admin') {
+      setErrorDialog({
+        title: 'Admin Access Required',
+        message: 'Only Admins can override workflow stage gates.',
+      });
+      return;
+    }
+    const next = dataService.adminOverrideStage(appState, {
+      projectId,
+      targetStage,
+      reason,
+      actor: session,
+    });
+    setAppState(next);
+    showToast(`Admin override logged: moved to ${targetStage}`);
+  };
+
+  // Stage config handlers
+  const handleAddStage = (payload: {
+    name: string;
+    description: string;
+    positionIndex: number;
+    slaWorkingDays: number;
+    defaultOwner: StageOwner;
+    gate: GateApprover;
+    substageTemplates: string[];
+  }): boolean => {
+    const duplicate = activeStages.find(
+      (s) => s.id.toLowerCase() === payload.name.toLowerCase(),
+    );
+    if (duplicate) {
+      setErrorDialog({
+        title: 'Stage Already Exists',
+        message: `A project stage named "${duplicate.id}" already exists.`,
+      });
+      return false;
+    }
+
+    const nextStages = [...activeStages];
+    const clamped = Math.max(0, Math.min(payload.positionIndex, nextStages.length));
+    const newStage: StageDefinition = {
+      id: payload.name,
+      description: payload.description,
+      slaWorkingDays: payload.slaWorkingDays,
+      defaultOwner: payload.defaultOwner,
+      gate: payload.gate,
+      substageTemplates: payload.substageTemplates,
+      isCustom: true,
+    };
+    nextStages.splice(clamped, 0, newStage);
+
+    const today = getTodayISO();
+    const nextProjects = appState.projects.map((p) => ({
+      ...p,
+      substagesByStage: p.substagesByStage[newStage.id]
+        ? p.substagesByStage
+        : {
+            ...p.substagesByStage,
+            [newStage.id]: buildAllSubstagesMap([newStage], newStage.id, p.members, today)[
+              newStage.id
+            ],
+          },
+    }));
+
+    commitState({ ...appState, stages: nextStages, projects: nextProjects });
+    showToast(`Added Stage ${clamped + 1}: "${payload.name}"`);
+    return true;
+  };
+
+  const handleSaveStagesBatch = (orderedStages: OrderedStageDraft[]): boolean => {
+    if (orderedStages.length === 0) return false;
+    const seen = new Set<string>();
+    for (const s of orderedStages) {
+      const lower = s.title.trim().toLowerCase();
+      if (!s.title.trim() || !s.description.trim()) return false;
+      if (seen.has(lower)) {
+        setErrorDialog({
+          title: 'Duplicate Stage Name',
+          message: `"${s.title}" appears more than once.`,
+        });
+        return false;
+      }
+      seen.add(lower);
+    }
+
+    const renameMap = new Map<StageId, StageId>();
+    for (const s of orderedStages) {
+      if (s.originalId !== s.title) renameMap.set(s.originalId, s.title);
+    }
+
+    const nextStages: StageDefinition[] = orderedStages.map((s) => ({
+      id: s.title,
+      description: s.description,
+      slaWorkingDays: s.slaWorkingDays,
+      defaultOwner: s.defaultOwner,
+      gate: s.gate,
+      substageTemplates: s.substageTemplates,
+      isCustom: s.isCustom,
+    }));
+
+    const nextProjects = appState.projects.map((p) => {
+      const renamedStage = renameMap.get(p.currentStage) ?? p.currentStage;
+      const nextSubMap = { ...p.substagesByStage };
+      for (const [oldId, newId] of renameMap.entries()) {
+        if (nextSubMap[oldId]) {
+          nextSubMap[newId] = nextSubMap[oldId];
+          delete nextSubMap[oldId];
+        }
+      }
+      return { ...p, currentStage: renamedStage, substagesByStage: nextSubMap };
+    });
+
+    const renamedDefault =
+      renameMap.get(appState.settings.defaultStage) ?? appState.settings.defaultStage;
+    const nextDefaultStage = nextStages.some((s) => s.id === renamedDefault)
+      ? renamedDefault
+      : nextStages[0].id;
+
+    commitState({
+      ...appState,
+      stages: nextStages,
+      projects: nextProjects,
+      settings: { ...appState.settings, defaultStage: nextDefaultStage },
+    });
+    showToast('Saved workflow stages');
+    return true;
+  };
+
+  // Ideas handlers
+  const handleSubmitIdea = (
+    ideaInput: Omit<IdeaItem, 'id' | 'status' | 'votes' | 'likedBy' | 'createdAt'>,
+  ) => {
+    const { state, idea } = dataService.submitIdea(appState, ideaInput);
+    setAppState(state);
+    showToast(`Submitted idea "${idea.title}"`);
+  };
+
+  const handleReviewIdeaWithReason = (
+    ideaId: string,
+    status: Extract<IdeaStatus, 'Changes Requested' | 'Rejected'>,
+    reason: string,
+  ) => {
+    const next = dataService.reviewIdeaWithReason(appState, {
+      ideaId,
+      status,
+      reason,
+      actor: session,
+    });
+    setAppState(next);
+    showToast(`Idea marked ${status}`);
+  };
+
+  const handleResubmitIdea = (ideaId: string) => {
+    const next = dataService.resubmitIdea(appState, ideaId);
+    setAppState(next);
+    showToast('Idea resubmitted for approval');
+  };
+
+  const handleApproveIdea = (idea: IdeaItem, captain: DirectoryEmployee) => {
+    const { state, project } = dataService.approveIdeaToProject(appState, {
+      idea,
+      captain,
+      actor: session,
+    });
+    setAppState(state);
+    setProjectReturnState(null);
+    setSelectedProjectId(project.id);
+    setStatusFilter('all');
+    setActiveNav('projects');
+    showToast(`Approved "${idea.title}" → Launched Stage 1 project (Captain: ${captain.name})`);
+  };
+
+  const handleArchiveIdea = (ideaId: string) => {
+    const res = dataService.archiveIdea(appState, { ideaId, actor: session });
+    if (res.error) {
+      setErrorDialog({
+        title: 'Cannot Archive Idea',
+        message: res.error,
+      });
+      return;
+    }
+    setAppState(res.state);
+    showToast('Idea archived');
+  };
+
+  const handleUnarchiveIdea = (ideaId: string) => {
+    const target = appState.ideas.find((i) => i.id === ideaId);
+    const restoredStatus = target?.archivedFromStatus || target?.status || 'Submitted';
+    const res = dataService.unarchiveIdea(appState, { ideaId, actor: session });
+    if (res.error) {
+      setErrorDialog({
+        title: 'Cannot Unarchive Idea',
+        message: res.error,
+      });
+      return;
+    }
+    setAppState(res.state);
+    showToast(`Idea restored to ${restoredStatus}`);
+  };
+
+  const handleToggleIdeaLike = (ideaId: string) => {
+    const next = dataService.toggleIdeaLike(appState, ideaId, session.userEmail);
+    setAppState(next);
+  };
+
+  const handleToggleProjectLike = (projectId: string) => {
+    const next = dataService.toggleProjectLike(appState, projectId, session.userEmail);
+    setAppState(next);
+  };
+
+  // Teams & Directory handlers
+  const handleAddEmployee = (emp: Omit<DirectoryEmployee, 'id'>) => {
+    const newEmp: DirectoryEmployee = { ...emp, id: `emp-${Date.now()}` };
+    commitState({
+      ...appState,
+      employees: [newEmp, ...appState.employees],
+    });
+    showToast(`Added ${emp.name} to ${emp.functionalTeam}`);
+  };
+
+  const handleSwitchFunctionalTeam = (employeeId: string, team: FunctionalTeamId) => {
+    const targetEmp = appState.employees.find((e) => e.id === employeeId);
+    if (!targetEmp) return;
+    const normEmail = targetEmp.email.toLowerCase();
+    commitState({
+      ...appState,
+      employees: appState.employees.map((e) =>
+        e.id === employeeId ? { ...e, functionalTeam: team } : e,
+      ),
+      projects: appState.projects.map((p) => ({
+        ...p,
+        members: p.members.map((m) =>
+          m.email.toLowerCase() === normEmail ? { ...m, functionalTeam: team } : m,
+        ),
+      })),
+    });
+    showToast(`Moved ${targetEmp.name} to ${team}`);
+  };
+
+  const handleArchiveEmployee = (employeeId: string) => {
+    const emp = appState.employees.find((e) => e.id === employeeId);
+    if (!emp) return;
+    commitState({
+      ...appState,
+      employees: appState.employees.map((e) =>
+        e.id === employeeId ? { ...e, isArchived: true } : e,
+      ),
+    });
+    showToast(`Archived ${emp.name} from active directory`);
+  };
+
+  // Documents & Articles handlers
+  const handleCreateDocument = (doc: Omit<ProjectDocument, 'id' | 'updatedAt'>) => {
+    const { state } = dataService.createDocument(appState, doc);
+    setAppState(state);
+    showToast(`Registered document "${doc.title}"`);
+  };
+
+  const handleUpdateDocValidation = (
+    documentId: string,
+    status: DocumentValidationStatus,
+    comment?: string,
+  ) => {
+    const next = dataService.updateDocumentValidation(appState, {
+      documentId,
+      status,
+      comment,
+      actor: session,
+    });
+    setAppState(next);
+    showToast(`Document marked ${status}`);
+  };
+
+  const handleArchiveDocument = (documentId: string) => {
+    const next = dataService.archiveDocument(appState, documentId);
+    setAppState(next);
+    showToast('Document archived');
+  };
+
+  const handleCreateArticle = (article: Omit<ArticleItem, 'id' | 'publishedAt'>) => {
+    const { state } = dataService.createArticle(appState, article);
+    setAppState(state);
+    showToast(`Published "${article.title}"`);
+  };
+
+  const handleArchiveArticle = (articleId: string) => {
+    const next = dataService.archiveArticle(appState, articleId);
+    setAppState(next);
+    showToast('Article archived');
+  };
+
+  const handleSaveSettings = (nextSettings: HubSettings) => {
+    const next = dataService.updateSettings(appState, nextSettings);
+    setAppState(next);
+    showToast('Saved Hub settings');
+  };
+
+  const scrollWorkspaceToTop = () => {
+    window.requestAnimationFrame(() => {
+      if (mainScrollRef.current) {
+        mainScrollRef.current.scrollTop = 0;
+      }
+      window.scrollTo({ top: 0 });
+    });
+  };
+
+  const restoreScrollPosition = (windowScrollY: number, mainScrollTop: number) => {
+    window.requestAnimationFrame(() => {
+      if (mainScrollRef.current) {
+        mainScrollRef.current.scrollTop = mainScrollTop;
+      }
+      window.scrollTo({ top: windowScrollY });
+    });
+  };
+
+  const handleSelectNav = (nav: NavSection) => {
+    setProjectReturnState(null);
+    setSelectedProjectId(null);
+    setStatusFilter('all');
+    setSearchQuery('');
+    setActiveKpiCard(null);
+    setFocusedIdeaId(null);
+    setOverviewTab('overview');
+    setOverviewCard(null);
+    setOverviewRadarFilter('all');
+    setOverviewSearchQuery('');
+    setOverviewRestoreScroll(null);
+    setProjectModalOpen(false);
+    setEditingProjectId(null);
+    setMemberModalOpen(false);
+    setNavResetCounter((prev) => prev + 1);
+    setActiveNav(nav);
+    scrollWorkspaceToTop();
+  };
+
+  const openProjectById = (
+    projectId: string,
+    fromNav: NavSection,
+    opts?: { innerScrollTop?: number; fromKpiCard?: KpiCardType | null },
+  ) => {
+    setProjectReturnState({
+      nav: fromNav,
+      windowScrollY: window.scrollY,
+      mainScrollTop: mainScrollRef.current?.scrollTop ?? 0,
+      overviewInnerScrollTop: opts?.innerScrollTop,
+      projectsKpiCard: opts?.fromKpiCard ?? null,
+    });
+    setSelectedProjectId(projectId);
+    if (fromNav !== 'projects') {
+      setActiveKpiCard(null);
+      setActiveNav('projects');
+    }
+    scrollWorkspaceToTop();
+  };
+
+  const handleCloseInspector = () => {
+    const origin = projectReturnState;
+    setSelectedProjectId(null);
+    setProjectReturnState(null);
+
+    if (!origin) return;
+
+    if (origin.nav === 'overview') {
+      setActiveNav('overview');
+      if (typeof origin.overviewInnerScrollTop === 'number') {
+        setOverviewRestoreScroll(origin.overviewInnerScrollTop);
+      }
+      restoreScrollPosition(origin.windowScrollY, origin.mainScrollTop);
+      return;
+    }
+
+    if (origin.nav === 'projects') {
+      setActiveNav('projects');
+      if (origin.projectsKpiCard !== undefined) {
+        setActiveKpiCard(origin.projectsKpiCard);
+      }
+      restoreScrollPosition(origin.windowScrollY, origin.mainScrollTop);
+      return;
+    }
+
+    setActiveNav(origin.nav);
+    restoreScrollPosition(origin.windowScrollY, origin.mainScrollTop);
+  };
+
+  const openIdeaById = (ideaId: string) => {
+    setFocusedIdeaId(ideaId);
+    setActiveNav('ideas');
+    scrollWorkspaceToTop();
+  };
+
+  const handleReassignOverloadedWork = (payload: {
+    projectId: string;
+    fromEmployee: DirectoryEmployee;
+    toEmployee: DirectoryEmployee;
+    reason: string;
+    newCaptainEmail?: string;
+  }) => {
+    const { state, previousProjectSnapshot } = dataService.reassignOverloadedWork(appState, {
+      ...payload,
+      actor: session,
+    });
+    setAppState(state);
+    if (!previousProjectSnapshot) return;
+
+    showToast(
+      `Reassigned "${previousProjectSnapshot.name}" from ${payload.fromEmployee.name} to ${payload.toEmployee.name}`,
+      {
+        actionLabel: 'Undo',
+        durationMs: 8000,
+        onAction: () => {
+          setAppState((latest) =>
+            dataService.undoReassignment(latest, {
+              previousProjectSnapshot,
+              fromEmployee: payload.fromEmployee,
+              toEmployee: payload.toEmployee,
+              actor: session,
+            }),
+          );
+          showToast(`Undid reassignment on "${previousProjectSnapshot.name}"`);
+        },
+      },
+    );
+  };
+
+  return (
+    <div
+      className={`min-h-[100dvh] lg:h-[100dvh] lg:overflow-hidden flex flex-col w-full bg-canvas text-ink ${
+        activeNav === 'overview' ? 'app-fit' : ''
+      }`}
+    >
+      <AppHeader
+        activeNav={activeNav}
+        onSelectNav={handleSelectNav}
+        settings={appState.settings}
+        session={session}
+        employees={appState.employees}
+        onSwitchRole={handleSwitchRole}
+        onSelectPersona={handleSelectPersona}
+        badges={navBadges}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
+      />
+
+      <main
+        ref={mainScrollRef}
+        className="app-main flex-1 w-full min-w-0 lg:min-h-0 lg:overflow-y-auto"
+      >
+        <div className="mx-auto w-full max-w-[112.5rem] min-w-0 px-4 py-4 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-6 sm:py-6 lg:px-8 lg:py-7 xl:px-10 flex flex-col gap-4 sm:gap-6">
+        {activeNav === 'overview' && (
+          <OverviewView
+            projects={appState.projects}
+            ideas={appState.ideas}
+            employees={appState.employees}
+            stages={activeStages}
+            session={session}
+            activityLog={appState.activityLog || []}
+            simulatedEmails={appState.simulatedEmails || []}
+            activeTab={overviewTab}
+            onTabChange={setOverviewTab}
+            selectedCard={overviewCard}
+            onCardChange={setOverviewCard}
+            radarFilter={overviewRadarFilter}
+            onRadarFilterChange={setOverviewRadarFilter}
+            searchQuery={overviewSearchQuery}
+            onSearchQueryChange={setOverviewSearchQuery}
+            restoreScrollTop={overviewRestoreScroll}
+            onConsumeRestoreScroll={() => setOverviewRestoreScroll(null)}
+            onReassignOverloadedWork={handleReassignOverloadedWork}
+            onOpenProject={(projectId, innerScrollTop) =>
+              openProjectById(projectId, 'overview', { innerScrollTop })
+            }
+            onOpenIdea={(ideaId) => openIdeaById(ideaId)}
+            onNavigate={handleSelectNav}
+          />
+        )}
+
+        {activeNav === 'ideas' && (
+          <IdeaPipelineView
+            ideas={appState.ideas}
+            employees={appState.employees}
+            projects={appState.projects}
+            allowedDomains={allowedDomains}
+            session={session}
+            resetSignal={navResetCounter}
+            onSubmitIdea={handleSubmitIdea}
+            onReviewWithReason={handleReviewIdeaWithReason}
+            onResubmitIdea={handleResubmitIdea}
+            onApproveIdea={handleApproveIdea}
+            onArchiveIdea={handleArchiveIdea}
+            onUnarchiveIdea={handleUnarchiveIdea}
+            onToggleLike={handleToggleIdeaLike}
+            onOpenProject={(projectId) => openProjectById(projectId, 'ideas')}
+            focusedIdeaId={focusedIdeaId}
+            onClearFocusedIdea={() => setFocusedIdeaId(null)}
+          />
+        )}
+
+        {activeNav === 'projects' && (
+          <ProjectsView
+            projects={appState.projects}
+            stages={activeStages}
+            documents={appState.documents}
+            session={session}
+            resetSignal={navResetCounter}
+            searchQuery={searchQuery}
+            onSearchChange={setSearchQuery}
+            statusFilter={statusFilter}
+            onStatusFilterChange={(stage) => {
+              setProjectReturnState(null);
+              setStatusFilter(stage);
+            }}
+            selectedProjectId={selectedProjectId}
+            onSelectProject={(projectId) => {
+              if (projectId !== null) {
+                openProjectById(projectId, 'projects');
+              } else {
+                handleCloseInspector();
+              }
+            }}
+            onCloseInspector={handleCloseInspector}
+            activeKpiCard={activeKpiCard}
+            onToggleKpiCard={(card) => {
+              if (card !== null) {
+                setStatusFilter('all');
+                setSelectedProjectId(null);
+                setProjectReturnState(null);
+              }
+              setActiveKpiCard(card);
+            }}
+            onOpenProjectFromKpiCard={(projectId, card) =>
+              openProjectById(projectId, 'projects', { fromKpiCard: card })
+            }
+            onToggleProjectLike={handleToggleProjectLike}
+            onOpenCreateProject={() => {
+              setEditingProjectId(null);
+              setProjectModalOpen(true);
+            }}
+            onOpenEditProject={(projectId) => {
+              setEditingProjectId(projectId);
+              setProjectModalOpen(true);
+            }}
+            onOpenAddStage={() => setAddStageModalOpen(true)}
+            onOpenEditStages={() => setEditStageModalOpen(true)}
+            onOpenAddMember={(projectId) => {
+              setMemberModalProjectId(
+                projectId || selectedProjectId || appState.projects[0]?.id || '',
+              );
+              setMemberModalAllowProjectChange(!projectId);
+              setMemberModalOpen(true);
+            }}
+            onMakeCaptain={handleMakeCaptain}
+            onRemoveMember={handleRemoveProjectMember}
+            onArchiveProject={handleArchiveProject}
+            onRestoreArchivedProject={handleRestoreArchivedProject}
+            onSetProjectStatus={handleSetProjectStatus}
+            onTransitionSubstage={handleTransitionSubstage}
+            onAssignSubstageMember={handleAssignSubstageMember}
+            onApproveStageGate={handleApproveStageGate}
+            onAdvanceApprovedStage={handleAdvanceApprovedStage}
+            onAdminOverrideStage={handleAdminOverrideStage}
+            onOpenDocumentsTab={() => handleSelectNav('documents')}
+          />
+        )}
+
+        {activeNav === 'teams' && (
+          <FunctionalTeamsView
+            employees={appState.employees}
+            projects={appState.projects}
+            onSwitchEmployeeTeam={handleSwitchFunctionalTeam}
+            onOpenProject={(projectId) => openProjectById(projectId, 'teams')}
+          />
+        )}
+
+        {activeNav === 'documents' && (
+          <DocumentsView
+            documents={appState.documents}
+            projects={appState.projects}
+            stages={activeStages}
+            session={session}
+            resetSignal={navResetCounter}
+            onCreateDocument={handleCreateDocument}
+            onUpdateValidation={handleUpdateDocValidation}
+            onArchiveDocument={handleArchiveDocument}
+            onOpenProject={(projectId) => openProjectById(projectId, 'documents')}
+          />
+        )}
+
+        {activeNav === 'articles' && (
+          <ArticlesView
+            articles={appState.articles}
+            projects={appState.projects}
+            session={session}
+            resetSignal={navResetCounter}
+            onCreateArticle={handleCreateArticle}
+            onArchiveArticle={handleArchiveArticle}
+            onOpenProject={(projectId) => openProjectById(projectId, 'articles')}
+          />
+        )}
+
+        {activeNav === 'directory' && (
+          <EmployeeDirectoryView
+            projects={appState.projects}
+            employees={appState.employees}
+            hubSettings={appState.settings}
+            resetSignal={navResetCounter}
+            onAddEmployee={handleAddEmployee}
+            onSwitchFunctionalTeam={handleSwitchFunctionalTeam}
+            onArchiveEmployee={handleArchiveEmployee}
+            onAssignToProject={handleAssignProjectMember}
+            onSelectProjectFromDirectory={(projectId) => openProjectById(projectId, 'directory')}
+          />
+        )}
+
+        {activeNav === 'workflow' && (
+          <WorkflowSettingsView
+            stages={activeStages}
+            projects={appState.projects}
+            session={session}
+            onOpenEditStages={() => setEditStageModalOpen(true)}
+            onOpenAddStage={() => setAddStageModalOpen(true)}
+          />
+        )}
+
+        {activeNav === 'settings' && (
+          <HubSettingsView
+            settings={appState.settings}
+            projects={appState.projects}
+            stages={activeStages}
+            onSaveSettings={handleSaveSettings}
+            onOpenWorkflowSettings={() => handleSelectNav('workflow')}
+          />
+        )}
+        </div>
+      </main>
+
+      {/* Modals */}
+      <ProjectModal
+        isOpen={projectModalOpen}
+        editingProject={editingProject}
+        defaultStage={statusFilter !== 'all' ? statusFilter : appState.settings.defaultStage}
+        stages={activeStages}
+        employees={appState.employees}
+        allProjects={appState.projects}
+        onClose={() => {
+          setProjectModalOpen(false);
+          setEditingProjectId(null);
+        }}
+        onSave={handleSaveProject}
+      />
+
+      <ProjectMemberModal
+        isOpen={memberModalOpen}
+        projects={appState.projects}
+        initialProjectId={memberModalProjectId}
+        allowProjectChange={memberModalAllowProjectChange}
+        employees={appState.employees}
+        allowedDomains={allowedDomains}
+        onClose={() => setMemberModalOpen(false)}
+        onSave={handleAssignProjectMember}
+      />
+
+      <AddStageModal
+        isOpen={addStageModalOpen}
+        stages={activeStages}
+        onClose={() => setAddStageModalOpen(false)}
+        onSave={handleAddStage}
+      />
+
+      <EditStageModal
+        isOpen={editStageModalOpen}
+        stages={activeStages}
+        projects={appState.projects}
+        onClose={() => setEditStageModalOpen(false)}
+        onSave={handleSaveStagesBatch}
+      />
+
+      <ConfirmDialogModal
+        isOpen={Boolean(confirmDialog)}
+        title={confirmDialog?.title || ''}
+        message={confirmDialog?.message || ''}
+        confirmLabel={confirmDialog?.confirmLabel || 'Confirm'}
+        onConfirm={() => confirmDialog?.onConfirm()}
+        onCancel={() => setConfirmDialog(null)}
+      />
+
+      <ErrorDialogModal
+        isOpen={Boolean(errorDialog)}
+        title={errorDialog?.title || ''}
+        message={errorDialog?.message || ''}
+        onClose={() => setErrorDialog(null)}
+      />
+
+      {toastState && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] left-4 right-4 sm:left-auto sm:right-6 lg:bottom-6 z-50 bg-surface-elevated text-ink border border-brand/45 rounded-xl px-4 py-3 shadow-lg flex items-center justify-between gap-3 max-w-md"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="material-symbols-outlined text-brand-ink text-headline-md shrink-0">
+              check_circle
+            </span>
+            <span className="font-body text-body-md">{toastState.message}</span>
+          </div>
+          {toastState.actionLabel && toastState.onAction && (
+            <button
+              type="button"
+              onClick={() => toastState.onAction?.()}
+              className="px-2.5 py-1 rounded-lg bg-brand hover:bg-brand-hover text-brand-on font-label text-label-sm font-semibold whitespace-nowrap shrink-0 transition-colors"
+            >
+              {toastState.actionLabel}
+            </button>
+          )}
+        </div>
+      )}
+      <ScrollToTopButton
+        scrollContainerRef={mainScrollRef}
+        resetKey={`${activeNav}:${overviewTab}:${overviewCard ?? 'none'}:${selectedProjectId ?? 'none'}:${activeKpiCard ?? 'none'}`}
+        hasMobileFab={activeNav === 'projects'}
+      />
+    </div>
+  );
+}

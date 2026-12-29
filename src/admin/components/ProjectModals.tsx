@@ -1,0 +1,1934 @@
+import { ArrowDown, ArrowUp, ArrowUpToLine, GripVertical, Archive } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { STAGES } from '../data/seedData';
+import {
+  DirectoryEmployee,
+  GateApprover,
+  IdeaItem,
+  Project,
+  StageDefinition,
+  StageId,
+  StageOwner,
+} from '../types';
+import {
+  FUNCTIONAL_TEAMS,
+  getActiveProjectCountsByEmail,
+  getAllowedDomainError,
+  getTodayISO,
+} from '../utils/workflow';
+import { BottomSheet } from './BottomSheet';
+
+const STAGE_OWNERS: StageOwner[] = [
+  'Spark Me',
+  'Bug Me',
+  'Ping Me',
+  'Test Me',
+  'Mute Me',
+  'Captain',
+];
+
+const GATE_APPROVERS: GateApprover[] = ['Admin', 'Captain'];
+
+/* -------------------------------------------------------------------------- */
+/*                                ProjectModal                                */
+/* -------------------------------------------------------------------------- */
+
+interface ProjectModalProps {
+  isOpen: boolean;
+  editingProject: Project | null;
+  defaultStage: StageId;
+  stages: StageDefinition[];
+  employees: DirectoryEmployee[];
+  allProjects: Project[];
+  onClose: () => void;
+  onSave: (payload: {
+    editingId: string | null;
+    name: string;
+    description: string;
+    stage: StageId;
+    captain?: DirectoryEmployee;
+  }) => void;
+}
+
+export function ProjectModal({
+  isOpen,
+  editingProject,
+  defaultStage,
+  stages,
+  employees,
+  allProjects,
+  onClose,
+  onSave,
+}: ProjectModalProps) {
+  const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const [stage, setStage] = useState<StageId>(defaultStage);
+  const [captainId, setCaptainId] = useState('');
+
+  const activeEmployees = useMemo(
+    () => employees.filter((e) => !e.isArchived).sort((a, b) => a.name.localeCompare(b.name)),
+    [employees],
+  );
+  const activeCountMap = useMemo(() => getActiveProjectCountsByEmail(allProjects), [allProjects]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    if (editingProject) {
+      setName(editingProject.name);
+      setDescription(editingProject.description);
+      setStage(editingProject.currentStage);
+      setCaptainId('');
+    } else {
+      setName('');
+      setDescription('');
+      setStage(defaultStage || stages[0]?.id || 'Initiation');
+      setCaptainId('');
+    }
+  }, [isOpen, editingProject, defaultStage, stages]);
+
+  const selectedCaptain = activeEmployees.find((e) => e.id === captainId);
+  const selectedCaptainActiveCount = selectedCaptain
+    ? (activeCountMap.get(selectedCaptain.email.toLowerCase())?.length ?? 0)
+    : 0;
+  const captainOverloadWarning =
+    !editingProject && selectedCaptain && selectedCaptainActiveCount >= 2;
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name.trim() || !description.trim()) return;
+    onSave({
+      editingId: editingProject ? editingProject.id : null,
+      name: name.trim(),
+      description: description.trim(),
+      stage,
+      captain: selectedCaptain,
+    });
+  };
+
+  return (
+    <BottomSheet
+      isOpen={isOpen}
+      titleId="projectModalTitle"
+      title={editingProject ? 'Edit Project Details' : 'Create New Project'}
+      maxWidthClass="lg:max-w-lg"
+      onClose={onClose}
+      onSubmit={handleSubmit}
+      footer={
+        <>
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-[44px] flex-1 sm:flex-none lg:min-h-0 px-4 py-2.5 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-label-lg transition-colors"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            className="min-h-[44px] flex-1 sm:flex-none lg:min-h-0 px-5 py-2.5 rounded-lg bg-brand hover:bg-brand-hover text-brand-on font-label text-label-lg transition-colors"
+          >
+            {editingProject ? 'Save Changes' : 'Create Project'}
+          </button>
+        </>
+      }
+    >
+      <div>
+        <label htmlFor="projectNameInput" className="block font-label text-label-md text-ink mb-1.5">
+          Project Name
+        </label>
+        <input
+          id="projectNameInput"
+          type="text"
+          required
+          autoFocus
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder="e.g., Automated Vendor Compliance Reviewer"
+          className="w-full min-h-[48px] lg:min-h-0 px-3.5 py-2.5 rounded-lg border border-line bg-surface text-[16px] lg:text-body-md text-ink placeholder:text-ink-subtle focus:border-brand focus:ring-2 focus:ring-brand/30 focus:outline-none"
+        />
+      </div>
+
+      <div>
+        <label htmlFor="projectDescInput" className="block font-label text-label-md text-ink mb-1.5">
+          Scope & Description
+        </label>
+        <textarea
+          id="projectDescInput"
+          rows={3}
+          required
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+          placeholder="Describe goals, problem statement, and deliverables..."
+          className="w-full min-h-[96px] lg:min-h-0 px-3.5 py-2.5 rounded-lg border border-line bg-surface text-[16px] lg:text-body-md text-ink placeholder:text-ink-subtle focus:border-brand focus:ring-2 focus:ring-brand/30 focus:outline-none"
+        />
+      </div>
+
+      {!editingProject && (
+        <>
+          <div>
+            <label htmlFor="projectStageSelect" className="block font-label text-label-md text-ink mb-1.5">
+              Initial Lifecycle Stage
+            </label>
+            <select
+              id="projectStageSelect"
+              value={stage}
+              onChange={(e) => setStage(e.target.value as StageId)}
+              className="w-full min-h-[48px] lg:min-h-0 px-3.5 py-2.5 rounded-lg border border-line bg-surface text-[16px] lg:text-body-md text-ink focus:border-brand focus:ring-2 focus:ring-brand/30 focus:outline-none"
+            >
+              {stages.map((s, idx) => (
+                <option key={s.id} value={s.id}>
+                  {idx + 1}. {s.id} ({s.slaWorkingDays}d SLA · {s.defaultOwner})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="projectCaptainSelect" className="block font-label text-label-md text-ink mb-1.5">
+              Project Captain (Optional)
+            </label>
+            <select
+              id="projectCaptainSelect"
+              value={captainId}
+              onChange={(e) => setCaptainId(e.target.value)}
+              className="w-full min-h-[48px] lg:min-h-0 px-3.5 py-2.5 rounded-lg border border-line bg-surface text-[16px] lg:text-body-md text-ink focus:border-brand focus:ring-2 focus:ring-brand/30 focus:outline-none"
+            >
+              <option value="">Assign later...</option>
+              {activeEmployees.map((emp) => {
+                const count = activeCountMap.get(emp.email.toLowerCase())?.length ?? 0;
+                return (
+                  <option key={emp.id} value={emp.id}>
+                    {emp.name} · {emp.functionalTeam} ({count} active)
+                  </option>
+                );
+              })}
+            </select>
+
+            {captainOverloadWarning && selectedCaptain && (
+              <div
+                role="alert"
+                className="mt-2 rounded-xl border border-risk-border bg-risk-bg p-3 flex items-start gap-2.5 text-body-sm text-risk-ink"
+              >
+                <span className="material-symbols-outlined text-risk-ink text-[18px] shrink-0">
+                  warning
+                </span>
+                <span>
+                  Workload alert: <strong>{selectedCaptain.name}</strong> is already on{' '}
+                  <strong className="tabular-nums">{selectedCaptainActiveCount}</strong> active
+                  projects. Assigning another will put them over the 2-project threshold (
+                  <strong className="tabular-nums">{selectedCaptainActiveCount + 1}</strong> active).
+                </span>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+    </BottomSheet>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/*                            ProjectMemberModal                              */
+/* -------------------------------------------------------------------------- */
+
+interface ProjectMemberModalProps {
+  isOpen: boolean;
+  projects: Project[];
+  initialProjectId: string;
+  allowProjectChange: boolean;
+  employees: DirectoryEmployee[];
+  allowedDomains: string[];
+  onClose: () => void;
+  onSave: (payload: {
+    projectId: string;
+    employee: DirectoryEmployee;
+    makeCaptain: boolean;
+  }) => void;
+}
+
+export function ProjectMemberModal({
+  isOpen,
+  projects,
+  initialProjectId,
+  allowProjectChange,
+  employees,
+  allowedDomains,
+  onClose,
+  onSave,
+}: ProjectMemberModalProps) {
+  const [selectedProjectId, setSelectedProjectId] = useState(initialProjectId);
+  const [selectedEmpId, setSelectedEmpId] = useState('');
+  const [makeCaptain, setMakeCaptain] = useState(false);
+
+  const activeProjects = useMemo(
+    () => projects.filter((p) => !p.isArchived),
+    [projects],
+  );
+  const activeCountMap = useMemo(() => getActiveProjectCountsByEmail(projects), [projects]);
+
+  const activeEmployees = useMemo(
+    () => employees.filter((e) => !e.isArchived).sort((a, b) => a.name.localeCompare(b.name)),
+    [employees],
+  );
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setSelectedProjectId(initialProjectId || activeProjects[0]?.id || '');
+    setSelectedEmpId(activeEmployees[0]?.id || '');
+    setMakeCaptain(false);
+  }, [isOpen, initialProjectId, activeProjects, activeEmployees]);
+
+  const targetProject = activeProjects.find((p) => p.id === selectedProjectId);
+  const selectedEmployee = activeEmployees.find((e) => e.id === selectedEmpId);
+
+  const alreadyOnProject = Boolean(
+    targetProject &&
+      selectedEmployee &&
+      targetProject.members.some(
+        (m) => m.email.toLowerCase() === selectedEmployee.email.toLowerCase(),
+      ),
+  );
+
+  const currentActiveCount = selectedEmployee
+    ? (activeCountMap.get(selectedEmployee.email.toLowerCase())?.length ?? 0)
+    : 0;
+  const willExceedTwoActive =
+    Boolean(selectedEmployee && targetProject?.status === 'Active' && !alreadyOnProject) &&
+    currentActiveCount >= 2;
+
+  const domainErr = selectedEmployee
+    ? getAllowedDomainError(selectedEmployee.email, allowedDomains)
+    : null;
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedProjectId || !selectedEmployee || domainErr) return;
+    onSave({
+      projectId: selectedProjectId,
+      employee: selectedEmployee,
+      makeCaptain,
+    });
+  };
+
+  return (
+    <BottomSheet
+      isOpen={isOpen}
+      titleId="projectMemberModalTitle"
+      title="Assign Team Member to Project"
+      subtitle={targetProject ? targetProject.name : undefined}
+      maxWidthClass="lg:max-w-md"
+      onClose={onClose}
+      onSubmit={handleSubmit}
+      footer={
+        <>
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-[44px] flex-1 sm:flex-none lg:min-h-0 px-4 py-2.5 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-label-lg transition-colors"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={!selectedEmployee || Boolean(domainErr)}
+            className="min-h-[44px] flex-1 sm:flex-none lg:min-h-0 px-5 py-2.5 rounded-lg bg-brand hover:bg-brand-hover disabled:bg-surface-subtle disabled:text-ink-muted text-brand-on font-label text-label-lg transition-colors"
+          >
+            {alreadyOnProject ? 'Update Captaincy' : 'Assign to Project'}
+          </button>
+        </>
+      }
+    >
+      {allowProjectChange && (
+        <div>
+          <label htmlFor="memberProjSelect" className="block font-label text-label-md text-ink mb-1.5">
+            Target Project
+          </label>
+          <select
+            id="memberProjSelect"
+            value={selectedProjectId}
+            onChange={(e) => setSelectedProjectId(e.target.value)}
+            className="w-full min-h-[48px] lg:min-h-0 px-3.5 py-2.5 rounded-lg border border-line bg-surface text-[16px] lg:text-body-md text-ink focus:border-brand focus:outline-none"
+          >
+            {activeProjects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name} ({p.currentStage} · {p.status})
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
+      <div>
+        <label htmlFor="empAssignSelect" className="block font-label text-label-md text-ink mb-1.5">
+          Employee (Directory · Single Functional Team)
+        </label>
+        <select
+          id="empAssignSelect"
+          value={selectedEmpId}
+          onChange={(e) => setSelectedEmpId(e.target.value)}
+          className="w-full min-h-[48px] lg:min-h-0 px-3.5 py-2.5 rounded-lg border border-line bg-surface text-[16px] lg:text-body-md text-ink focus:border-brand focus:outline-none"
+        >
+          {activeEmployees.map((emp) => {
+            const count = activeCountMap.get(emp.email.toLowerCase())?.length ?? 0;
+            return (
+              <option key={emp.id} value={emp.id}>
+                {emp.name} — {emp.functionalTeam} ({count} active)
+              </option>
+            );
+          })}
+        </select>
+      </div>
+
+      {selectedEmployee && (
+        <div className="rounded-xl border border-line bg-surface-subtle p-3 space-y-1">
+          <p className="font-label text-label-md text-ink">
+            {selectedEmployee.name} · {selectedEmployee.functionalTeam}
+          </p>
+          <p className="font-body text-body-sm text-ink-muted">
+            {selectedEmployee.role} · {selectedEmployee.email}
+          </p>
+          <p className="font-label text-label-sm text-brand-ink tabular-nums">
+            Currently on {currentActiveCount} active {currentActiveCount === 1 ? 'project' : 'projects'}
+          </p>
+        </div>
+      )}
+
+      {domainErr && (
+        <div
+          role="alert"
+          className="rounded-xl border border-breached-border bg-breached-bg p-3 text-body-sm text-breached-ink"
+        >
+          {domainErr}
+        </div>
+      )}
+
+      {willExceedTwoActive && selectedEmployee && (
+        <div
+          role="alert"
+          className="rounded-xl border border-risk-border bg-risk-bg p-3 flex items-start gap-2.5 text-body-sm text-ink"
+        >
+          <span className="material-symbols-outlined text-risk-ink text-[18px] shrink-0">
+            warning
+          </span>
+          <div>
+            <p className="font-label text-label-md text-risk-ink">
+              Workload Warning: &gt; 2 Active Projects
+            </p>
+            <p className="text-ink-muted mt-0.5">
+              {selectedEmployee.name} is already assigned to {currentActiveCount} active projects.
+              Proceeding puts them on {currentActiveCount + 1} active projects.
+            </p>
+          </div>
+        </div>
+      )}
+
+      <label className="flex items-center gap-3 min-h-[44px] lg:min-h-0 pt-1 cursor-pointer">
+        <input
+          type="checkbox"
+          checked={makeCaptain}
+          onChange={(e) => setMakeCaptain(e.target.checked)}
+          className="w-5 h-5 lg:w-4 lg:h-4 rounded border-line accent-brand focus:ring-brand"
+        />
+        <span className="font-body text-body-md text-ink">
+          Assign as Project Captain
+        </span>
+      </label>
+    </BottomSheet>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/*                                ReasonModal                                 */
+/* -------------------------------------------------------------------------- */
+
+interface ReasonModalProps {
+  isOpen: boolean;
+  title: string;
+  subtitle?: string;
+  label: string;
+  placeholder: string;
+  confirmLabel: string;
+  tone?: 'danger' | 'primary';
+  stages?: StageDefinition[];
+  currentStageId?: StageId;
+  onClose: () => void;
+  onConfirm: (reason: string, targetStage?: StageId) => void;
+}
+
+export function ReasonModal({
+  isOpen,
+  title,
+  subtitle,
+  label,
+  placeholder,
+  confirmLabel,
+  tone = 'primary',
+  stages,
+  currentStageId,
+  onClose,
+  onConfirm,
+}: ReasonModalProps) {
+  const [reason, setReason] = useState('');
+  const [targetStage, setTargetStage] = useState<StageId>(currentStageId || '');
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setReason('');
+    setTargetStage(currentStageId || stages?.[0]?.id || '');
+  }, [isOpen, currentStageId, stages]);
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reason.trim()) return;
+    onConfirm(reason.trim(), stages ? targetStage : undefined);
+    onClose();
+  };
+
+  return (
+    <BottomSheet
+      isOpen={isOpen}
+      titleId="reasonModalTitle"
+      title={title}
+      subtitle={subtitle}
+      maxWidthClass="lg:max-w-md"
+      onClose={onClose}
+      onSubmit={handleSubmit}
+      footer={
+        <>
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-[44px] flex-1 sm:flex-none lg:min-h-0 px-4 py-2.5 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-label-lg transition-colors"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={!reason.trim()}
+            className={`min-h-[44px] flex-1 sm:flex-none lg:min-h-0 px-5 py-2.5 rounded-lg font-label text-label-lg transition-colors disabled:opacity-50 ${
+              tone === 'danger'
+                ? 'bg-danger-solid hover:bg-danger-solid-hover text-danger-on'
+                : 'bg-brand hover:bg-brand-hover text-brand-on'
+            }`}
+          >
+            {confirmLabel}
+          </button>
+        </>
+      }
+    >
+      {stages && stages.length > 0 && (
+        <div>
+          <label htmlFor="overrideTargetStage" className="block font-label text-label-md text-ink mb-1.5">
+            Target Stage
+          </label>
+          <select
+            id="overrideTargetStage"
+            value={targetStage}
+            onChange={(e) => setTargetStage(e.target.value)}
+            className="w-full min-h-[48px] lg:min-h-0 px-3.5 py-2.5 rounded-lg border border-line bg-surface text-[16px] lg:text-body-md text-ink focus:border-brand focus:outline-none"
+          >
+            {stages.map((s, idx) => (
+              <option key={s.id} value={s.id}>
+                {idx + 1}. {s.id} ({s.slaWorkingDays}d SLA · Gate: {s.gate})
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
+      <div>
+        <label htmlFor="requiredReasonInput" className="block font-label text-label-md text-ink mb-1.5">
+          {label} (Required)
+        </label>
+        <textarea
+          id="requiredReasonInput"
+          rows={3}
+          required
+          autoFocus
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+          placeholder={placeholder}
+          className="w-full min-h-[96px] lg:min-h-0 px-3.5 py-2.5 rounded-lg border border-line bg-surface text-[16px] lg:text-body-md text-ink placeholder:text-ink-subtle focus:border-brand focus:ring-2 focus:ring-brand/30 focus:outline-none"
+        />
+      </div>
+    </BottomSheet>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/*                                OnHoldModal                                 */
+/* -------------------------------------------------------------------------- */
+
+interface OnHoldModalProps {
+  isOpen: boolean;
+  projectName: string;
+  onClose: () => void;
+  onConfirm: (reason: string, resumeDate: string) => void;
+}
+
+export function OnHoldModal({ isOpen, projectName, onClose, onConfirm }: OnHoldModalProps) {
+  const [reason, setReason] = useState('');
+  const [resumeDate, setResumeDate] = useState(getTodayISO());
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setReason('');
+    const d = new Date();
+    d.setDate(d.getDate() + 7);
+    setResumeDate(d.toISOString().slice(0, 10));
+  }, [isOpen]);
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reason.trim() || !resumeDate) return;
+    onConfirm(reason.trim(), resumeDate);
+    onClose();
+  };
+
+  return (
+    <BottomSheet
+      isOpen={isOpen}
+      titleId="onHoldModalTitle"
+      title="Put Project On Hold"
+      subtitle={`${projectName} · Pauses stage SLA timer immediately`}
+      maxWidthClass="lg:max-w-md"
+      onClose={onClose}
+      onSubmit={handleSubmit}
+      footer={
+        <>
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-[44px] flex-1 sm:flex-none lg:min-h-0 px-4 py-2.5 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-label-lg transition-colors"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={!reason.trim() || !resumeDate}
+            className="min-h-[44px] flex-1 sm:flex-none lg:min-h-0 px-5 py-2.5 rounded-lg bg-brand hover:bg-brand-hover text-brand-on font-label text-label-lg transition-colors disabled:opacity-50"
+          >
+            Confirm On Hold
+          </button>
+        </>
+      }
+    >
+      <div className="rounded-xl border border-brand/35 bg-brand-tint/35 p-3 text-body-sm text-ink">
+        Putting this project On Hold immediately pauses the working-day SLA clock until it is resumed.
+      </div>
+
+      <div>
+        <label htmlFor="onHoldReasonInput" className="block font-label text-label-md text-ink mb-1.5">
+          Hold Reason (Required)
+        </label>
+        <textarea
+          id="onHoldReasonInput"
+          rows={3}
+          required
+          autoFocus
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+          placeholder="e.g., Waiting on vendor security questionnaire or OAuth credentials..."
+          className="w-full px-3.5 py-2.5 rounded-lg border border-line bg-surface text-body-md text-ink placeholder:text-ink-subtle focus:border-brand focus:outline-none"
+        />
+      </div>
+
+      <div>
+        <label htmlFor="onHoldResumeInput" className="block font-label text-label-md text-ink mb-1.5">
+          Expected Resume Date (Required)
+        </label>
+        <input
+          id="onHoldResumeInput"
+          type="date"
+          required
+          min={getTodayISO()}
+          value={resumeDate}
+          onChange={(e) => setResumeDate(e.target.value)}
+          className="w-full min-h-[44px] lg:min-h-0 px-3.5 py-2.5 rounded-lg border border-line bg-surface text-body-md text-ink focus:border-brand focus:outline-none"
+        />
+      </div>
+    </BottomSheet>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/*                             ApproveIdeaModal                               */
+/* -------------------------------------------------------------------------- */
+
+interface ApproveIdeaModalProps {
+  isOpen: boolean;
+  idea: IdeaItem | null;
+  employees: DirectoryEmployee[];
+  projects: Project[];
+  onClose: () => void;
+  onConfirm: (idea: IdeaItem, captain: DirectoryEmployee) => void;
+}
+
+export function ApproveIdeaModal({
+  isOpen,
+  idea,
+  employees,
+  projects,
+  onClose,
+  onConfirm,
+}: ApproveIdeaModalProps) {
+  const [mode, setMode] = useState<'submitter' | 'other'>('submitter');
+  const [chosenEmpId, setChosenEmpId] = useState('');
+
+  const activeEmployees = useMemo(
+    () => employees.filter((e) => !e.isArchived).sort((a, b) => a.name.localeCompare(b.name)),
+    [employees],
+  );
+  const activeCountMap = useMemo(() => getActiveProjectCountsByEmail(projects), [projects]);
+
+  const submitterEmployee = useMemo(() => {
+    if (!idea) return null;
+    const found = activeEmployees.find(
+      (e) => e.email.toLowerCase() === idea.proposerEmail.toLowerCase(),
+    );
+    if (found) return found;
+    return {
+      id: `emp-sub-${idea.id}`,
+      name: idea.proposerName,
+      role: `${idea.domain} Lead`,
+      email: idea.proposerEmail,
+      department: idea.proposerDepartment,
+      functionalTeam: idea.proposerTeam,
+    };
+  }, [idea, activeEmployees]);
+
+  useEffect(() => {
+    if (!isOpen || !idea) return;
+    setMode('submitter');
+    const fallback =
+      activeEmployees.find((e) => e.email.toLowerCase() !== idea.proposerEmail.toLowerCase()) ||
+      activeEmployees[0];
+    setChosenEmpId(fallback?.id || '');
+  }, [isOpen, idea, activeEmployees]);
+
+  if (!idea) return null;
+
+  const chosenEmployee =
+    mode === 'submitter'
+      ? submitterEmployee
+      : activeEmployees.find((e) => e.id === chosenEmpId) || null;
+
+  const captainActiveCount = chosenEmployee
+    ? (activeCountMap.get(chosenEmployee.email.toLowerCase())?.length ?? 0)
+    : 0;
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!chosenEmployee) return;
+    onConfirm(idea, chosenEmployee);
+    onClose();
+  };
+
+  return (
+    <BottomSheet
+      isOpen={isOpen}
+      titleId="approveIdeaModalTitle"
+      title="Approve Idea & Create Project"
+      subtitle={`Assign Project Captain for "${idea.title}"`}
+      maxWidthClass="lg:max-w-lg"
+      onClose={onClose}
+      onSubmit={handleSubmit}
+      footer={
+        <>
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-[44px] flex-1 sm:flex-none lg:min-h-0 px-4 py-2.5 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-label-lg transition-colors"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={!chosenEmployee}
+            className="min-h-[44px] flex-1 sm:flex-none lg:min-h-0 px-5 py-2.5 rounded-lg bg-brand hover:bg-brand-hover text-brand-on font-label text-label-lg transition-colors"
+          >
+            Approve & Launch Project
+          </button>
+        </>
+      }
+    >
+      <p className="font-body text-body-sm text-ink-muted">
+        Approving this idea immediately launches a Stage 1 (Initiation) project with a 5-working-day
+        SLA. Who should lead it as Project Captain?
+      </p>
+
+      <div className="space-y-2.5">
+        <label
+          className={`flex items-start gap-3 p-3.5 rounded-xl border cursor-pointer transition-colors ${
+            mode === 'submitter'
+              ? 'border-brand bg-brand-tint/35'
+              : 'border-line bg-surface hover:bg-surface-subtle/50'
+          }`}
+        >
+          <input
+            type="radio"
+            name="captainMode"
+            checked={mode === 'submitter'}
+            onChange={() => setMode('submitter')}
+            className="mt-1 accent-brand focus:ring-brand"
+          />
+          <div className="min-w-0">
+            <p className="font-label text-label-lg text-ink">
+              Allow the idea submitter
+            </p>
+            <p className="font-body text-body-sm text-ink-muted">
+              {idea.proposerName} ({idea.proposerTeam} · {idea.proposerEmail})
+            </p>
+          </div>
+        </label>
+
+        <label
+          className={`flex items-start gap-3 p-3.5 rounded-xl border cursor-pointer transition-colors ${
+            mode === 'other'
+              ? 'border-brand bg-brand-tint/35'
+              : 'border-line bg-surface hover:bg-surface-subtle/50'
+          }`}
+        >
+          <input
+            type="radio"
+            name="captainMode"
+            checked={mode === 'other'}
+            onChange={() => setMode('other')}
+            className="mt-1 accent-brand focus:ring-brand"
+          />
+          <div className="min-w-0 flex-1 space-y-2">
+            <div>
+              <p className="font-label text-label-lg text-ink">
+                Choose a different person
+              </p>
+              <p className="font-body text-body-sm text-ink-muted">
+                Select any verified team member from liminalityglobal.com or powersonic.net.
+              </p>
+            </div>
+            {mode === 'other' && (
+              <select
+                aria-label="Choose captain from directory"
+                value={chosenEmpId}
+                onChange={(e) => setChosenEmpId(e.target.value)}
+                className="w-full min-h-[44px] lg:min-h-0 px-3 py-2 rounded-lg border border-line bg-surface text-body-sm text-ink focus:border-brand focus:outline-none"
+              >
+                {activeEmployees.map((emp) => {
+                  const count = activeCountMap.get(emp.email.toLowerCase())?.length ?? 0;
+                  return (
+                    <option key={emp.id} value={emp.id}>
+                      {emp.name} · {emp.functionalTeam} ({count} active)
+                    </option>
+                  );
+                })}
+              </select>
+            )}
+          </div>
+        </label>
+      </div>
+
+      {chosenEmployee && captainActiveCount >= 2 && (
+        <div
+          role="alert"
+          className="rounded-xl border border-risk-border bg-risk-bg p-3 flex items-start gap-2.5 text-body-sm text-risk-ink"
+        >
+          <span className="material-symbols-outlined text-risk-ink text-[18px] shrink-0">
+            warning
+          </span>
+          <span>
+            Workload Alert: <strong>{chosenEmployee.name}</strong> is already on{' '}
+            <strong className="tabular-nums">{captainActiveCount}</strong> active projects.
+            Approving will put them on{' '}
+            <strong className="tabular-nums">{captainActiveCount + 1}</strong> active projects.
+          </span>
+        </div>
+      )}
+    </BottomSheet>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/*                               AddStageModal                                */
+/* -------------------------------------------------------------------------- */
+
+interface AddStageModalProps {
+  isOpen: boolean;
+  stages: StageDefinition[];
+  onClose: () => void;
+  onSave: (payload: {
+    name: string;
+    description: string;
+    positionIndex: number;
+    slaWorkingDays: number;
+    defaultOwner: StageOwner;
+    gate: GateApprover;
+    substageTemplates: string[];
+  }) => boolean | void;
+}
+
+export function AddStageModal({
+  isOpen,
+  stages,
+  onClose,
+  onSave,
+}: AddStageModalProps) {
+  const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const [positionIndex, setPositionIndex] = useState(stages.length);
+  const [slaWorkingDays, setSlaWorkingDays] = useState(5);
+  const [defaultOwner, setDefaultOwner] = useState<StageOwner>('Ping Me');
+  const [gate, setGate] = useState<GateApprover>('Captain');
+  const [substagesText, setSubstagesText] = useState('Draft Deliverable, Review');
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setName('');
+    setDescription('');
+    setPositionIndex(stages.length);
+    setSlaWorkingDays(5);
+    setDefaultOwner('Ping Me');
+    setGate('Captain');
+    setSubstagesText('Draft Deliverable, Review');
+  }, [isOpen, stages.length]);
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmedName = name.trim();
+    const trimmedDesc = description.trim();
+    if (!trimmedName || !trimmedDesc) return;
+    const substageTemplates = substagesText
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const saved = onSave({
+      name: trimmedName,
+      description: trimmedDesc,
+      positionIndex,
+      slaWorkingDays: Math.max(1, Number(slaWorkingDays) || 5),
+      defaultOwner,
+      gate,
+      substageTemplates: substageTemplates.length > 0 ? substageTemplates : [trimmedName],
+    });
+    if (saved !== false) {
+      onClose();
+    }
+  };
+
+  return (
+    <BottomSheet
+      isOpen={isOpen}
+      titleId="addStageModalTitle"
+      title="Add Project Stage"
+      subtitle={`Will be placed at Stage ${positionIndex + 1} of ${stages.length + 1}`}
+      maxWidthClass="lg:max-w-lg"
+      onClose={onClose}
+      onSubmit={handleSubmit}
+      footer={
+        <>
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-[44px] flex-1 sm:flex-none lg:min-h-0 px-4 py-2.5 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-label-lg transition-colors"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            className="min-h-[44px] flex-1 sm:flex-none lg:min-h-0 px-5 py-2.5 rounded-lg bg-brand hover:bg-brand-hover text-brand-on font-label text-label-lg transition-colors"
+          >
+            Add Stage
+          </button>
+        </>
+      }
+    >
+      <div>
+        <label htmlFor="stageNameInput" className="block font-label text-label-md text-ink mb-1.5">
+          Stage Name
+        </label>
+        <input
+          id="stageNameInput"
+          type="text"
+          required
+          autoFocus
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder="e.g., Security Audit"
+          className="w-full min-h-[48px] lg:min-h-0 px-3.5 py-2.5 rounded-lg border border-line bg-surface text-[16px] lg:text-body-md text-ink placeholder:text-ink-subtle focus:border-brand focus:outline-none"
+        />
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div>
+          <label htmlFor="stageSlaInput" className="block font-label text-label-sm text-ink mb-1">
+            SLA (Working Days)
+          </label>
+          <input
+            id="stageSlaInput"
+            type="number"
+            min={1}
+            max={90}
+            required
+            value={slaWorkingDays}
+            onChange={(e) => setSlaWorkingDays(Number(e.target.value))}
+            className="w-full min-h-[44px] lg:min-h-0 px-3 py-2 rounded-lg border border-line bg-surface text-body-md text-ink tabular-nums focus:border-brand focus:outline-none"
+          />
+        </div>
+        <div>
+          <label htmlFor="stageOwnerSelect" className="block font-label text-label-sm text-ink mb-1">
+            Default Owner
+          </label>
+          <select
+            id="stageOwnerSelect"
+            value={defaultOwner}
+            onChange={(e) => setDefaultOwner(e.target.value as StageOwner)}
+            className="w-full min-h-[44px] lg:min-h-0 px-3 py-2 rounded-lg border border-line bg-surface text-body-md text-ink focus:border-brand focus:outline-none"
+          >
+            {STAGE_OWNERS.map((owner) => (
+              <option key={owner} value={owner}>
+                {owner}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label htmlFor="stageGateSelect" className="block font-label text-label-sm text-ink mb-1">
+            Stage Gate Approver
+          </label>
+          <select
+            id="stageGateSelect"
+            value={gate}
+            onChange={(e) => setGate(e.target.value as GateApprover)}
+            className="w-full min-h-[44px] lg:min-h-0 px-3 py-2 rounded-lg border border-line bg-surface text-body-md text-ink focus:border-brand focus:outline-none"
+          >
+            {GATE_APPROVERS.map((g) => (
+              <option key={g} value={g}>
+                {g}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      <div>
+        <label htmlFor="stageOrderInput" className="block font-label text-label-md text-ink mb-1.5">
+          Stage Order / Position
+        </label>
+        <select
+          id="stageOrderInput"
+          value={positionIndex}
+          onChange={(e) => setPositionIndex(Number(e.target.value))}
+          className="w-full min-h-[48px] lg:min-h-0 px-3.5 py-2.5 rounded-lg border border-line bg-surface text-[16px] lg:text-body-md text-ink focus:border-brand focus:outline-none"
+        >
+          {Array.from({ length: stages.length + 1 }, (_, idx) => {
+            const label =
+              idx === 0
+                ? `Stage 1 (Before "${stages[0]?.id}")`
+                : idx === stages.length
+                  ? `Stage ${idx + 1} (After "${stages[idx - 1]?.id}" — End)`
+                  : `Stage ${idx + 1} (Between "${stages[idx - 1]?.id}" and "${stages[idx]?.id}")`;
+            return (
+              <option key={idx} value={idx}>
+                {label}
+              </option>
+            );
+          })}
+        </select>
+      </div>
+
+      <div>
+        <label htmlFor="stageSubstagesInput" className="block font-label text-label-md text-ink mb-1.5">
+          Substages (comma-separated)
+        </label>
+        <input
+          id="stageSubstagesInput"
+          type="text"
+          value={substagesText}
+          onChange={(e) => setSubstagesText(e.target.value)}
+          placeholder="e.g., Threat Model, Pen Test, Sign-off"
+          className="w-full min-h-[44px] lg:min-h-0 px-3.5 py-2 rounded-lg border border-line bg-surface text-body-md text-ink placeholder:text-ink-subtle focus:border-brand focus:outline-none"
+        />
+      </div>
+
+      <div>
+        <label htmlFor="stageDescInput" className="block font-label text-label-md text-ink mb-1.5">
+          Stage Description
+        </label>
+        <textarea
+          id="stageDescInput"
+          rows={3}
+          required
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+          placeholder="Describe the milestones, deliverables, or exit criteria for this stage..."
+          className="w-full min-h-[96px] lg:min-h-0 px-3.5 py-2.5 rounded-lg border border-line bg-surface text-[16px] lg:text-body-md text-ink placeholder:text-ink-subtle focus:border-brand focus:outline-none"
+        />
+      </div>
+    </BottomSheet>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/*                     EditStageModal (Preserved Drag-and-Drop)               */
+/* -------------------------------------------------------------------------- */
+
+const DEFAULT_STAGE_IDS = new Set(STAGES.map((s) => s.id));
+
+export interface OrderedStageDraft {
+  originalId: StageId;
+  order: number;
+  title: string;
+  description: string;
+  slaWorkingDays: number;
+  defaultOwner: StageOwner;
+  gate: GateApprover;
+  substageTemplates: string[];
+  isCustom?: boolean;
+}
+
+interface StageDraftRow extends OrderedStageDraft {
+  key: string;
+}
+
+interface EditStageModalProps {
+  isOpen: boolean;
+  stages: StageDefinition[];
+  projects?: Project[];
+  onClose: () => void;
+  onSave: (orderedStages: OrderedStageDraft[]) => boolean | void;
+}
+
+export function EditStageModal({
+  isOpen,
+  stages,
+  projects = [],
+  onClose,
+  onSave,
+}: EditStageModalProps) {
+  const [draftStages, setDraftStages] = useState<StageDraftRow[]>([]);
+  const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
+  const [targetIndex, setTargetIndex] = useState<number | null>(null);
+  const [dragPointer, setDragPointer] = useState<{ x: number; y: number } | null>(null);
+  const [autoScrollDir, setAutoScrollDir] = useState<'up' | 'down' | null>(null);
+  const [isScrolledDown, setIsScrolledDown] = useState(false);
+  const [validationError, setValidationError] = useState<string | null>(null);
+  const [showUnsavedWarning, setShowUnsavedWarning] = useState(false);
+
+  const listRef = useRef<HTMLDivElement>(null);
+  const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const draftStagesRef = useRef<StageDraftRow[]>([]);
+  const draggedIndexRef = useRef<number | null>(null);
+  const targetIndexRef = useRef<number | null>(null);
+  const pointerYRef = useRef<number | null>(null);
+  const rafIdRef = useRef<number | null>(null);
+  const pendingDragRef = useRef<{ idx: number; startX: number; startY: number } | null>(null);
+
+  draftStagesRef.current = draftStages;
+
+  const getScrollContainer = useCallback((): HTMLElement | null => {
+    const el = listRef.current;
+    if (!el) return null;
+    if (el.scrollHeight > el.clientHeight + 2) return el;
+    let parent = el.parentElement;
+    while (parent) {
+      const style = window.getComputedStyle(parent);
+      if (
+        (style.overflowY === 'auto' || style.overflowY === 'scroll') &&
+        parent.scrollHeight > parent.clientHeight + 2
+      ) {
+        return parent;
+      }
+      parent = parent.parentElement;
+    }
+    return el;
+  }, []);
+
+  const scrollToTop = useCallback(() => {
+    const container = getScrollContainer();
+    container?.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [getScrollContainer]);
+
+  const scrollKeyIntoView = useCallback(
+    (key: string, movedToTop = false) => {
+      requestAnimationFrame(() => {
+        if (movedToTop) {
+          scrollToTop();
+          return;
+        }
+        const el = cardRefs.current[key];
+        el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      });
+    },
+    [scrollToTop],
+  );
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setDraftStages(
+      stages.map((stage, idx) => ({
+        key: `stage-row-${idx}-${stage.id}`,
+        originalId: stage.id,
+        order: idx + 1,
+        title: stage.id,
+        description: stage.description,
+        slaWorkingDays: stage.slaWorkingDays,
+        defaultOwner: stage.defaultOwner,
+        gate: stage.gate,
+        substageTemplates: stage.substageTemplates || [],
+        isCustom: stage.isCustom ?? !DEFAULT_STAGE_IDS.has(stage.id),
+      })),
+    );
+    draggedIndexRef.current = null;
+    targetIndexRef.current = null;
+    pointerYRef.current = null;
+    pendingDragRef.current = null;
+    setDraggedIndex(null);
+    setTargetIndex(null);
+    setDragPointer(null);
+    setAutoScrollDir(null);
+    setIsScrolledDown(false);
+    setValidationError(null);
+    setShowUnsavedWarning(false);
+  }, [isOpen, stages]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const container = getScrollContainer();
+    if (!container) return;
+
+    const handleScroll = () => {
+      setIsScrolledDown(container.scrollTop > 80);
+    };
+
+    handleScroll();
+    container.addEventListener('scroll', handleScroll, { passive: true });
+    return () => container.removeEventListener('scroll', handleScroll);
+  }, [isOpen, draftStages.length, getScrollContainer]);
+
+  const projectCountByStage = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const project of projects) {
+      if (project.isArchived) continue;
+      counts[project.currentStage] = (counts[project.currentStage] || 0) + 1;
+    }
+    return counts;
+  }, [projects]);
+
+  const hasChanges = useMemo(() => {
+    if (draftStages.length !== stages.length) return true;
+    return draftStages.some((item, idx) => {
+      const orig = stages[idx];
+      if (!orig) return true;
+      return (
+        item.originalId !== orig.id ||
+        item.title.trim() !== orig.id ||
+        item.description.trim() !== orig.description ||
+        item.slaWorkingDays !== orig.slaWorkingDays ||
+        item.defaultOwner !== orig.defaultOwner ||
+        item.gate !== orig.gate
+      );
+    });
+  }, [draftStages, stages]);
+
+  // Warn before a refresh or tab close would drop unsaved edits.
+  useEffect(() => {
+    if (!isOpen || !hasChanges) return;
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [isOpen, hasChanges]);
+
+  // Close button, Cancel, Escape and backdrop click all come through here.
+  const requestClose = () => {
+    if (showUnsavedWarning) setShowUnsavedWarning(false);
+    else if (hasChanges) setShowUnsavedWarning(true);
+    else onClose();
+  };
+
+  const withRecalculatedOrder = (rows: StageDraftRow[]): StageDraftRow[] =>
+    rows.map((row, idx) => ({ ...row, order: idx + 1 }));
+
+  const moveItem = useCallback(
+    (fromIdx: number, toIdx: number) => {
+      const current = draftStagesRef.current;
+      if (toIdx === fromIdx || fromIdx < 0 || fromIdx >= current.length || toIdx < 0 || toIdx >= current.length) {
+        return;
+      }
+      const movedKey = current[fromIdx]?.key;
+      setDraftStages((prev) => {
+        if (toIdx < 0 || toIdx >= prev.length || fromIdx < 0 || fromIdx >= prev.length) return prev;
+        const next = [...prev];
+        const [moved] = next.splice(fromIdx, 1);
+        next.splice(toIdx, 0, moved);
+        return withRecalculatedOrder(next);
+      });
+      setValidationError(null);
+      if (movedKey) {
+        scrollKeyIntoView(movedKey, toIdx === 0);
+      }
+    },
+    [scrollKeyIntoView],
+  );
+
+  const computeTargetIndexAtY = useCallback((clientY: number) => {
+    const rows = draftStagesRef.current;
+    if (rows.length === 0) return 0;
+
+    let prevBottom: number | null = null;
+    for (let i = 0; i < rows.length; i++) {
+      const el = cardRefs.current[rows[i].key];
+      if (!el) continue;
+      const rect = el.getBoundingClientRect();
+
+      if (i === 0 && clientY < rect.top) return 0;
+      if (clientY >= rect.top && clientY <= rect.bottom) return i;
+      if (prevBottom !== null && clientY > prevBottom && clientY < rect.top) {
+        const gapMid = (prevBottom + rect.top) / 2;
+        return clientY >= gapMid ? i : i - 1;
+      }
+      prevBottom = rect.bottom;
+    }
+
+    return rows.length - 1;
+  }, []);
+
+  const beginDrag = useCallback((idx: number, clientX: number, clientY: number) => {
+    pendingDragRef.current = null;
+    draggedIndexRef.current = idx;
+    targetIndexRef.current = idx;
+    pointerYRef.current = clientY;
+    setDraggedIndex(idx);
+    setTargetIndex(idx);
+    setDragPointer({ x: clientX, y: clientY });
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const handleGlobalMove = (e: PointerEvent) => {
+      const pending = pendingDragRef.current;
+      if (!pending || draggedIndexRef.current !== null) return;
+      if (Math.hypot(e.clientX - pending.startX, e.clientY - pending.startY) >= 3) {
+        beginDrag(pending.idx, e.clientX, e.clientY);
+      }
+    };
+
+    const handleGlobalUp = () => {
+      pendingDragRef.current = null;
+    };
+
+    window.addEventListener('pointermove', handleGlobalMove, { passive: true });
+    window.addEventListener('pointerup', handleGlobalUp);
+    window.addEventListener('pointercancel', handleGlobalUp);
+    return () => {
+      window.removeEventListener('pointermove', handleGlobalMove);
+      window.removeEventListener('pointerup', handleGlobalUp);
+      window.removeEventListener('pointercancel', handleGlobalUp);
+    };
+  }, [isOpen, beginDrag]);
+
+  useEffect(() => {
+    if (draggedIndex === null) return;
+
+    const stopLoop = () => {
+      if (rafIdRef.current !== null) {
+        cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = null;
+      }
+    };
+
+    const tick = () => {
+      if (draggedIndexRef.current === null) {
+        stopLoop();
+        return;
+      }
+
+      const clientY = pointerYRef.current;
+      const container = getScrollContainer();
+
+      if (clientY !== null && container) {
+        const rect = container.getBoundingClientRect();
+        const edgeZone = Math.min(92, Math.max(52, rect.height * 0.2));
+        const maxScrollTop = container.scrollHeight - container.clientHeight;
+        let delta = 0;
+        let dir: 'up' | 'down' | null = null;
+
+        if (clientY < rect.top + edgeZone && container.scrollTop > 0) {
+          const distanceIntoZone = Math.min(edgeZone * 1.8, Math.max(0, rect.top + edgeZone - clientY));
+          const ratio = distanceIntoZone / edgeZone;
+          delta = -Math.max(3, Math.round(ratio * ratio * 14 + ratio * 6));
+          dir = 'up';
+        } else if (clientY > rect.bottom - edgeZone && container.scrollTop < maxScrollTop) {
+          const distanceIntoZone = Math.min(edgeZone * 1.8, Math.max(0, clientY - (rect.bottom - edgeZone)));
+          const ratio = distanceIntoZone / edgeZone;
+          delta = Math.max(3, Math.round(ratio * ratio * 14 + ratio * 6));
+          dir = 'down';
+        }
+
+        if (delta !== 0) {
+          container.scrollTop += delta;
+          setIsScrolledDown(container.scrollTop > 80);
+          const nextTarget = computeTargetIndexAtY(clientY);
+          if (nextTarget !== targetIndexRef.current) {
+            targetIndexRef.current = nextTarget;
+            setTargetIndex(nextTarget);
+          }
+        }
+        setAutoScrollDir((prev) => (prev === dir ? prev : dir));
+      }
+
+      rafIdRef.current = requestAnimationFrame(tick);
+    };
+
+    rafIdRef.current = requestAnimationFrame(tick);
+
+    const handlePointerMove = (e: PointerEvent) => {
+      pointerYRef.current = e.clientY;
+      setDragPointer({ x: e.clientX, y: e.clientY });
+      const nextTarget = computeTargetIndexAtY(e.clientY);
+      if (nextTarget !== targetIndexRef.current) {
+        targetIndexRef.current = nextTarget;
+        setTargetIndex(nextTarget);
+      }
+    };
+
+    const finishDrag = (commit: boolean) => {
+      stopLoop();
+      const from = draggedIndexRef.current;
+      const to = targetIndexRef.current;
+      draggedIndexRef.current = null;
+      targetIndexRef.current = null;
+      pointerYRef.current = null;
+      pendingDragRef.current = null;
+      setDraggedIndex(null);
+      setTargetIndex(null);
+      setDragPointer(null);
+      setAutoScrollDir(null);
+
+      if (commit && from !== null && to !== null && from !== to) {
+        moveItem(from, to);
+      }
+    };
+
+    const handlePointerUp = () => finishDrag(true);
+    const handlePointerCancel = () => finishDrag(false);
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') finishDrag(false);
+    };
+
+    window.addEventListener('pointermove', handlePointerMove, { passive: true });
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerCancel);
+    window.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      stopLoop();
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerCancel);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [draggedIndex, computeTargetIndexAtY, getScrollContainer, moveItem]);
+
+  const handleStartPointerDrag = (idx: number, e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.preventDefault();
+    e.stopPropagation();
+    beginDrag(idx, e.clientX, e.clientY);
+  };
+
+  const handleCardPointerDown = (idx: number, e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'touch') return;
+    if (e.button !== 0) return;
+    const target = e.target as HTMLElement;
+    if (target.closest('input, textarea, select, button, a') && !target.closest('[data-drag-handle]')) {
+      return;
+    }
+    pendingDragRef.current = { idx, startX: e.clientX, startY: e.clientY };
+  };
+
+  const updateRowField = <K extends keyof StageDraftRow>(
+    key: string,
+    field: K,
+    value: StageDraftRow[K],
+  ) => {
+    setDraftStages((prev) =>
+      prev.map((row) => (row.key === key ? { ...row, [field]: value } : row)),
+    );
+    setValidationError(null);
+  };
+
+  const handleArchiveRow = (key: string) => {
+    setDraftStages((prev) => {
+      if (prev.length <= 1) return prev;
+      return withRecalculatedOrder(prev.filter((row) => row.key !== key));
+    });
+    setValidationError(null);
+  };
+
+  const saveChanges = () => {
+    if (!hasChanges) return;
+    setShowUnsavedWarning(false);
+
+    const seenNames = new Set<string>();
+    for (let i = 0; i < draftStages.length; i++) {
+      const trimmedTitle = draftStages[i].title.trim();
+      const trimmedDesc = draftStages[i].description.trim();
+      if (!trimmedTitle || !trimmedDesc) {
+        setValidationError(`Stage ${i + 1} must have both a title and description.`);
+        return;
+      }
+      const lower = trimmedTitle.toLowerCase();
+      if (seenNames.has(lower)) {
+        setValidationError(`Duplicate stage title "${trimmedTitle}". Each stage must be unique.`);
+        return;
+      }
+      seenNames.add(lower);
+    }
+
+    const orderedPayload: OrderedStageDraft[] = draftStages.map((row, idx) => ({
+      originalId: row.originalId,
+      order: idx + 1,
+      title: row.title.trim(),
+      description: row.description.trim(),
+      slaWorkingDays: Math.max(1, Number(row.slaWorkingDays) || 5),
+      defaultOwner: row.defaultOwner,
+      gate: row.gate,
+      substageTemplates: row.substageTemplates,
+      isCustom: row.isCustom,
+    }));
+
+    const saved = onSave(orderedPayload);
+    if (saved !== false) {
+      onClose();
+    }
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    saveChanges();
+  };
+
+  const showDropLineBefore = (idx: number) =>
+    draggedIndex !== null && targetIndex !== null && targetIndex < draggedIndex && targetIndex === idx;
+
+  const showDropLineAfter = (idx: number) =>
+    draggedIndex !== null && targetIndex !== null && targetIndex > draggedIndex && targetIndex === idx;
+
+  const draggedStage = draggedIndex !== null ? draftStages[draggedIndex] : null;
+
+  return (
+    <BottomSheet
+      isOpen={isOpen}
+      titleId="editStageModalTitle"
+      title="Edit Project Stages"
+      subtitle="Drag anywhere on a card to reorder, jump via #1–#N, or edit stage titles, SLAs, owners, and gates."
+      maxWidthClass="lg:max-w-3xl"
+      onClose={requestClose}
+      onSubmit={handleSubmit}
+      footer={
+        <div className="w-full flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="flex items-center justify-center sm:justify-start gap-3 min-h-[20px]">
+            {hasChanges && (
+              <span className="inline-flex items-center gap-1.5 font-label text-label-sm text-brand-ink">
+                <span className="w-2 h-2 rounded-full bg-brand shrink-0" />
+                <span>Unsaved changes</span>
+              </span>
+            )}
+            {isScrolledDown && (
+              <button
+                type="button"
+                onClick={scrollToTop}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-brand/40 bg-brand-tint/40 hover:bg-brand-tint text-brand-tint-ink font-label text-label-sm transition-colors"
+              >
+                <ArrowUpToLine className="w-3.5 h-3.5" />
+                <span>Scroll to top</span>
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-center gap-3 w-full sm:w-auto">
+            <button
+              type="button"
+              onClick={requestClose}
+              className="min-h-[44px] flex-1 sm:flex-none lg:min-h-0 px-4 py-2.5 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-label-lg transition-colors"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={!hasChanges}
+              className="min-h-[44px] flex-1 sm:flex-none lg:min-h-0 px-5 py-2.5 rounded-lg bg-brand hover:bg-brand-hover text-brand-on disabled:bg-surface-subtle disabled:text-ink-muted disabled:cursor-not-allowed font-label text-label-lg transition-colors"
+            >
+              Save Changes
+            </button>
+          </div>
+        </div>
+      }
+    >
+      {validationError && (
+        <div
+          role="alert"
+          className="rounded-xl border border-breached-border bg-breached-bg px-3.5 py-2.5 text-body-sm text-breached-ink flex items-center gap-2"
+        >
+          <span className="material-symbols-outlined text-body-lg shrink-0">error</span>
+          <span>{validationError}</span>
+        </div>
+      )}
+
+      <div className="relative">
+        {draggedIndex !== null && autoScrollDir === 'up' && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute top-0 left-0 right-1 z-20 h-7 rounded-t-lg bg-gradient-to-b from-brand/25 to-transparent flex items-start justify-center pt-1"
+          >
+            <span className="px-2 py-0.5 rounded bg-surface-elevated border border-line text-brand-ink font-label text-[11px] shadow-sm">
+              Scrolling to top...
+            </span>
+          </div>
+        )}
+
+        <div
+          ref={listRef}
+          className={`space-y-2.5 lg:max-h-[58vh] lg:overflow-y-auto lg:pr-1 ${
+            draggedIndex !== null ? 'select-none' : ''
+          }`}
+        >
+          {draftStages.map((stage, idx) => {
+            const isDragging = draggedIndex === idx;
+            const assignedProjects = projectCountByStage[stage.originalId] || 0;
+            const archiveDisabled = draftStages.length <= 1 || assignedProjects > 0;
+
+            return (
+              <React.Fragment key={stage.key}>
+                {showDropLineBefore(idx) && (
+                  <div
+                    aria-hidden="true"
+                    className="h-1.5 rounded-full bg-brand shadow-sm transition-all duration-150"
+                  />
+                )}
+
+                <div
+                  ref={(el) => {
+                    cardRefs.current[stage.key] = el;
+                  }}
+                  onPointerDown={(e) => handleCardPointerDown(idx, e)}
+                  className={`rounded-xl border p-3 transition-all duration-150 flex flex-col sm:flex-row sm:items-start gap-3 ${
+                    isDragging
+                      ? 'border-brand ring-2 ring-brand/40 shadow-lg scale-[1.01] bg-brand-tint/40 opacity-65 cursor-grabbing'
+                      : draggedIndex !== null && targetIndex === idx
+                        ? 'border-brand bg-brand-tint/25 ring-1 ring-brand/50'
+                        : 'border-line bg-surface hover:border-line-strong sm:cursor-grab'
+                  }`}
+                >
+                  <div className="flex flex-wrap sm:flex-nowrap items-center justify-between sm:justify-start gap-2 shrink-0 sm:pt-1">
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        data-drag-handle="true"
+                        onPointerDown={(e) => handleStartPointerDrag(idx, e)}
+                        aria-label={`Drag to reorder Stage ${idx + 1}: ${stage.title}`}
+                        title="Drag to reorder"
+                        className="touch-none min-h-[40px] min-w-[36px] lg:min-h-[34px] lg:min-w-[30px] flex items-center justify-center rounded-lg border border-transparent hover:border-line hover:bg-surface-subtle text-ink-muted hover:text-ink cursor-grab active:cursor-grabbing transition-colors"
+                      >
+                        <GripVertical className="w-4 h-4" />
+                      </button>
+
+                      <span className="inline-flex items-center px-2.5 py-1 rounded-md bg-nav-active-bg text-nav-active-ink border border-brand/30 font-label text-label-sm tabular-nums whitespace-nowrap">
+                        Stage {idx + 1}
+                      </span>
+                    </div>
+
+                    <div className="flex sm:hidden flex-wrap items-center justify-end gap-1 ml-auto">
+                      <select
+                        aria-label={`Jump Stage ${idx + 1} to position`}
+                        value={idx}
+                        onChange={(e) => moveItem(idx, Number(e.target.value))}
+                        className="min-h-[40px] px-1.5 rounded-lg border border-line bg-surface text-[14px] font-label text-ink tabular-nums"
+                      >
+                        {draftStages.map((_, posIdx) => (
+                          <option key={posIdx} value={posIdx}>
+                            #{posIdx + 1}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => moveItem(idx, 0)}
+                        disabled={idx === 0}
+                        aria-label={`Move Stage ${idx + 1} to top`}
+                        className="min-h-[40px] min-w-[36px] flex items-center justify-center rounded-lg border border-line bg-surface text-brand-ink disabled:opacity-35"
+                      >
+                        <ArrowUpToLine className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => moveItem(idx, idx - 1)}
+                        disabled={idx === 0}
+                        aria-label={`Move Stage ${idx + 1} up`}
+                        className="min-h-[40px] min-w-[36px] flex items-center justify-center rounded-lg border border-line bg-surface text-ink disabled:opacity-35"
+                      >
+                        <ArrowUp className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => moveItem(idx, idx + 1)}
+                        disabled={idx === draftStages.length - 1}
+                        aria-label={`Move Stage ${idx + 1} down`}
+                        className="min-h-[40px] min-w-[36px] flex items-center justify-center rounded-lg border border-line bg-surface text-ink disabled:opacity-35"
+                      >
+                        <ArrowDown className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleArchiveRow(stage.key)}
+                        disabled={archiveDisabled}
+                        aria-label={`Archive Stage ${idx + 1}`}
+                        className="min-h-[40px] min-w-[36px] flex items-center justify-center rounded-lg border border-line bg-surface text-ink-muted disabled:opacity-35"
+                      >
+                        <Archive className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex-1 min-w-0 space-y-2">
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        required
+                        value={stage.title}
+                        onChange={(e) => updateRowField(stage.key, 'title', e.target.value)}
+                        aria-label={`Stage ${idx + 1} title`}
+                        className="w-full min-h-[44px] lg:min-h-[38px] px-3 py-1.5 rounded-lg border border-line bg-surface text-[16px] lg:text-body-md font-label text-ink focus:border-brand focus:outline-none"
+                      />
+                      {assignedProjects > 0 && (
+                        <span className="hidden md:inline-flex px-2 py-0.5 rounded-md bg-surface-subtle border border-line text-ink-muted font-label text-[11px] tabular-nums shrink-0">
+                          {assignedProjects} {assignedProjects === 1 ? 'project' : 'projects'}
+                        </span>
+                      )}
+                    </div>
+
+                    <textarea
+                      rows={2}
+                      required
+                      value={stage.description}
+                      onChange={(e) => updateRowField(stage.key, 'description', e.target.value)}
+                      aria-label={`Stage ${idx + 1} description`}
+                      className="w-full min-h-[58px] lg:min-h-[50px] px-3 py-1.5 rounded-lg border border-line bg-surface-subtle/50 text-[15px] lg:text-body-sm text-ink focus:bg-surface focus:border-brand focus:outline-none resize-y"
+                    />
+
+                    <div className="grid grid-cols-3 gap-2">
+                      <label className="block">
+                        <span className="font-label text-[11px] text-ink-muted">
+                          SLA Days
+                        </span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={90}
+                          value={stage.slaWorkingDays}
+                          onChange={(e) =>
+                            updateRowField(
+                              stage.key,
+                              'slaWorkingDays',
+                              Math.max(1, Number(e.target.value) || 1),
+                            )
+                          }
+                          className="mt-0.5 w-full px-2.5 py-1 rounded-lg border border-line bg-surface text-body-sm text-ink tabular-nums focus:border-brand focus:outline-none"
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="font-label text-[11px] text-ink-muted">
+                          Owner
+                        </span>
+                        <select
+                          value={stage.defaultOwner}
+                          onChange={(e) =>
+                            updateRowField(
+                              stage.key,
+                              'defaultOwner',
+                              e.target.value as StageOwner,
+                            )
+                          }
+                          className="mt-0.5 w-full px-2 py-1 rounded-lg border border-line bg-surface text-body-sm text-ink focus:border-brand focus:outline-none"
+                        >
+                          {STAGE_OWNERS.map((o) => (
+                            <option key={o} value={o}>
+                              {o}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="block">
+                        <span className="font-label text-[11px] text-ink-muted">
+                          Gate
+                        </span>
+                        <select
+                          value={stage.gate}
+                          onChange={(e) =>
+                            updateRowField(stage.key, 'gate', e.target.value as GateApprover)
+                          }
+                          className="mt-0.5 w-full px-2 py-1 rounded-lg border border-line bg-surface text-body-sm text-ink focus:border-brand focus:outline-none"
+                        >
+                          {GATE_APPROVERS.map((g) => (
+                            <option key={g} value={g}>
+                              {g}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+                  </div>
+
+                  <div className="hidden sm:flex items-center gap-1 shrink-0 pt-0.5">
+                    <select
+                      aria-label={`Set position for Stage ${idx + 1}`}
+                      value={idx}
+                      onChange={(e) => moveItem(idx, Number(e.target.value))}
+                      className="h-8 px-1.5 rounded-lg border border-line bg-surface hover:border-line-strong font-label text-label-sm text-ink tabular-nums focus:border-brand focus:outline-none"
+                    >
+                      {draftStages.map((_, posIdx) => (
+                        <option key={posIdx} value={posIdx}>
+                          #{posIdx + 1}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => moveItem(idx, 0)}
+                      disabled={idx === 0}
+                      aria-label={`Move Stage ${idx + 1} to top`}
+                      title="Move to top"
+                      className="w-8 h-8 flex items-center justify-center rounded-lg border border-line bg-surface hover:bg-brand-tint/40 text-brand-ink disabled:opacity-35 transition-colors"
+                    >
+                      <ArrowUpToLine className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => moveItem(idx, idx - 1)}
+                      disabled={idx === 0}
+                      aria-label={`Move Stage ${idx + 1} up`}
+                      title="Move up"
+                      className="w-8 h-8 flex items-center justify-center rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink disabled:opacity-35 transition-colors"
+                    >
+                      <ArrowUp className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => moveItem(idx, idx + 1)}
+                      disabled={idx === draftStages.length - 1}
+                      aria-label={`Move Stage ${idx + 1} down`}
+                      title="Move down"
+                      className="w-8 h-8 flex items-center justify-center rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink disabled:opacity-35 transition-colors"
+                    >
+                      <ArrowDown className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleArchiveRow(stage.key)}
+                      disabled={archiveDisabled}
+                      aria-label={`Archive Stage ${idx + 1}`}
+                      title={
+                        assignedProjects > 0
+                          ? `Cannot archive: ${assignedProjects} active ${assignedProjects === 1 ? 'project' : 'projects'} here`
+                          : 'Archive stage'
+                      }
+                      className="w-8 h-8 flex items-center justify-center rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink-muted disabled:opacity-35 transition-colors"
+                    >
+                      <Archive className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+
+                {showDropLineAfter(idx) && (
+                  <div
+                    aria-hidden="true"
+                    className="h-1.5 rounded-full bg-brand shadow-sm transition-all duration-150"
+                  />
+                )}
+              </React.Fragment>
+            );
+          })}
+        </div>
+
+        {draggedIndex !== null && autoScrollDir === 'down' && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute bottom-0 left-0 right-1 z-20 h-7 rounded-b-lg bg-gradient-to-t from-brand/25 to-transparent flex items-end justify-center pb-1"
+          >
+            <span className="px-2 py-0.5 rounded bg-surface-elevated border border-line text-brand-ink font-label text-[11px] shadow-sm">
+              Scrolling down...
+            </span>
+          </div>
+        )}
+      </div>
+
+      {draggedStage && dragPointer && (
+        <div
+          aria-hidden="true"
+          style={{ left: dragPointer.x + 14, top: dragPointer.y - 18 }}
+          className="pointer-events-none fixed z-[70] hidden sm:inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-surface-elevated text-ink border border-brand shadow-xl"
+        >
+          <GripVertical className="w-3.5 h-3.5 text-brand-ink" />
+          <span className="font-label text-label-sm text-brand-ink tabular-nums">
+            {targetIndex !== null && targetIndex !== draggedIndex
+              ? `Stage ${draggedIndex! + 1} → Stage ${targetIndex + 1}`
+              : `Stage ${draggedIndex! + 1}`}
+          </span>
+          <span className="font-label text-label-sm max-w-[200px] truncate">
+            {draggedStage.title || 'Untitled stage'}
+          </span>
+        </div>
+      )}
+      {showUnsavedWarning && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="unsavedStagesTitle"
+          aria-describedby="unsavedStagesText"
+          className="fixed inset-0 z-[60] !m-0 bg-backdrop backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div className="pm-modal-surface rounded-xl w-full max-w-md p-5 sm:p-6 space-y-5">
+            <div className="flex items-start gap-3.5">
+              <div className="w-10 h-10 rounded-lg bg-risk-bg border border-risk-border text-risk-ink flex items-center justify-center shrink-0">
+                <span className="material-symbols-outlined text-headline-md">warning</span>
+              </div>
+              <div className="space-y-1 min-w-0">
+                <h2 id="unsavedStagesTitle" className="font-headline text-headline-md text-ink">
+                  You haven’t saved your changes
+                </h2>
+                <p id="unsavedStagesText" className="font-body text-body-md text-ink-muted">
+                  Save your stage edits before closing, or they will be lost.
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="min-h-[44px] px-4 py-2 rounded-lg border border-line bg-surface hover:bg-breached-bg text-breached-ink font-label text-label-md transition-colors"
+              >
+                Discard changes
+              </button>
+              <button
+                type="button"
+                autoFocus
+                onClick={() => setShowUnsavedWarning(false)}
+                className="min-h-[44px] px-4 py-2 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-label-md transition-colors"
+              >
+                Keep editing
+              </button>
+              <button
+                type="button"
+                onClick={saveChanges}
+                className="min-h-[44px] px-4 py-2 rounded-lg bg-brand hover:bg-brand-hover text-brand-on font-label text-label-md font-semibold transition-colors"
+              >
+                Save changes
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </BottomSheet>
+  );
+}

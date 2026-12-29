@@ -1,0 +1,235 @@
+import { useEffect, useRef, useState } from 'react';
+import { AI_HUB_LOGO_URL } from '../data/seedData';
+import { DirectoryEmployee, HubSettings, NavSection, RoleSession, UserRole } from '../types';
+import { ThemeMode } from '../utils/theme';
+import { MobileNavItem } from './BottomNav';
+import { Avatar } from './DesignPrimitives';
+import { Drawer } from './Drawer';
+
+interface AppHeaderProps {
+  activeNav: NavSection;
+  onSelectNav: (nav: NavSection) => void;
+  settings: HubSettings;
+  session: RoleSession;
+  employees: DirectoryEmployee[];
+  onSwitchRole: (role: UserRole) => void;
+  onSelectPersona: (employee: DirectoryEmployee) => void;
+  badges?: Partial<Record<NavSection, number>>;
+  theme: ThemeMode;
+  onToggleTheme: () => void;
+}
+
+export const NAV_ITEMS: MobileNavItem[] = [
+  { id: 'overview', label: 'Overview', shortLabel: 'Overview', icon: 'dashboard' },
+  { id: 'ideas', label: 'Idea Approvals', shortLabel: 'Ideas', icon: 'lightbulb' },
+  { id: 'projects', label: 'Projects', shortLabel: 'Projects', icon: 'rocket_launch' },
+  { id: 'teams', label: 'Teams', shortLabel: 'Teams', icon: 'groups' },
+  { id: 'documents', label: 'Documents', shortLabel: 'Docs', icon: 'description' },
+  { id: 'articles', label: 'Articles', shortLabel: 'Articles', icon: 'article' },
+  { id: 'directory', label: 'Directory', shortLabel: 'Directory', icon: 'badge' },
+  { id: 'workflow', label: 'Workflow Settings', shortLabel: 'Workflow', icon: 'tune' },
+  { id: 'settings', label: 'Hub Settings', shortLabel: 'Settings', icon: 'settings' },
+];
+
+const ROLES: UserRole[] = ['Admin', 'Captain', 'Member'];
+
+const chip =
+  'min-h-[2.25rem] inline-flex items-center gap-2 rounded-[0.5rem] border border-line bg-surface text-ink text-[0.8125rem] font-semibold hover:bg-surface-hover transition-colors whitespace-nowrap shrink-0';
+
+export function AppHeader({
+  activeNav,
+  onSelectNav,
+  settings,
+  session,
+  employees,
+  onSwitchRole,
+  onSelectPersona,
+  badges = {},
+  theme,
+  onToggleTheme,
+}: AppHeaderProps) {
+  const [logoFailed, setLogoFailed] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const accountRef = useRef<HTMLDivElement>(null);
+  const isDark = theme === 'dark';
+  const logo = settings.logoUrl || AI_HUB_LOGO_URL;
+
+  useEffect(() => setLogoFailed(false), [settings.logoUrl]);
+
+  useEffect(() => {
+    if (!accountOpen) return;
+    const close = (e: Event) => {
+      if (e instanceof KeyboardEvent ? e.key === 'Escape' : !accountRef.current?.contains(e.target as Node)) {
+        setAccountOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', close);
+    document.addEventListener('keydown', close);
+    return () => {
+      document.removeEventListener('pointerdown', close);
+      document.removeEventListener('keydown', close);
+    };
+  }, [accountOpen]);
+
+  const select = (id: NavSection) => {
+    onSelectNav(id);
+    setDrawerOpen(false);
+  };
+
+  return (
+    <>
+      <header className="sticky top-0 lg:static z-30 w-full shrink-0 bg-surface border-b border-line pt-[env(safe-area-inset-top)]">
+        <div className="mx-auto w-full max-w-[112.5rem] px-4 sm:px-6 lg:px-8 xl:px-10">
+          <div className="h-[3.75rem] flex items-center justify-between gap-3 min-w-0">
+            <div className="flex items-center gap-2 min-w-0">
+              {logo && !logoFailed ? (
+                <img
+                  src={logo}
+                  alt=""
+                  referrerPolicy="no-referrer"
+                  onError={() => setLogoFailed(true)}
+                  className="h-8 w-8 rounded-lg border border-line bg-white object-contain p-0.5 shrink-0"
+                />
+              ) : (
+                <span className="material-symbols-outlined text-brand-ink text-[1.5rem] shrink-0">hub</span>
+              )}
+              <span className="font-headline font-extrabold text-[1rem] text-ink truncate">{settings.hubName}</span>
+              <span className="px-2 py-0.5 rounded-full bg-brand-tint text-brand-tint-ink text-[0.6875rem] font-semibold border border-brand/30 shrink-0">
+                {session.role}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <div ref={accountRef} className="relative hidden lg:block">
+                <button
+                  type="button"
+                  aria-expanded={accountOpen}
+                  aria-label="Account and test role"
+                  onClick={() => setAccountOpen((v) => !v)}
+                  className={`${chip} !rounded-full pl-1.5 pr-2`}
+                >
+                  <Avatar name={session.userName} size="xs" accent={session.role === 'Admin' ? 'admin' : 'captain'} />
+                  <span className="max-w-[12rem] truncate">{session.userName}</span>
+                  <span className="material-symbols-outlined text-[1.125rem] text-ink-muted">expand_more</span>
+                </button>
+                {accountOpen && (
+                  <div className="absolute right-0 top-full mt-2 w-72 pm-modal-surface rounded-2xl p-3 space-y-3 z-40">
+                    <div className="min-w-0">
+                      <p className="text-[0.875rem] font-semibold text-ink truncate">{session.userName}</p>
+                      <p className="text-[0.75rem] text-ink-muted truncate">
+                        {session.role === 'Admin' ? settings.adminTitle : `${session.role} · ${session.functionalTeam}`}
+                      </p>
+                      <p className="text-[0.75rem] text-ink-subtle truncate">{session.userEmail}</p>
+                    </div>
+                    <div className="space-y-1.5">
+                      <p className="text-[0.75rem] font-medium text-ink-muted">Role switcher (test modes)</p>
+                      <div role="group" aria-label="Switch testing role" className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-surface-subtle border border-line">
+                        {(['Admin', 'Captain', 'Member'] as UserRole[]).map((r) => (
+                          <button
+                            key={r}
+                            type="button"
+                            aria-pressed={session.role === r}
+                            onClick={() => onSwitchRole(r)}
+                            className={`py-1.5 rounded-lg text-[0.8125rem] ${
+                              session.role === r ? 'bg-brand text-brand-on font-semibold' : 'text-ink-muted hover:text-ink'
+                            }`}
+                          >
+                            {r}
+                          </button>
+                        ))}
+                      </div>
+                      {session.role !== 'Admin' && (
+                        <select
+                          aria-label="Select active employee persona"
+                          value={session.userEmail}
+                          onChange={(e) => {
+                            const emp = employees.find((x) => x.email === e.target.value);
+                            if (emp) onSelectPersona(emp);
+                          }}
+                          className="w-full px-2 py-2 rounded-lg bg-surface border border-line text-ink text-[0.8125rem]"
+                        >
+                          {employees
+                            .filter((e) => !e.isArchived)
+                            .map((emp) => (
+                              <option key={emp.id} value={emp.email}>
+                                {emp.name} ({emp.functionalTeam})
+                              </option>
+                            ))}
+                        </select>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={onToggleTheme}
+                aria-label={`Switch to ${isDark ? 'light' : 'dark'} theme`}
+                className={`${chip} min-w-[2.5rem] min-h-[2.5rem] lg:min-h-[2.25rem] justify-center px-2.5`}
+              >
+                <span className="material-symbols-outlined text-[1rem] text-brand-ink">
+                  {isDark ? 'light_mode' : 'dark_mode'}
+                </span>
+                <span className="hidden sm:inline">{isDark ? 'Light' : 'Dark'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setDrawerOpen((v) => !v)}
+                aria-expanded={drawerOpen}
+                aria-label={drawerOpen ? 'Close navigation menu' : 'Open navigation menu'}
+                className={`${chip} lg:!hidden min-w-[2.5rem] min-h-[2.5rem] justify-center`}
+              >
+                <span className="material-symbols-outlined text-[1.375rem]">{drawerOpen ? 'close' : 'menu'}</span>
+              </button>
+            </div>
+          </div>
+
+          <nav aria-label="Primary navigation" className="hidden lg:flex items-center gap-1 pb-2 overflow-x-auto no-scrollbar">
+            {NAV_ITEMS.map((item) => {
+              const active = activeNav === item.id;
+              const count = badges[item.id];
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => select(item.id)}
+                  aria-current={active ? 'page' : undefined}
+                  className={`min-h-[2.25rem] inline-flex items-center gap-1.5 px-2.5 xl:px-3 rounded-[0.5rem] border text-[0.875rem] font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                    active
+                      ? 'bg-nav-active-bg border-brand/40 text-nav-active-ink'
+                      : 'border-transparent text-ink-muted hover:bg-surface-subtle hover:text-ink'
+                  }`}
+                >
+                  <span className="xl:hidden">{item.shortLabel}</span>
+                  <span className="hidden xl:inline">{item.label}</span>
+                  {typeof count === 'number' && count > 0 && (
+                    <span className="px-1.5 py-0.5 rounded-md bg-surface-subtle border border-line text-[0.6875rem] leading-none tabular-nums">
+                      {count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+      </header>
+
+      <Drawer
+        isOpen={drawerOpen}
+        items={NAV_ITEMS}
+        activeNav={activeNav}
+        settings={settings}
+        session={session}
+        employees={employees}
+        onSwitchRole={onSwitchRole}
+        onSelectPersona={onSelectPersona}
+        onSelectNav={select}
+        onClose={() => setDrawerOpen(false)}
+        badges={badges}
+      />
+    </>
+  );
+}
