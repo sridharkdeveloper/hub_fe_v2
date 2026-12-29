@@ -1,5 +1,5 @@
 import { PageHeader } from './PageHeader';
-import React, { useRef, useEffect, useState } from 'react';
+import React, { useCallback, useRef, useEffect, useState } from 'react';
 import {
   DirectoryEmployee,
   FunctionalTeamId,
@@ -15,6 +15,7 @@ import {
 import { EmptyState, StatusChip, StatusTone } from './DesignPrimitives';
 import { LikeButton } from './LikeButton';
 import { ApproveIdeaModal, ReasonModal } from './ProjectModals';
+import { ConfirmDialogModal } from './DialogModals';
 
 interface IdeaPipelineViewProps {
   ideas: IdeaItem[];
@@ -81,6 +82,7 @@ export function IdeaPipelineView({
   const [showArchived, setShowArchived] = useState(false);
 
   const [submitModalOpen, setSubmitModalOpen] = useState(false);
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
   const [title, setTitle] = useState('');
   const [summary, setSummary] = useState('');
   const [domain, setDomain] = useState('Applied AI');
@@ -96,12 +98,68 @@ export function IdeaPipelineView({
   } | null>(null);
   const [approveTarget, setApproveTarget] = useState<IdeaItem | null>(null);
 
+  const defaultTeam: FunctionalTeamId = session.functionalTeam || 'Spark Me';
+  const isSubmitDirty = Boolean(
+    title.trim() ||
+      summary.trim() ||
+      domain !== 'Applied AI' ||
+      proposerName !== session.userName ||
+      proposerDepartment !== 'AI Innovation' ||
+      proposerEmail !== session.userEmail ||
+      proposerTeam !== defaultTeam,
+  );
+
+  const resetSubmitForm = useCallback(() => {
+    setTitle('');
+    setSummary('');
+    setDomain('Applied AI');
+    setProposerName(session.userName);
+    setProposerDepartment('AI Innovation');
+    setProposerEmail(session.userEmail);
+    setProposerTeam(defaultTeam);
+    setEmailError(null);
+  }, [session.userName, session.userEmail, defaultTeam]);
+
+  const requestCloseSubmitModal = useCallback(() => {
+    if (isSubmitDirty) {
+      setConfirmDiscardOpen(true);
+    } else {
+      setSubmitModalOpen(false);
+    }
+  }, [isSubmitDirty]);
+
+  const handleConfirmDiscardIdea = () => {
+    resetSubmitForm();
+    setConfirmDiscardOpen(false);
+    setSubmitModalOpen(false);
+  };
+
+  useEffect(() => {
+    if (!submitModalOpen || !isSubmitDirty) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [submitModalOpen, isSubmitDirty]);
+
+  useEffect(() => {
+    if (!submitModalOpen || confirmDiscardOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') requestCloseSubmitModal();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [submitModalOpen, confirmDiscardOpen, requestCloseSubmitModal]);
+
   useEffect(() => {
     if (!resetSignal) return;
     setSearchQuery('');
     setStatusFilter('All');
     setShowArchived(false);
     setSubmitModalOpen(false);
+    setConfirmDiscardOpen(false);
     setReasonTarget(null);
     setApproveTarget(null);
   }, [resetSignal]);
@@ -175,9 +233,8 @@ export function IdeaPipelineView({
       proposerEmail: proposerEmail.trim().toLowerCase(),
       proposerTeam,
     });
-    setTitle('');
-    setSummary('');
-    setDomain('Applied AI');
+    resetSubmitForm();
+    setConfirmDiscardOpen(false);
     setSubmitModalOpen(false);
   };
 
@@ -527,7 +584,7 @@ export function IdeaPipelineView({
           aria-modal="true"
           aria-labelledby="ideaModalTitle"
           className="fixed inset-0 z-50 bg-backdrop backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setSubmitModalOpen(false)}
+          onClick={requestCloseSubmitModal}
         >
           <div
             className="pm-modal-surface rounded-xl w-full max-w-lg p-6 space-y-5 max-h-[90dvh] overflow-y-auto no-scrollbar"
@@ -539,9 +596,9 @@ export function IdeaPipelineView({
               </h2>
               <button
                 type="button"
-                onClick={() => setSubmitModalOpen(false)}
+                onClick={requestCloseSubmitModal}
                 aria-label="Close modal"
-                className="p-1.5 rounded-lg text-ink-muted hover:bg-surface-subtle"
+                className="inline-flex items-center justify-center min-h-[2.75rem] min-w-[2.75rem] p-1.5 rounded-lg text-ink-muted hover:bg-surface-subtle"
               >
                 <span className="material-symbols-outlined text-headline-md">close</span>
               </button>
@@ -659,7 +716,7 @@ export function IdeaPipelineView({
               <div className="flex items-center justify-end gap-3 pt-2">
                 <button
                   type="button"
-                  onClick={() => setSubmitModalOpen(false)}
+                  onClick={requestCloseSubmitModal}
                   className="px-4 py-2.5 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-label-lg"
                 >
                   Cancel
@@ -675,6 +732,16 @@ export function IdeaPipelineView({
           </div>
         </div>
       )}
+
+      <ConfirmDialogModal
+        isOpen={confirmDiscardOpen}
+        title="Discard unsaved idea?"
+        message="You have unsaved changes in this idea proposal. Closing now will discard them."
+        confirmLabel="Discard"
+        cancelLabel="Keep Editing"
+        onConfirm={handleConfirmDiscardIdea}
+        onCancel={() => setConfirmDiscardOpen(false)}
+      />
 
       <ReasonModal
         isOpen={Boolean(reasonTarget)}

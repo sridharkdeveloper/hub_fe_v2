@@ -5,6 +5,7 @@ interface ConfirmDialogModalProps {
   title: string;
   message: string;
   confirmLabel?: string;
+  cancelLabel?: string;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -14,6 +15,7 @@ export function ConfirmDialogModal({
   title,
   message,
   confirmLabel = 'Confirm',
+  cancelLabel = 'Cancel',
   onConfirm,
   onCancel,
 }: ConfirmDialogModalProps) {
@@ -33,7 +35,7 @@ export function ConfirmDialogModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="confirmDialogTitle"
-      className="fixed inset-0 z-50 bg-backdrop backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-[55] bg-backdrop backdrop-blur-sm flex items-center justify-center p-4"
       onClick={onCancel}
     >
       <div
@@ -58,7 +60,7 @@ export function ConfirmDialogModal({
             onClick={onCancel}
             className="px-4 py-2 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-label-md transition-colors"
           >
-            Cancel
+            {cancelLabel}
           </button>
           <button
             type="button"

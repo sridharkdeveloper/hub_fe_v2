@@ -1,7 +1,8 @@
 import { PageHeader } from './PageHeader';
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { ArticleItem, Project, RoleSession } from '../types';
 import { EmptyState, StatusChip } from './DesignPrimitives';
+import { ConfirmDialogModal } from './DialogModals';
 
 interface ArticlesViewProps {
   articles: ArticleItem[];
@@ -32,12 +33,14 @@ export function ArticlesView({
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<'All' | ArticleItem['category']>('All');
   const [modalOpen, setModalOpen] = useState(false);
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
 
   useEffect(() => {
     if (!resetSignal) return;
     setSearchQuery('');
     setCategoryFilter('All');
     setModalOpen(false);
+    setConfirmDiscardOpen(false);
   }, [resetSignal]);
 
   const [title, setTitle] = useState('');
@@ -46,6 +49,57 @@ export function ArticlesView({
   const [category, setCategory] = useState<ArticleItem['category']>('AI Evolution');
   const [projectId, setProjectId] = useState('');
   const [tagsText, setTagsText] = useState('Mute Me, LLM');
+
+  const isDirty = Boolean(
+    title.trim() ||
+      summary.trim() ||
+      content.trim() ||
+      projectId ||
+      category !== 'AI Evolution' ||
+      tagsText !== 'Mute Me, LLM',
+  );
+
+  const resetForm = useCallback(() => {
+    setTitle('');
+    setSummary('');
+    setContent('');
+    setCategory('AI Evolution');
+    setProjectId('');
+    setTagsText('Mute Me, LLM');
+  }, []);
+
+  const requestClose = useCallback(() => {
+    if (isDirty) {
+      setConfirmDiscardOpen(true);
+    } else {
+      setModalOpen(false);
+    }
+  }, [isDirty]);
+
+  const handleConfirmDiscard = () => {
+    resetForm();
+    setConfirmDiscardOpen(false);
+    setModalOpen(false);
+  };
+
+  useEffect(() => {
+    if (!modalOpen || !isDirty) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [modalOpen, isDirty]);
+
+  useEffect(() => {
+    if (!modalOpen || confirmDiscardOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') requestClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [modalOpen, confirmDiscardOpen, requestClose]);
 
   const visibleArticles = articles.filter((a) => !a.isArchived);
   const q = searchQuery.trim().toLowerCase();
@@ -77,9 +131,8 @@ export function ArticlesView({
         .map((t) => t.trim())
         .filter(Boolean),
     });
-    setTitle('');
-    setSummary('');
-    setContent('');
+    resetForm();
+    setConfirmDiscardOpen(false);
     setModalOpen(false);
   };
 
@@ -207,7 +260,7 @@ export function ArticlesView({
           aria-modal="true"
           aria-labelledby="addArticleModalTitle"
           className="fixed inset-0 z-50 bg-backdrop backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setModalOpen(false)}
+          onClick={requestClose}
         >
           <div
             className="pm-modal-surface rounded-xl w-full max-w-lg p-6 space-y-4 max-h-[90dvh] overflow-y-auto"
@@ -219,8 +272,9 @@ export function ArticlesView({
               </h2>
               <button
                 type="button"
-                onClick={() => setModalOpen(false)}
-                className="p-1.5 rounded-lg text-ink-muted hover:bg-surface-subtle"
+                onClick={requestClose}
+                aria-label="Close modal"
+                className="inline-flex items-center justify-center min-h-[2.75rem] min-w-[2.75rem] p-1.5 rounded-lg text-ink-muted hover:bg-surface-subtle"
               >
                 <span className="material-symbols-outlined text-headline-md">close</span>
               </button>
@@ -315,7 +369,7 @@ export function ArticlesView({
               <div className="flex items-center justify-end gap-3 pt-2">
                 <button
                   type="button"
-                  onClick={() => setModalOpen(false)}
+                  onClick={requestClose}
                   className="px-4 py-2 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-label-md"
                 >
                   Cancel
@@ -331,6 +385,16 @@ export function ArticlesView({
           </div>
         </div>
       )}
+
+      <ConfirmDialogModal
+        isOpen={confirmDiscardOpen}
+        title="Discard unsaved article?"
+        message="You have unsaved changes in this update. Closing now will discard them."
+        confirmLabel="Discard"
+        cancelLabel="Keep Editing"
+        onConfirm={handleConfirmDiscard}
+        onCancel={() => setConfirmDiscardOpen(false)}
+      />
     </div>
   );
 }

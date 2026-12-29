@@ -1,5 +1,5 @@
 import { PageHeader } from './PageHeader';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   DocumentValidationStatus,
   Project,
@@ -10,6 +10,7 @@ import {
 } from '../types';
 import { EmptyState, StatusChip, StatusTone } from './DesignPrimitives';
 import { ReasonModal } from './ProjectModals';
+import { ConfirmDialogModal } from './DialogModals';
 
 interface DocumentsViewProps {
   documents: ProjectDocument[];
@@ -50,6 +51,7 @@ export function DocumentsView({
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'All' | DocumentValidationStatus>('All');
   const [modalOpen, setModalOpen] = useState(false);
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
   const [revisionTarget, setRevisionTarget] = useState<ProjectDocument | null>(null);
 
   useEffect(() => {
@@ -57,6 +59,7 @@ export function DocumentsView({
     setSearchQuery('');
     setStatusFilter('All');
     setModalOpen(false);
+    setConfirmDiscardOpen(false);
     setRevisionTarget(null);
   }, [resetSignal]);
 
@@ -65,13 +68,70 @@ export function DocumentsView({
     [projects],
   );
 
+  const defaultProject = activeProjects[0];
+  const defaultProjectId = defaultProject?.id || '';
+  const defaultStageId: StageId = defaultProject?.currentStage || stages[0]?.id || 'Initiation';
+
   const [title, setTitle] = useState('');
-  const [projectId, setProjectId] = useState(activeProjects[0]?.id || '');
-  const [stageId, setStageId] = useState<StageId>(stages[0]?.id || 'Initiation');
+  const [projectId, setProjectId] = useState(defaultProjectId);
+  const [stageId, setStageId] = useState<StageId>(defaultStageId);
   const [substageId, setSubstageId] = useState('');
   const [docType, setDocType] = useState<ProjectDocument['docType']>('Specification');
   const [urlOrRef, setUrlOrRef] = useState('');
   const [summary, setSummary] = useState('');
+
+  const isDirty = Boolean(
+    title.trim() ||
+      urlOrRef.trim() ||
+      summary.trim() ||
+      substageId ||
+      docType !== 'Specification' ||
+      projectId !== defaultProjectId ||
+      stageId !== defaultStageId,
+  );
+
+  const resetForm = useCallback(() => {
+    setTitle('');
+    setProjectId(defaultProjectId);
+    setStageId(defaultStageId);
+    setSubstageId('');
+    setDocType('Specification');
+    setUrlOrRef('');
+    setSummary('');
+  }, [defaultProjectId, defaultStageId]);
+
+  const requestClose = useCallback(() => {
+    if (isDirty) {
+      setConfirmDiscardOpen(true);
+    } else {
+      setModalOpen(false);
+    }
+  }, [isDirty]);
+
+  const handleConfirmDiscard = () => {
+    resetForm();
+    setConfirmDiscardOpen(false);
+    setModalOpen(false);
+  };
+
+  useEffect(() => {
+    if (!modalOpen || !isDirty) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [modalOpen, isDirty]);
+
+  useEffect(() => {
+    if (!modalOpen || confirmDiscardOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') requestClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [modalOpen, confirmDiscardOpen, requestClose]);
 
   const selectedProject = activeProjects.find((p) => p.id === projectId);
   const stageSubstages = selectedProject?.substagesByStage[stageId] || [];
@@ -94,14 +154,8 @@ export function DocumentsView({
     session.role === 'Admin' || session.functionalTeam === 'Bug Me';
 
   const handleOpenAdd = () => {
-    const firstProj = activeProjects[0];
-    setTitle('');
-    setProjectId(firstProj?.id || '');
-    setStageId(firstProj?.currentStage || stages[0]?.id || 'Initiation');
-    setSubstageId('');
-    setDocType('Specification');
-    setUrlOrRef('');
-    setSummary('');
+    resetForm();
+    setConfirmDiscardOpen(false);
     setModalOpen(true);
   };
 
@@ -120,6 +174,8 @@ export function DocumentsView({
       authorEmail: session.userEmail,
       validationStatus: 'Pending Bug Me',
     });
+    resetForm();
+    setConfirmDiscardOpen(false);
     setModalOpen(false);
   };
 
@@ -295,7 +351,7 @@ export function DocumentsView({
           aria-modal="true"
           aria-labelledby="addDocModalTitle"
           className="fixed inset-0 z-50 bg-backdrop backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setModalOpen(false)}
+          onClick={requestClose}
         >
           <div
             className="pm-modal-surface rounded-xl w-full max-w-lg p-6 space-y-4 max-h-[90dvh] overflow-y-auto"
@@ -307,8 +363,9 @@ export function DocumentsView({
               </h2>
               <button
                 type="button"
-                onClick={() => setModalOpen(false)}
-                className="p-1.5 rounded-lg text-ink-muted hover:bg-surface-subtle"
+                onClick={requestClose}
+                aria-label="Close modal"
+                className="inline-flex items-center justify-center min-h-[2.75rem] min-w-[2.75rem] p-1.5 rounded-lg text-ink-muted hover:bg-surface-subtle"
               >
                 <span className="material-symbols-outlined text-headline-md">close</span>
               </button>
@@ -436,7 +493,7 @@ export function DocumentsView({
               <div className="flex items-center justify-end gap-3 pt-2">
                 <button
                   type="button"
-                  onClick={() => setModalOpen(false)}
+                  onClick={requestClose}
                   className="px-4 py-2 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-label-md"
                 >
                   Cancel
@@ -452,6 +509,16 @@ export function DocumentsView({
           </div>
         </div>
       )}
+
+      <ConfirmDialogModal
+        isOpen={confirmDiscardOpen}
+        title="Discard unsaved document?"
+        message="You have unsaved changes in this document registration. Closing now will discard them."
+        confirmLabel="Discard"
+        cancelLabel="Keep Editing"
+        onConfirm={handleConfirmDiscard}
+        onCancel={() => setConfirmDiscardOpen(false)}
+      />
 
       <ReasonModal
         isOpen={Boolean(revisionTarget)}

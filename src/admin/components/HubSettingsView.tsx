@@ -30,6 +30,24 @@ export function HubSettingsView({
     setPreviewFailed(false);
   }, [settings]);
 
+  const isDirty =
+    form.hubName !== settings.hubName ||
+    form.defaultStage !== settings.defaultStage ||
+    form.adminName !== settings.adminName ||
+    form.adminEmail !== settings.adminEmail ||
+    form.adminTitle !== settings.adminTitle ||
+    (form.logoUrl ?? '') !== (settings.logoUrl ?? '');
+
+  useEffect(() => {
+    if (!isDirty) return;
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [isDirty]);
+
   const activePreviewSrc = form.logoUrl || AI_HUB_LOGO_URL;
   const allowedDomains = form.allowedDomains?.length
     ? form.allowedDomains
@@ -260,19 +278,50 @@ export function HubSettingsView({
           </div>
 
           <div className="pt-2 flex flex-wrap items-center justify-between gap-3">
-            <button
-              type="button"
-              onClick={onOpenWorkflowSettings}
-              className="px-4 py-2 rounded-lg border border-line bg-surface hover:bg-surface-subtle font-label text-label-md text-ink transition-colors"
-            >
-              Open Workflow Settings
-            </button>
-            <button
-              type="submit"
-              className="px-5 py-2.5 rounded-lg bg-brand hover:bg-brand-hover text-brand-on font-label text-label-lg transition-colors"
-            >
-              Save Settings
-            </button>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={onOpenWorkflowSettings}
+                className="px-4 py-2 rounded-lg border border-line bg-surface hover:bg-surface-subtle font-label text-label-md text-ink transition-colors"
+              >
+                Open Workflow Settings
+              </button>
+              {isDirty && (
+                <span
+                  role="status"
+                  aria-live="polite"
+                  className="inline-flex items-center gap-1.5 text-[0.8125rem] font-medium text-ink-muted"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="w-2 h-2 rounded-full bg-brand shrink-0"
+                  />
+                  <span>Unsaved changes</span>
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {isDirty && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setForm(settings);
+                    setEmailError(null);
+                    setPreviewFailed(false);
+                  }}
+                  className="px-4 py-2.5 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-label-md transition-colors"
+                >
+                  Reset
+                </button>
+              )}
+              <button
+                type="submit"
+                disabled={!isDirty}
+                className="px-5 py-2.5 rounded-lg bg-brand hover:bg-brand-hover text-brand-on font-label text-label-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                Save Settings
+              </button>
+            </div>
           </div>
         </section>
       </form>

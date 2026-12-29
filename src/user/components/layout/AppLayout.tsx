@@ -38,7 +38,7 @@ export function AppLayout({
       {/* Shared Top Navigation styled like the admin header:
           - Desktop (1024px+): compact single-row bar with logo, nav pills, user chip, theme toggle, Log out
           - Mobile & Tablet (0-1023px): logo + theme toggle + hamburger drawer */}
-      <header className="bg-[var(--surface)] border-b border-[var(--border)] shadow-[var(--shadow-header)] relative z-30 w-full shrink-0">
+      <header className="sticky top-0 lg:static bg-[var(--surface)] border-b border-[var(--border)] shadow-[var(--shadow-header)] z-30 w-full shrink-0 pt-[env(safe-area-inset-top)]">
         <div className="app-header-inner w-full px-4 sm:px-6 lg:px-8 xl:px-10 lg:max-w-[min(100%,var(--container-app-max))] lg:mx-auto min-h-[3.75rem] py-2 flex items-center justify-between gap-3 lg:gap-4 min-w-0">
           <div className="flex items-center gap-4 xl:gap-6 min-w-0">
             <AiHubLogo compact />
