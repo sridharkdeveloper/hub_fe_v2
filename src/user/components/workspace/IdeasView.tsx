@@ -485,7 +485,7 @@ export function IdeasView({
         />
 
         <div className="flex items-center gap-2 flex-wrap text-[0.75rem] min-w-0">
-          <span className="text-[var(--text-muted)] font-medium">
+          <span className="w-full sm:w-auto text-[var(--text-muted)] font-medium">
             Outcomes &amp; drafts:
           </span>
           {OUTCOME_FILTERS.map((key) => {
