@@ -331,7 +331,6 @@ export const ADMIN_SECTION_LABELS: Record<NavSection, string> = {
   projects: 'Projects',
   teams: 'Teams',
   documents: 'Documents',
-  articles: 'Articles',
   directory: 'Directory',
   workflow: 'Workflow Settings',
   settings: 'Hub Settings',

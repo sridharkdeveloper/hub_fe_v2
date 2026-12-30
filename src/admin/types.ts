@@ -229,7 +229,6 @@ export type NavSection =
   | 'projects'
   | 'teams'
   | 'documents'
-  | 'articles'
   | 'directory'
   | 'workflow'
   | 'settings';

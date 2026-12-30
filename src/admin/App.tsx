@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import { ArticlesView } from './components/ArticlesView';
 import { ConfirmDialogModal, ErrorDialogModal } from './components/DialogModals';
 import { DocumentsView } from './components/DocumentsView';
 import { EmployeeDirectoryView } from './components/EmployeeDirectoryView';
@@ -1240,16 +1239,6 @@ function AdminConsoleWorkspace({ theme, onToggleTheme }: AdminConsoleWorkspacePr
           />
         )}
 
-        {activeNav === 'articles' && authUser && (
-          <ArticlesView
-            user={authUser}
-            isRestoringAuth={isRestoringAuth}
-            resetSignal={navResetCounter}
-            canShareIdea={permissions.canCreateIdea}
-            onNotify={(message, tone) => showToast(message, tone ? { tone } : undefined)}
-          />
-        )}
-
         {activeNav === 'directory' && (
           <EmployeeDirectoryView
             projects={appState.projects}
@@ -1406,7 +1395,6 @@ const ADMIN_SECTION_ROUTES = [
   ROUTES.admin.projects,
   ROUTES.admin.teams,
   ROUTES.admin.documents,
-  ROUTES.admin.articles,
   ROUTES.admin.directory,
   ROUTES.admin.workflow,
   ROUTES.admin.settings,

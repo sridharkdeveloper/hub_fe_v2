@@ -18,7 +18,6 @@ export const ROUTES = {
     projects: '/admin/projects',
     teams: '/admin/teams',
     documents: '/admin/documents',
-    articles: '/admin/articles',
     directory: '/admin/directory',
     workflow: '/admin/workflow',
     settings: '/admin/settings',
@@ -62,7 +61,6 @@ const ADMIN_PATH_TO_SECTION: ReadonlyArray<{ prefixes: readonly string[]; sectio
   { prefixes: ['/admin/projects'], section: 'projects' },
   { prefixes: ['/admin/teams'], section: 'teams' },
   { prefixes: ['/admin/documents'], section: 'documents' },
-  { prefixes: ['/admin/articles'], section: 'articles' },
   { prefixes: ['/admin/directory'], section: 'directory' },
   { prefixes: ['/admin/workflow'], section: 'workflow' },
   { prefixes: ['/admin/settings'], section: 'settings' },
@@ -94,8 +92,6 @@ export function getAdminPathForSection(section: NavSection): string {
       return ROUTES.admin.teams;
     case 'documents':
       return ROUTES.admin.documents;
-    case 'articles':
-      return ROUTES.admin.articles;
     case 'directory':
       return ROUTES.admin.directory;
     case 'workflow':

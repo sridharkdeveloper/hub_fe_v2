@@ -29,7 +29,6 @@ export const NAV_ITEMS: MobileNavItem[] = [
   { id: 'projects', label: 'Projects', shortLabel: 'Projects', icon: 'rocket_launch' },
   { id: 'teams', label: 'Teams', shortLabel: 'Teams', icon: 'groups' },
   { id: 'documents', label: 'Documents', shortLabel: 'Docs', icon: 'description' },
-  { id: 'articles', label: 'Articles', shortLabel: 'Articles', icon: 'article' },
   { id: 'directory', label: 'Directory', shortLabel: 'Directory', icon: 'badge' },
   { id: 'workflow', label: 'Workflow Settings', shortLabel: 'Workflow', icon: 'tune' },
   { id: 'settings', label: 'Hub Settings', shortLabel: 'Settings', icon: 'settings' },

@@ -192,7 +192,7 @@ test('centralized route builders and admin section resolvers', () => {
   assert.equal(getAdminSectionFromPath('/admin/overview'), 'overview');
   assert.equal(getAdminSectionFromPath('/admin/idea-approvals'), 'ideas');
   assert.equal(getAdminSectionFromPath('/admin/ideas'), 'ideas');
-  assert.equal(getAdminSectionFromPath('/admin/articles'), 'articles');
+  assert.equal(getAdminSectionFromPath('/admin/articles'), 'overview');
   assert.equal(getAdminPathForSection('ideas'), ROUTES.admin.ideaApprovals);
   assert.equal(buildIdeaDetailPath('idea-7', { comments: true }), '/app/ideas/idea-7?comments=1');
   assert.equal(buildArticleDetailPath('art-3'), '/app/articles/art-3');

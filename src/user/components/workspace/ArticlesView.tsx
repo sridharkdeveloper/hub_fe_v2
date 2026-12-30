@@ -205,6 +205,11 @@ export function ArticlesView({
   const [deletingCommentId, setDeletingCommentId] = useState<string | null>(null);
   const commentsSectionRef = useRef<HTMLElement | null>(null);
   const topRef = useRef<HTMLDivElement | null>(null);
+  const listRootRef = useRef<HTMLDivElement | null>(null);
+  const toolbarRef = useRef<HTMLElement | null>(null);
+  const topicsRowRef = useRef<HTMLDivElement | null>(null);
+  const resultsRef = useRef<HTMLDivElement | null>(null);
+  const prevSelectedArticleIdRef = useRef<string | null>(selectedArticleId);
   const commentMenuRef = useRef<HTMLDivElement | null>(null);
   const composerTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const postCommentWrapRef = useRef<HTMLDivElement | null>(null);
@@ -431,6 +436,25 @@ export function ArticlesView({
     return () => window.clearTimeout(timer);
   }, [selectedArticleId, scrollToCommentsOnOpen, activeDetailStatus, commentsLoading, setSearchParams]);
 
+  // Reset scroll to top when opening an article detail (unless jumping straight to comments) or returning to list
+  useEffect(() => {
+    const prevId = prevSelectedArticleIdRef.current;
+    prevSelectedArticleIdRef.current = selectedArticleId;
+    if (prevId === selectedArticleId) return;
+    if (selectedArticleId && scrollToCommentsOnOpen) return;
+
+    requestAnimationFrame(() => {
+      const anchor = topRef.current ?? listRootRef.current;
+      const mainEl = anchor?.closest('main');
+      if (mainEl && mainEl.scrollTop > 0) {
+        mainEl.scrollTo({ top: 0, behavior: 'auto' });
+      }
+      if (window.scrollY > 0) {
+        window.scrollTo({ top: 0, behavior: 'auto' });
+      }
+    });
+  }, [selectedArticleId, scrollToCommentsOnOpen]);
+
   // Escape key closes delete confirmation and discard confirmation modals
   useEffect(() => {
     if (!confirmDeleteArticle && !pendingDiscardAction) return;
@@ -641,6 +665,37 @@ export function ArticlesView({
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   };
+
+  const scrollToArticleArea = useCallback(
+    (primaryEl: HTMLElement | null, fallbackEl?: HTMLElement | null) => {
+      const prefersReducedMotion =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const behavior: ScrollBehavior = prefersReducedMotion ? 'auto' : 'smooth';
+
+      requestAnimationFrame(() => {
+        const target = primaryEl ?? fallbackEl ?? null;
+        if (!target) return;
+
+        if (fallbackEl && primaryEl && fallbackEl !== primaryEl) {
+          const mainEl = primaryEl.closest('main');
+          const containerHeight = mainEl ? mainEl.clientHeight : window.innerHeight;
+          const offsetToResults =
+            fallbackEl.getBoundingClientRect().top - primaryEl.getBoundingClientRect().top;
+          const headerOffset = mainEl ? 20 : 80;
+          const minPreviewPx = 180;
+          if (containerHeight - offsetToResults - headerOffset < minPreviewPx) {
+            fallbackEl.scrollIntoView({ behavior, block: 'start' });
+            return;
+          }
+        }
+
+        target.scrollIntoView({ behavior, block: 'start' });
+      });
+    },
+    [],
+  );
 
   const syncArticleCommentCount = (articleId: string, nextCount: number) => {
     setDetailArticle((prev) =>
@@ -1799,7 +1854,10 @@ export function ArticlesView({
   const hasActiveFilters = Boolean(searchQuery.trim()) || Boolean(selectedTopic);
 
   return (
-    <div className="w-full max-w-[1280px] mx-auto flex flex-col gap-4 sm:gap-6 min-w-0">
+    <div
+      ref={listRootRef}
+      className="w-full max-w-[1280px] mx-auto flex flex-col gap-4 sm:gap-6 min-w-0"
+    >
       <PageHeader
         icon="article"
         title="Articles"
@@ -1812,7 +1870,10 @@ export function ArticlesView({
       )}
 
       {/* Toolbar: Segmented Tabs, Search, Topic Chips */}
-      <section className="flex flex-col gap-3 sm:gap-4 min-w-0">
+      <section
+        ref={toolbarRef}
+        className="scroll-mt-20 lg:scroll-mt-5 flex flex-col gap-3 sm:gap-4 min-w-0"
+      >
         <FilterTabs
           tabs={articleTabs}
           activeKey={viewTab}
@@ -1832,6 +1893,7 @@ export function ArticlesView({
               return next;
             });
             setActionError(null);
+            scrollToArticleArea(toolbarRef.current, resultsRef.current);
           }}
           ariaLabel="Filter articles"
         />
@@ -1844,9 +1906,10 @@ export function ArticlesView({
         />
 
         <div
+          ref={topicsRowRef}
           role="group"
           aria-label="Filter by topic"
-          className="flex items-center gap-2 flex-wrap"
+          className="scroll-mt-20 lg:scroll-mt-5 flex items-center gap-2 flex-wrap"
         >
           <button
             type="button"
@@ -1857,6 +1920,7 @@ export function ArticlesView({
                 next.delete('topic');
                 return next;
               });
+              scrollToArticleArea(topicsRowRef.current, resultsRef.current);
             }}
             className={`min-h-[2.5rem] sm:min-h-[2.125rem] px-3 py-1 rounded-full text-[0.8125rem] font-semibold border transition-colors cursor-pointer ${
               selectedTopic === ''
@@ -1884,6 +1948,7 @@ export function ArticlesView({
                     }
                     return next;
                   });
+                  scrollToArticleArea(topicsRowRef.current, resultsRef.current);
                 }}
                 style={
                   active
@@ -1908,6 +1973,10 @@ export function ArticlesView({
       </section>
 
       {/* Articles Cards */}
+      <div
+        ref={resultsRef}
+        className="scroll-mt-20 lg:scroll-mt-5 flex flex-col gap-4 sm:gap-6 min-w-0"
+      >
       {listError ? (
         <ErrorStateView
           error={listError}
@@ -1942,6 +2011,7 @@ export function ArticlesView({
                 next.delete('q');
                 return next;
               });
+              scrollToArticleArea(toolbarRef.current, resultsRef.current);
             } else {
               handleOpenCreateModal();
             }
@@ -2088,6 +2158,7 @@ export function ArticlesView({
           </div>
         </>
       )}
+      </div>
 
       {/* Add / Edit Article Modal */}
       <AddArticleModal
