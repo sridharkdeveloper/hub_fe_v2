@@ -68,6 +68,7 @@ import {
   getInitialTheme,
   getSavedTheme,
   saveThemePreference,
+  subscribeStorageTheme,
   subscribeSystemTheme,
   ThemeMode,
 } from './utils/theme';
@@ -1417,11 +1418,21 @@ export default function App() {
 
   useEffect(() => {
     applyThemeToDocument(theme);
-    return subscribeSystemTheme((systemTheme) => {
+  }, [theme]);
+
+  useEffect(() => {
+    const unsubscribeSystem = subscribeSystemTheme((systemTheme) => {
       if (getSavedTheme() === null) {
         setTheme(systemTheme);
       }
     });
+    const unsubscribeStorage = subscribeStorageTheme((nextTheme) => {
+      setTheme(nextTheme);
+    });
+    return () => {
+      unsubscribeSystem();
+      unsubscribeStorage();
+    };
   }, []);
 
   useEffect(() => {

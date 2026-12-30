@@ -1,6 +1,6 @@
 @import "tailwindcss" source(none);
 @source "./";
-@custom-variant dark (&:where(.dark, .dark *));
+@custom-variant dark (&:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *));
 
 :root {
   /* Core Surfaces & Canvas (Light) */
@@ -97,7 +97,8 @@
   --token-shadow-modal: 0 20px 44px -8px rgba(31, 41, 51, 0.22);
 }
 
-.dark {
+.dark,
+[data-theme="dark"] {
   /* Core Surfaces & Canvas (Dark - no pure black or white) */
   --token-canvas: #101517;
   --token-surface: #1A2123;

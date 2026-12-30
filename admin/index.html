@@ -15,20 +15,30 @@
     <script>
       (function () {
         try {
-          var saved = localStorage.getItem('ai_hub_theme_preference');
+          var saved = localStorage.getItem('ai-hub-theme');
+          if (saved !== 'dark' && saved !== 'light') {
+            var legacy = localStorage.getItem('ai_hub_theme_preference');
+            if (legacy === 'dark' || legacy === 'light') {
+              saved = legacy;
+              try {
+                localStorage.setItem('ai-hub-theme', legacy);
+              } catch (e) {}
+            }
+          }
           var isDark =
             saved === 'dark' ||
             (saved !== 'light' &&
               window.matchMedia &&
               window.matchMedia('(prefers-color-scheme: dark)').matches);
+          var theme = isDark ? 'dark' : 'light';
           var root = document.documentElement;
+          root.setAttribute('data-theme', theme);
           if (isDark) {
             root.classList.add('dark');
-            root.style.colorScheme = 'dark';
           } else {
             root.classList.remove('dark');
-            root.style.colorScheme = 'light';
           }
+          root.style.colorScheme = theme;
         } catch (e) {}
       })();
     </script>

@@ -217,3 +217,60 @@ test('effective admin session ignores persisted preview overrides when not in de
   assert.equal(canExecuteAdminMutation(activeAdmin, prodResolved), true);
   assert.equal(canExecuteAdminMutation(activeCaptain, prodResolved), false);
 });
+
+test('unified theme helpers persist and apply theme uniformly across user and admin keys', async () => {
+  const store = new Map<string, string>();
+  const attrs = new Map<string, string>();
+  const classes = new Set<string>();
+  const style: Record<string, string> = {};
+
+  (globalThis as Record<string, unknown>).window = {
+    localStorage: {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+    },
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  (globalThis as Record<string, unknown>).document = {
+    documentElement: {
+      setAttribute: (k: string, v: string) => attrs.set(k, v),
+      getAttribute: (k: string) => attrs.get(k) ?? null,
+      classList: {
+        add: (c: string) => classes.add(c),
+        remove: (c: string) => classes.delete(c),
+        contains: (c: string) => classes.has(c),
+      },
+      style,
+    },
+  };
+
+  const themeMod = await import('../../theme/theme.ts');
+  // Legacy admin key migrates cleanly when canonical key is absent
+  store.set(themeMod.LEGACY_ADMIN_THEME_KEY, 'dark');
+  assert.equal(themeMod.getSavedTheme(), 'dark');
+  assert.equal(store.get(themeMod.THEME_STORAGE_KEY), 'dark');
+
+  // Saving dark sets both keys and both DOM mechanisms
+  themeMod.saveThemePreference('dark');
+  assert.equal(store.get(themeMod.THEME_STORAGE_KEY), 'dark');
+  assert.equal(store.get(themeMod.LEGACY_ADMIN_THEME_KEY), 'dark');
+  assert.equal(attrs.get('data-theme'), 'dark');
+  assert.equal(classes.has('dark'), true);
+  assert.equal(style.colorScheme, 'dark');
+
+  // Switching to light clears .dark and updates data-theme & both keys
+  themeMod.saveThemePreference('light');
+  assert.equal(store.get(themeMod.THEME_STORAGE_KEY), 'light');
+  assert.equal(store.get(themeMod.LEGACY_ADMIN_THEME_KEY), 'light');
+  assert.equal(attrs.get('data-theme'), 'light');
+  assert.equal(classes.has('dark'), false);
+  assert.equal(style.colorScheme, 'light');
+
+  delete (globalThis as Record<string, unknown>).window;
+  delete (globalThis as Record<string, unknown>).document;
+});
+
