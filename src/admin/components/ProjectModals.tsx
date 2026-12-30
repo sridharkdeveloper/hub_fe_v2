@@ -1,6 +1,12 @@
 import { ArrowDown, ArrowUp, ArrowUpToLine, GripVertical, Archive } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { STAGES } from '../data/seedData';
+import {
+  parseSubstageTemplatesInput,
+  validateSlaWorkingDays,
+  type AdminWorkflowStage,
+  type CreateAdminStageInput,
+  type SaveAdminStageItemInput,
+} from '../services/adminStagesService';
 import {
   DirectoryEmployee,
   GateApprover,
@@ -1014,253 +1020,330 @@ export function ApproveIdeaModal({
 /*                               AddStageModal                                */
 /* -------------------------------------------------------------------------- */
 
+export interface StageMutationResult {
+  ok: boolean;
+  error?: string;
+  isRouteNotFound?: boolean;
+}
+
 interface AddStageModalProps {
   isOpen: boolean;
-  stages: StageDefinition[];
+  stages: AdminWorkflowStage[];
+  canManageStages?: boolean;
   onClose: () => void;
-  onSave: (payload: {
-    name: string;
-    description: string;
-    positionIndex: number;
-    slaWorkingDays: number;
-    defaultOwner: StageOwner;
-    gate: GateApprover;
-    substageTemplates: string[];
-  }) => boolean | void;
+  onSave: (payload: CreateAdminStageInput) => Promise<StageMutationResult>;
 }
 
 export function AddStageModal({
   isOpen,
   stages,
+  canManageStages = false,
   onClose,
   onSave,
 }: AddStageModalProps) {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [positionIndex, setPositionIndex] = useState(stages.length);
-  const [slaWorkingDays, setSlaWorkingDays] = useState(5);
+  const [slaInput, setSlaInput] = useState('5');
   const [defaultOwner, setDefaultOwner] = useState<StageOwner>('Ping Me');
   const [gate, setGate] = useState<GateApprover>('Captain');
   const [substagesText, setSubstagesText] = useState('Draft Deliverable, Review');
+  const [isSaving, setIsSaving] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
+  const wasOpenRef = useRef(false);
+  const initialCountRef = useRef(stages.length);
 
   useEffect(() => {
-    if (!isOpen) return;
-    setName('');
-    setDescription('');
-    setPositionIndex(stages.length);
-    setSlaWorkingDays(5);
-    setDefaultOwner('Ping Me');
-    setGate('Captain');
-    setSubstagesText('Draft Deliverable, Review');
-    setConfirmDiscardOpen(false);
+    if (isOpen && !wasOpenRef.current) {
+      initialCountRef.current = stages.length;
+      setName('');
+      setDescription('');
+      setPositionIndex(stages.length);
+      setSlaInput('5');
+      setDefaultOwner('Ping Me');
+      setGate('Captain');
+      setSubstagesText('Draft Deliverable, Review');
+      setIsSaving(false);
+      setErrorMessage(null);
+      setConfirmDiscardOpen(false);
+    }
+    wasOpenRef.current = isOpen;
   }, [isOpen, stages.length]);
 
   const isDirty = Boolean(
     name.trim() ||
       description.trim() ||
-      positionIndex !== stages.length ||
-      slaWorkingDays !== 5 ||
+      positionIndex !== initialCountRef.current ||
+      slaInput.trim() !== '5' ||
       defaultOwner !== 'Ping Me' ||
       gate !== 'Captain' ||
       substagesText !== 'Draft Deliverable, Review',
   );
 
-  useBeforeUnloadGuard(isOpen && isDirty);
+  useBeforeUnloadGuard(isOpen && (isDirty || isSaving));
 
   const requestClose = useCallback(() => {
+    if (isSaving) return;
     if (isDirty) setConfirmDiscardOpen(true);
     else onClose();
-  }, [isDirty, onClose]);
+  }, [isDirty, isSaving, onClose]);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const clampedPosition = Math.max(0, Math.min(positionIndex, stages.length));
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canManageStages || isSaving) return;
+
     const trimmedName = name.trim();
     const trimmedDesc = description.trim();
-    if (!trimmedName || !trimmedDesc) return;
-    const substageTemplates = substagesText
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const saved = onSave({
-      name: trimmedName,
-      description: trimmedDesc,
-      positionIndex,
-      slaWorkingDays: Math.max(1, Number(slaWorkingDays) || 5),
-      defaultOwner,
-      gate,
-      substageTemplates: substageTemplates.length > 0 ? substageTemplates : [trimmedName],
-    });
-    if (saved !== false) {
-      setConfirmDiscardOpen(false);
-      onClose();
+    if (!trimmedName || !trimmedDesc) {
+      setErrorMessage('Stage name and description are required.');
+      return;
+    }
+
+    const parsedSla = Number(slaInput.trim());
+    const slaError = validateSlaWorkingDays(parsedSla);
+    if (slaError) {
+      setErrorMessage(slaError);
+      return;
+    }
+
+    const substageTemplates = parseSubstageTemplatesInput(substagesText);
+
+    setErrorMessage(null);
+    setIsSaving(true);
+    try {
+      const result = await onSave({
+        name: trimmedName,
+        description: trimmedDesc,
+        position: clampedPosition,
+        slaWorkingDays: parsedSla,
+        defaultOwner,
+        gate,
+        substageTemplates,
+      });
+
+      if (result.ok) {
+        setConfirmDiscardOpen(false);
+        onClose();
+      } else {
+        setErrorMessage(result.error || 'Failed to add stage. Please try again.');
+      }
+    } finally {
+      setIsSaving(false);
     }
   };
 
   return (
     <>
-    <BottomSheet
-      isOpen={isOpen}
-      titleId="addStageModalTitle"
-      title="Add Project Stage"
-      subtitle={`Will be placed at Stage ${positionIndex + 1} of ${stages.length + 1}`}
-      maxWidthClass="lg:max-w-lg"
-      onClose={requestClose}
-      disableEscape={confirmDiscardOpen}
-      onSubmit={handleSubmit}
-      footer={
-        <>
-          <button
-            type="button"
-            onClick={requestClose}
-            className="min-h-[44px] flex-1 sm:flex-none lg:min-h-0 px-4 py-2.5 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-label-lg transition-colors"
+      <BottomSheet
+        isOpen={isOpen}
+        titleId="addStageModalTitle"
+        title="Add Project Stage"
+        subtitle={`Will be placed at Stage ${clampedPosition + 1} of ${stages.length + 1}`}
+        maxWidthClass="lg:max-w-lg"
+        onClose={requestClose}
+        disableEscape={confirmDiscardOpen || isSaving}
+        onSubmit={handleSubmit}
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={requestClose}
+              disabled={isSaving}
+              className="min-h-[44px] flex-1 sm:flex-none lg:min-h-0 px-4 py-2.5 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-label-lg transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
+            >
+              Cancel
+            </button>
+            {canManageStages && (
+              <button
+                type="submit"
+                disabled={isSaving}
+                className="min-h-[44px] flex-1 sm:flex-none lg:min-h-0 px-5 py-2.5 rounded-lg bg-brand hover:bg-brand-hover text-brand-on font-label text-label-lg transition-colors disabled:opacity-55 disabled:cursor-not-allowed"
+              >
+                {isSaving ? 'Adding Stage...' : 'Add Stage'}
+              </button>
+            )}
+          </>
+        }
+      >
+        {errorMessage && (
+          <div
+            role="alert"
+            className="rounded-xl border border-breached-border bg-breached-bg px-3.5 py-2.5 text-body-sm text-breached-ink flex items-start gap-2"
           >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            className="min-h-[44px] flex-1 sm:flex-none lg:min-h-0 px-5 py-2.5 rounded-lg bg-brand hover:bg-brand-hover text-brand-on font-label text-label-lg transition-colors"
-          >
-            Add Stage
-          </button>
-        </>
-      }
-    >
-      <div>
-        <label htmlFor="stageNameInput" className="block font-label text-label-md text-ink mb-1.5">
-          Stage Name
-        </label>
-        <input
-          id="stageNameInput"
-          type="text"
-          required
-          autoFocus
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="e.g., Security Audit"
-          className="w-full min-h-[48px] lg:min-h-0 px-3.5 py-2.5 rounded-lg border border-line bg-surface text-[16px] lg:text-body-md text-ink placeholder:text-ink-subtle focus:border-brand focus:outline-none"
-        />
-      </div>
+            <span className="material-symbols-outlined text-body-lg shrink-0 mt-0.5">error</span>
+            <span>{errorMessage}</span>
+          </div>
+        )}
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div>
-          <label htmlFor="stageSlaInput" className="block font-label text-label-sm text-ink mb-1">
-            SLA (Working Days)
+          <label htmlFor="stageNameInput" className="block font-label text-label-md text-ink mb-1.5">
+            Stage Name
           </label>
           <input
-            id="stageSlaInput"
-            type="number"
-            min={1}
-            max={90}
+            id="stageNameInput"
+            type="text"
             required
-            value={slaWorkingDays}
-            onChange={(e) => setSlaWorkingDays(Number(e.target.value))}
-            className="w-full min-h-[44px] lg:min-h-0 px-3 py-2 rounded-lg border border-line bg-surface text-body-md text-ink tabular-nums focus:border-brand focus:outline-none"
+            autoFocus
+            disabled={isSaving}
+            value={name}
+            onChange={(e) => {
+              setName(e.target.value);
+              setErrorMessage(null);
+            }}
+            placeholder="e.g., Security Audit"
+            className="w-full min-h-[48px] lg:min-h-0 px-3.5 py-2.5 rounded-lg border border-line bg-surface text-[16px] lg:text-body-md text-ink placeholder:text-ink-subtle focus:border-brand focus:outline-none disabled:opacity-60"
           />
         </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label htmlFor="stageSlaInput" className="block font-label text-label-sm text-ink mb-1">
+              SLA (Working Days)
+            </label>
+            <input
+              id="stageSlaInput"
+              type="number"
+              min={1}
+              max={90}
+              step={1}
+              required
+              disabled={isSaving}
+              value={slaInput}
+              onChange={(e) => {
+                setSlaInput(e.target.value);
+                setErrorMessage(null);
+              }}
+              className="w-full min-h-[44px] lg:min-h-0 px-3 py-2 rounded-lg border border-line bg-surface text-body-md text-ink tabular-nums focus:border-brand focus:outline-none disabled:opacity-60"
+            />
+          </div>
+          <div>
+            <label htmlFor="stageOwnerSelect" className="block font-label text-label-sm text-ink mb-1">
+              Default Owner
+            </label>
+            <select
+              id="stageOwnerSelect"
+              disabled={isSaving}
+              value={defaultOwner}
+              onChange={(e) => {
+                setDefaultOwner(e.target.value as StageOwner);
+                setErrorMessage(null);
+              }}
+              className="w-full min-h-[44px] lg:min-h-0 px-3 py-2 rounded-lg border border-line bg-surface text-body-md text-ink focus:border-brand focus:outline-none disabled:opacity-60"
+            >
+              {STAGE_OWNERS.map((owner) => (
+                <option key={owner} value={owner}>
+                  {owner}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="stageGateSelect" className="block font-label text-label-sm text-ink mb-1">
+              Stage Gate Approver
+            </label>
+            <select
+              id="stageGateSelect"
+              disabled={isSaving}
+              value={gate}
+              onChange={(e) => {
+                setGate(e.target.value as GateApprover);
+                setErrorMessage(null);
+              }}
+              className="w-full min-h-[44px] lg:min-h-0 px-3 py-2 rounded-lg border border-line bg-surface text-body-md text-ink focus:border-brand focus:outline-none disabled:opacity-60"
+            >
+              {GATE_APPROVERS.map((g) => (
+                <option key={g} value={g}>
+                  {g}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
         <div>
-          <label htmlFor="stageOwnerSelect" className="block font-label text-label-sm text-ink mb-1">
-            Default Owner
+          <label htmlFor="stageOrderInput" className="block font-label text-label-md text-ink mb-1.5">
+            Stage Order / Position
           </label>
           <select
-            id="stageOwnerSelect"
-            value={defaultOwner}
-            onChange={(e) => setDefaultOwner(e.target.value as StageOwner)}
-            className="w-full min-h-[44px] lg:min-h-0 px-3 py-2 rounded-lg border border-line bg-surface text-body-md text-ink focus:border-brand focus:outline-none"
+            id="stageOrderInput"
+            disabled={isSaving}
+            value={clampedPosition}
+            onChange={(e) => {
+              setPositionIndex(Number(e.target.value));
+              setErrorMessage(null);
+            }}
+            className="w-full min-h-[48px] lg:min-h-0 px-3.5 py-2.5 rounded-lg border border-line bg-surface text-[16px] lg:text-body-md text-ink focus:border-brand focus:outline-none disabled:opacity-60"
           >
-            {STAGE_OWNERS.map((owner) => (
-              <option key={owner} value={owner}>
-                {owner}
-              </option>
-            ))}
+            {Array.from({ length: stages.length + 1 }, (_, idx) => {
+              const label =
+                stages.length === 0
+                  ? 'Stage 1 (First stage)'
+                  : idx === 0
+                    ? `Stage 1 (Before "${stages[0]?.name}")`
+                    : idx === stages.length
+                      ? `Stage ${idx + 1} (After "${stages[idx - 1]?.name}" — End)`
+                      : `Stage ${idx + 1} (Between "${stages[idx - 1]?.name}" and "${stages[idx]?.name}")`;
+              return (
+                <option key={idx} value={idx}>
+                  {label}
+                </option>
+              );
+            })}
           </select>
         </div>
+
         <div>
-          <label htmlFor="stageGateSelect" className="block font-label text-label-sm text-ink mb-1">
-            Stage Gate Approver
+          <label htmlFor="stageSubstagesInput" className="block font-label text-label-md text-ink mb-1.5">
+            Substages (comma-separated)
           </label>
-          <select
-            id="stageGateSelect"
-            value={gate}
-            onChange={(e) => setGate(e.target.value as GateApprover)}
-            className="w-full min-h-[44px] lg:min-h-0 px-3 py-2 rounded-lg border border-line bg-surface text-body-md text-ink focus:border-brand focus:outline-none"
-          >
-            {GATE_APPROVERS.map((g) => (
-              <option key={g} value={g}>
-                {g}
-              </option>
-            ))}
-          </select>
+          <input
+            id="stageSubstagesInput"
+            type="text"
+            disabled={isSaving}
+            value={substagesText}
+            onChange={(e) => {
+              setSubstagesText(e.target.value);
+              setErrorMessage(null);
+            }}
+            placeholder="e.g., Threat Model, Pen Test, Sign-off"
+            className="w-full min-h-[44px] lg:min-h-0 px-3.5 py-2 rounded-lg border border-line bg-surface text-body-md text-ink placeholder:text-ink-subtle focus:border-brand focus:outline-none disabled:opacity-60"
+          />
         </div>
-      </div>
 
-      <div>
-        <label htmlFor="stageOrderInput" className="block font-label text-label-md text-ink mb-1.5">
-          Stage Order / Position
-        </label>
-        <select
-          id="stageOrderInput"
-          value={positionIndex}
-          onChange={(e) => setPositionIndex(Number(e.target.value))}
-          className="w-full min-h-[48px] lg:min-h-0 px-3.5 py-2.5 rounded-lg border border-line bg-surface text-[16px] lg:text-body-md text-ink focus:border-brand focus:outline-none"
-        >
-          {Array.from({ length: stages.length + 1 }, (_, idx) => {
-            const label =
-              idx === 0
-                ? `Stage 1 (Before "${stages[0]?.id}")`
-                : idx === stages.length
-                  ? `Stage ${idx + 1} (After "${stages[idx - 1]?.id}" — End)`
-                  : `Stage ${idx + 1} (Between "${stages[idx - 1]?.id}" and "${stages[idx]?.id}")`;
-            return (
-              <option key={idx} value={idx}>
-                {label}
-              </option>
-            );
-          })}
-        </select>
-      </div>
-
-      <div>
-        <label htmlFor="stageSubstagesInput" className="block font-label text-label-md text-ink mb-1.5">
-          Substages (comma-separated)
-        </label>
-        <input
-          id="stageSubstagesInput"
-          type="text"
-          value={substagesText}
-          onChange={(e) => setSubstagesText(e.target.value)}
-          placeholder="e.g., Threat Model, Pen Test, Sign-off"
-          className="w-full min-h-[44px] lg:min-h-0 px-3.5 py-2 rounded-lg border border-line bg-surface text-body-md text-ink placeholder:text-ink-subtle focus:border-brand focus:outline-none"
-        />
-      </div>
-
-      <div>
-        <label htmlFor="stageDescInput" className="block font-label text-label-md text-ink mb-1.5">
-          Stage Description
-        </label>
-        <textarea
-          id="stageDescInput"
-          rows={3}
-          required
-          value={description}
-          onChange={(e) => setDescription(e.target.value)}
-          placeholder="Describe the milestones, deliverables, or exit criteria for this stage..."
-          className="w-full min-h-[96px] lg:min-h-0 px-3.5 py-2.5 rounded-lg border border-line bg-surface text-[16px] lg:text-body-md text-ink placeholder:text-ink-subtle focus:border-brand focus:outline-none"
-        />
-      </div>
-    </BottomSheet>
-    <ConfirmDialogModal
-      isOpen={confirmDiscardOpen}
-      title="Discard new stage?"
-      message="You have unsaved stage details. Closing now will discard them."
-      confirmLabel="Discard"
-      cancelLabel="Keep Editing"
-      onConfirm={() => {
-        setConfirmDiscardOpen(false);
-        onClose();
-      }}
-      onCancel={() => setConfirmDiscardOpen(false)}
-    />
+        <div>
+          <label htmlFor="stageDescInput" className="block font-label text-label-md text-ink mb-1.5">
+            Stage Description
+          </label>
+          <textarea
+            id="stageDescInput"
+            rows={3}
+            required
+            disabled={isSaving}
+            value={description}
+            onChange={(e) => {
+              setDescription(e.target.value);
+              setErrorMessage(null);
+            }}
+            placeholder="Describe the milestones, deliverables, or exit criteria for this stage..."
+            className="w-full min-h-[96px] lg:min-h-0 px-3.5 py-2.5 rounded-lg border border-line bg-surface text-[16px] lg:text-body-md text-ink placeholder:text-ink-subtle focus:border-brand focus:outline-none disabled:opacity-60"
+          />
+        </div>
+      </BottomSheet>
+      <ConfirmDialogModal
+        isOpen={confirmDiscardOpen}
+        title="Discard new stage?"
+        message="You have unsaved stage details. Closing now will discard them."
+        confirmLabel="Discard"
+        cancelLabel="Keep Editing"
+        onConfirm={() => {
+          setConfirmDiscardOpen(false);
+          onClose();
+        }}
+        onCancel={() => setConfirmDiscardOpen(false)}
+      />
     </>
   );
 }
@@ -1269,36 +1352,30 @@ export function AddStageModal({
 /*                     EditStageModal (Preserved Drag-and-Drop)               */
 /* -------------------------------------------------------------------------- */
 
-const DEFAULT_STAGE_IDS = new Set(STAGES.map((s) => s.id));
-
-export interface OrderedStageDraft {
-  originalId: StageId;
+interface StageDraftRow {
+  key: string;
+  stageId: string | number;
   order: number;
   title: string;
   description: string;
-  slaWorkingDays: number;
+  slaInput: string;
   defaultOwner: StageOwner;
   gate: GateApprover;
-  substageTemplates: string[];
-  isCustom?: boolean;
-}
-
-interface StageDraftRow extends OrderedStageDraft {
-  key: string;
+  projectCount?: number;
 }
 
 interface EditStageModalProps {
   isOpen: boolean;
-  stages: StageDefinition[];
-  projects?: Project[];
+  stages: AdminWorkflowStage[];
+  canManageStages?: boolean;
   onClose: () => void;
-  onSave: (orderedStages: OrderedStageDraft[]) => boolean | void;
+  onSave: (orderedStages: SaveAdminStageItemInput[]) => Promise<StageMutationResult>;
 }
 
 export function EditStageModal({
   isOpen,
   stages,
-  projects = [],
+  canManageStages = false,
   onClose,
   onSave,
 }: EditStageModalProps) {
@@ -1310,8 +1387,15 @@ export function EditStageModal({
   const [justDroppedKey, setJustDroppedKey] = useState<string | null>(null);
   const [isScrolledDown, setIsScrolledDown] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
   const [showUnsavedWarning, setShowUnsavedWarning] = useState(false);
+  const [pendingArchiveTarget, setPendingArchiveTarget] = useState<{
+    key: string;
+    title: string;
+    projectCount?: number;
+  } | null>(null);
 
+  const wasOpenRef = useRef(false);
   const listRef = useRef<HTMLDivElement>(null);
   const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const draftStagesRef = useRef<StageDraftRow[]>([]);
@@ -1364,39 +1448,42 @@ export function EditStageModal({
   );
 
   useEffect(() => {
-    if (!isOpen) return;
-    setDraftStages(
-      stages.map((stage, idx) => ({
-        key: `stage-row-${idx}-${stage.id}`,
-        originalId: stage.id,
-        order: idx + 1,
-        title: stage.id,
-        description: stage.description,
-        slaWorkingDays: stage.slaWorkingDays,
-        defaultOwner: stage.defaultOwner,
-        gate: stage.gate,
-        substageTemplates: stage.substageTemplates || [],
-        isCustom: stage.isCustom ?? !DEFAULT_STAGE_IDS.has(stage.id),
-      })),
-    );
-    draggedIndexRef.current = null;
-    targetIndexRef.current = null;
-    pointerYRef.current = null;
-    pendingDragRef.current = null;
-    activeDragIsMobileRef.current = false;
-    capturedPointerRef.current = null;
-    if (dropAnimTimerRef.current !== null) {
-      window.clearTimeout(dropAnimTimerRef.current);
-      dropAnimTimerRef.current = null;
+    if (isOpen && !wasOpenRef.current) {
+      setDraftStages(
+        stages.map((stage, idx) => ({
+          key: `stage-row-${idx}-${String(stage.id)}`,
+          stageId: stage.id,
+          order: idx + 1,
+          title: stage.name,
+          description: stage.description,
+          slaInput: String(stage.slaWorkingDays),
+          defaultOwner: stage.defaultOwnerLabel,
+          gate: stage.gateLabel,
+          projectCount: stage.projectCount,
+        })),
+      );
+      draggedIndexRef.current = null;
+      targetIndexRef.current = null;
+      pointerYRef.current = null;
+      pendingDragRef.current = null;
+      activeDragIsMobileRef.current = false;
+      capturedPointerRef.current = null;
+      if (dropAnimTimerRef.current !== null) {
+        window.clearTimeout(dropAnimTimerRef.current);
+        dropAnimTimerRef.current = null;
+      }
+      setDraggedIndex(null);
+      setTargetIndex(null);
+      setDragPointer(null);
+      setAutoScrollDir(null);
+      setJustDroppedKey(null);
+      setIsScrolledDown(false);
+      setValidationError(null);
+      setIsSaving(false);
+      setShowUnsavedWarning(false);
+      setPendingArchiveTarget(null);
     }
-    setDraggedIndex(null);
-    setTargetIndex(null);
-    setDragPointer(null);
-    setAutoScrollDir(null);
-    setJustDroppedKey(null);
-    setIsScrolledDown(false);
-    setValidationError(null);
-    setShowUnsavedWarning(false);
+    wasOpenRef.current = isOpen;
   }, [isOpen, stages]);
 
   useEffect(() => {
@@ -1421,14 +1508,15 @@ export function EditStageModal({
     return () => container.removeEventListener('scroll', handleScroll);
   }, [isOpen, draftStages.length, getScrollContainer]);
 
-  const projectCountByStage = useMemo(() => {
-    const counts: Record<string, number> = {};
-    for (const project of projects) {
-      if (project.isArchived) continue;
-      counts[project.currentStage] = (counts[project.currentStage] || 0) + 1;
+  const latestCountById = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const stage of stages) {
+      if (typeof stage.projectCount === 'number') {
+        counts.set(String(stage.id), stage.projectCount);
+      }
     }
     return counts;
-  }, [projects]);
+  }, [stages]);
 
   const hasChanges = useMemo(() => {
     if (draftStages.length !== stages.length) return true;
@@ -1436,41 +1524,48 @@ export function EditStageModal({
       const orig = stages[idx];
       if (!orig) return true;
       return (
-        item.originalId !== orig.id ||
-        item.title.trim() !== orig.id ||
-        item.description.trim() !== orig.description ||
-        item.slaWorkingDays !== orig.slaWorkingDays ||
-        item.defaultOwner !== orig.defaultOwner ||
-        item.gate !== orig.gate
+        String(item.stageId) !== String(orig.id) ||
+        item.title.trim() !== orig.name.trim() ||
+        item.description.trim() !== orig.description.trim() ||
+        item.slaInput.trim() !== String(orig.slaWorkingDays) ||
+        item.defaultOwner !== orig.defaultOwnerLabel ||
+        item.gate !== orig.gateLabel
       );
     });
   }, [draftStages, stages]);
 
-  // Warn before a refresh or tab close would drop unsaved edits.
   useEffect(() => {
-    if (!isOpen || !hasChanges) return;
+    if (!isOpen || (!hasChanges && !isSaving)) return;
     const warn = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = '';
     };
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [isOpen, hasChanges]);
+  }, [isOpen, hasChanges, isSaving]);
 
-  // Close button, Cancel, Escape and backdrop click all come through here.
-  const requestClose = () => {
-    if (showUnsavedWarning) setShowUnsavedWarning(false);
+  const requestClose = useCallback(() => {
+    if (isSaving) return;
+    if (pendingArchiveTarget) setPendingArchiveTarget(null);
+    else if (showUnsavedWarning) setShowUnsavedWarning(false);
     else if (hasChanges) setShowUnsavedWarning(true);
     else onClose();
-  };
+  }, [isSaving, pendingArchiveTarget, showUnsavedWarning, hasChanges, onClose]);
 
   const withRecalculatedOrder = (rows: StageDraftRow[]): StageDraftRow[] =>
     rows.map((row, idx) => ({ ...row, order: idx + 1 }));
 
   const moveItem = useCallback(
     (fromIdx: number, toIdx: number) => {
+      if (isSaving) return;
       const current = draftStagesRef.current;
-      if (toIdx === fromIdx || fromIdx < 0 || fromIdx >= current.length || toIdx < 0 || toIdx >= current.length) {
+      if (
+        toIdx === fromIdx ||
+        fromIdx < 0 ||
+        fromIdx >= current.length ||
+        toIdx < 0 ||
+        toIdx >= current.length
+      ) {
         return;
       }
       const movedKey = current[fromIdx]?.key;
@@ -1486,7 +1581,7 @@ export function EditStageModal({
         scrollKeyIntoView(movedKey, toIdx === 0);
       }
     },
-    [scrollKeyIntoView],
+    [isSaving, scrollKeyIntoView],
   );
 
   const computeTargetIndexAtY = useCallback((clientY: number) => {
@@ -1523,7 +1618,7 @@ export function EditStageModal({
   }, []);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || isSaving) return;
 
     const handleGlobalMove = (e: PointerEvent) => {
       const pending = pendingDragRef.current;
@@ -1545,7 +1640,7 @@ export function EditStageModal({
       window.removeEventListener('pointerup', handleGlobalUp);
       window.removeEventListener('pointercancel', handleGlobalUp);
     };
-  }, [isOpen, beginDrag]);
+  }, [isOpen, isSaving, beginDrag]);
 
   useEffect(() => {
     if (draggedIndex === null) return;
@@ -1695,6 +1790,7 @@ export function EditStageModal({
   }, [draggedIndex, computeTargetIndexAtY, getScrollContainer, moveItem]);
 
   const handleStartPointerDrag = (idx: number, e: React.PointerEvent<HTMLButtonElement>) => {
+    if (isSaving) return;
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     e.preventDefault();
     e.stopPropagation();
@@ -1710,6 +1806,7 @@ export function EditStageModal({
   };
 
   const handleCardPointerDown = (idx: number, e: React.PointerEvent<HTMLDivElement>) => {
+    if (isSaving) return;
     if (e.pointerType === 'touch') return;
     if (e.button !== 0) return;
     const target = e.target as HTMLElement;
@@ -1724,61 +1821,95 @@ export function EditStageModal({
     field: K,
     value: StageDraftRow[K],
   ) => {
+    if (isSaving) return;
     setDraftStages((prev) =>
       prev.map((row) => (row.key === key ? { ...row, [field]: value } : row)),
     );
     setValidationError(null);
   };
 
-  const handleArchiveRow = (key: string) => {
+  const handleRequestArchiveRow = (stage: StageDraftRow) => {
+    if (isSaving || draftStages.length <= 1) return;
+    const count = latestCountById.get(String(stage.stageId)) ?? stage.projectCount;
+    setPendingArchiveTarget({
+      key: stage.key,
+      title: stage.title.trim() || 'this stage',
+      projectCount: count,
+    });
+  };
+
+  const handleConfirmArchiveRow = () => {
+    if (!pendingArchiveTarget) return;
+    const targetKey = pendingArchiveTarget.key;
+    setPendingArchiveTarget(null);
     setDraftStages((prev) => {
       if (prev.length <= 1) return prev;
-      return withRecalculatedOrder(prev.filter((row) => row.key !== key));
+      return withRecalculatedOrder(prev.filter((row) => row.key !== targetKey));
     });
     setValidationError(null);
   };
 
-  const saveChanges = () => {
-    if (!hasChanges) return;
+  const saveChanges = async () => {
+    if (!hasChanges || isSaving || !canManageStages) return;
     setShowUnsavedWarning(false);
 
+    if (draftStages.length === 0) {
+      setValidationError('At least one active workflow stage is required.');
+      return;
+    }
+
     const seenNames = new Set<string>();
+    const payload: SaveAdminStageItemInput[] = [];
+
     for (let i = 0; i < draftStages.length; i++) {
-      const trimmedTitle = draftStages[i].title.trim();
-      const trimmedDesc = draftStages[i].description.trim();
+      const row = draftStages[i];
+      const trimmedTitle = row.title.trim();
+      const trimmedDesc = row.description.trim();
       if (!trimmedTitle || !trimmedDesc) {
         setValidationError(`Stage ${i + 1} must have both a title and description.`);
         return;
       }
       const lower = trimmedTitle.toLowerCase();
       if (seenNames.has(lower)) {
-        setValidationError(`Duplicate stage title "${trimmedTitle}". Each stage must be unique.`);
+        setValidationError(`Duplicate stage name "${trimmedTitle}". Each stage must be unique.`);
         return;
       }
       seenNames.add(lower);
+
+      const parsedSla = Number(row.slaInput.trim());
+      const slaError = validateSlaWorkingDays(parsedSla);
+      if (slaError) {
+        setValidationError(`Stage ${i + 1} ("${trimmedTitle}"): ${slaError}`);
+        return;
+      }
+
+      payload.push({
+        id: row.stageId,
+        name: trimmedTitle,
+        description: trimmedDesc,
+        slaWorkingDays: parsedSla,
+        defaultOwner: row.defaultOwner,
+        gate: row.gate,
+      });
     }
 
-    const orderedPayload: OrderedStageDraft[] = draftStages.map((row, idx) => ({
-      originalId: row.originalId,
-      order: idx + 1,
-      title: row.title.trim(),
-      description: row.description.trim(),
-      slaWorkingDays: Math.max(1, Number(row.slaWorkingDays) || 5),
-      defaultOwner: row.defaultOwner,
-      gate: row.gate,
-      substageTemplates: row.substageTemplates,
-      isCustom: row.isCustom,
-    }));
-
-    const saved = onSave(orderedPayload);
-    if (saved !== false) {
-      onClose();
+    setValidationError(null);
+    setIsSaving(true);
+    try {
+      const result = await onSave(payload);
+      if (result.ok) {
+        onClose();
+      } else {
+        setValidationError(result.error || 'Failed to save workflow stages.');
+      }
+    } finally {
+      setIsSaving(false);
     }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    saveChanges();
+    void saveChanges();
   };
 
   const showDropLineBefore = (idx: number) =>
@@ -1790,136 +1921,283 @@ export function EditStageModal({
   const draggedStage = draggedIndex !== null ? draftStages[draggedIndex] : null;
 
   return (
-    <BottomSheet
-      isOpen={isOpen}
-      titleId="editStageModalTitle"
-      title="Edit Project Stages"
-      subtitle="Drag anywhere on a card to reorder, jump via #1–#N, or edit stage titles, SLAs, owners, and gates."
-      maxWidthClass="lg:max-w-3xl"
-      onClose={requestClose}
-      onSubmit={handleSubmit}
-      footer={
-        <div className="w-full flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-3">
-          <div className="flex items-center justify-center sm:justify-start gap-3 min-h-[20px]">
-            {hasChanges && (
-              <span className="inline-flex items-center gap-1.5 font-label text-label-sm text-brand-ink">
-                <span className="w-2 h-2 rounded-full bg-brand shrink-0" />
-                <span>Unsaved changes</span>
-              </span>
-            )}
-            {isScrolledDown && (
+    <>
+      <BottomSheet
+        isOpen={isOpen}
+        titleId="editStageModalTitle"
+        title="Edit Project Stages"
+        subtitle="Drag anywhere on a card to reorder, jump via #1–#N, or edit stage titles, SLAs, owners, and gates."
+        maxWidthClass="lg:max-w-3xl"
+        onClose={requestClose}
+        disableEscape={isSaving || showUnsavedWarning || Boolean(pendingArchiveTarget)}
+        onSubmit={handleSubmit}
+        footer={
+          <div className="w-full flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div className="flex items-center justify-center sm:justify-start gap-3 min-h-[20px]">
+              {hasChanges && (
+                <span className="inline-flex items-center gap-1.5 font-label text-label-sm text-brand-ink">
+                  <span className="w-2 h-2 rounded-full bg-brand shrink-0" />
+                  <span>Unsaved changes</span>
+                </span>
+              )}
+              {isScrolledDown && (
+                <button
+                  type="button"
+                  onClick={scrollToTop}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-brand/40 bg-brand-tint/40 hover:bg-brand-tint text-brand-tint-ink font-label text-label-sm transition-colors"
+                >
+                  <ArrowUpToLine className="w-3.5 h-3.5" />
+                  <span>Scroll to top</span>
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-3 w-full sm:w-auto">
               <button
                 type="button"
-                onClick={scrollToTop}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-brand/40 bg-brand-tint/40 hover:bg-brand-tint text-brand-tint-ink font-label text-label-sm transition-colors"
+                onClick={requestClose}
+                disabled={isSaving}
+                className="min-h-[44px] flex-1 sm:flex-none lg:min-h-0 px-4 py-2.5 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-label-lg transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
               >
-                <ArrowUpToLine className="w-3.5 h-3.5" />
-                <span>Scroll to top</span>
+                Cancel
               </button>
-            )}
+              {canManageStages && (
+                <button
+                  type="submit"
+                  disabled={!hasChanges || isSaving}
+                  className="min-h-[44px] flex-1 sm:flex-none lg:min-h-0 px-5 py-2.5 rounded-lg bg-brand hover:bg-brand-hover text-brand-on disabled:bg-surface-subtle disabled:text-ink-muted disabled:cursor-not-allowed font-label text-label-lg transition-colors"
+                >
+                  {isSaving ? 'Saving...' : 'Save Changes'}
+                </button>
+              )}
+            </div>
           </div>
-
-          <div className="flex items-center gap-3 w-full sm:w-auto">
-            <button
-              type="button"
-              onClick={requestClose}
-              className="min-h-[44px] flex-1 sm:flex-none lg:min-h-0 px-4 py-2.5 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-label-lg transition-colors"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={!hasChanges}
-              className="min-h-[44px] flex-1 sm:flex-none lg:min-h-0 px-5 py-2.5 rounded-lg bg-brand hover:bg-brand-hover text-brand-on disabled:bg-surface-subtle disabled:text-ink-muted disabled:cursor-not-allowed font-label text-label-lg transition-colors"
-            >
-              Save Changes
-            </button>
-          </div>
-        </div>
-      }
-    >
-      {validationError && (
-        <div
-          role="alert"
-          className="rounded-xl border border-breached-border bg-breached-bg px-3.5 py-2.5 text-body-sm text-breached-ink flex items-center gap-2"
-        >
-          <span className="material-symbols-outlined text-body-lg shrink-0">error</span>
-          <span>{validationError}</span>
-        </div>
-      )}
-
-      <div className="relative">
-        {draggedIndex !== null && autoScrollDir === 'up' && (
+        }
+      >
+        {validationError && (
           <div
-            aria-hidden="true"
-            className="pointer-events-none absolute top-0 left-0 right-1 z-20 h-7 rounded-t-lg bg-gradient-to-b from-brand/25 to-transparent flex items-start justify-center pt-1"
+            role="alert"
+            className="rounded-xl border border-breached-border bg-breached-bg px-3.5 py-2.5 text-body-sm text-breached-ink flex items-start gap-2"
           >
-            <span className="px-2 py-0.5 rounded bg-surface-elevated border border-line text-brand-ink font-label text-[11px] shadow-sm">
-              Scrolling to top...
-            </span>
+            <span className="material-symbols-outlined text-body-lg shrink-0 mt-0.5">error</span>
+            <span>{validationError}</span>
           </div>
         )}
 
-        <div
-          ref={listRef}
-          className={`space-y-2.5 lg:max-h-[58vh] lg:overflow-y-auto lg:pr-1 ${
-            draggedIndex !== null ? 'select-none max-sm:touch-none' : ''
-          }`}
-        >
-          {draftStages.map((stage, idx) => {
-            const isDragging = draggedIndex === idx;
-            const isJustDropped = justDroppedKey === stage.key;
-            const assignedProjects = projectCountByStage[stage.originalId] || 0;
-            const archiveDisabled = draftStages.length <= 1 || assignedProjects > 0;
+        <div className="relative">
+          {draggedIndex !== null && autoScrollDir === 'up' && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute top-0 left-0 right-1 z-20 h-7 rounded-t-lg bg-gradient-to-b from-brand/25 to-transparent flex items-start justify-center pt-1"
+            >
+              <span className="px-2 py-0.5 rounded bg-surface-elevated border border-line text-brand-ink font-label text-[11px] shadow-sm">
+                Scrolling to top...
+              </span>
+            </div>
+          )}
 
-            return (
-              <React.Fragment key={stage.key}>
-                {showDropLineBefore(idx) && (
+          <div
+            ref={listRef}
+            className={`space-y-2.5 lg:max-h-[58vh] lg:overflow-y-auto lg:pr-1 ${
+              draggedIndex !== null ? 'select-none max-sm:touch-none' : ''
+            }`}
+          >
+            {draftStages.map((stage, idx) => {
+              const isDragging = draggedIndex === idx;
+              const isJustDropped = justDroppedKey === stage.key;
+              const assignedProjects =
+                latestCountById.get(String(stage.stageId)) ?? stage.projectCount ?? 0;
+              const archiveDisabled = draftStages.length <= 1 || isSaving;
+
+              return (
+                <React.Fragment key={stage.key}>
+                  {showDropLineBefore(idx) && (
+                    <div
+                      aria-hidden="true"
+                      className="h-1.5 rounded-full bg-brand shadow-sm transition-all duration-150 stage-drop-line-mobile"
+                    />
+                  )}
+
                   <div
-                    aria-hidden="true"
-                    className="h-1.5 rounded-full bg-brand shadow-sm transition-all duration-150 stage-drop-line-mobile"
-                  />
-                )}
+                    ref={(el) => {
+                      cardRefs.current[stage.key] = el;
+                    }}
+                    onPointerDown={(e) => handleCardPointerDown(idx, e)}
+                    className={`rounded-xl border p-3 transition-all duration-150 flex flex-col sm:flex-row sm:items-start gap-3 ${
+                      isDragging
+                        ? 'border-brand ring-2 ring-brand/40 shadow-lg scale-[1.01] bg-brand-tint/40 opacity-65 cursor-grabbing stage-card-lifted-mobile'
+                        : draggedIndex !== null && targetIndex === idx
+                          ? 'border-brand bg-brand-tint/25 ring-1 ring-brand/50'
+                          : `border-line bg-surface hover:border-line-strong sm:cursor-grab${
+                              isJustDropped ? ' stage-card-landed-mobile' : ''
+                            }`
+                    }`}
+                  >
+                    <div className="flex flex-wrap sm:flex-nowrap items-center justify-between sm:justify-start gap-2 shrink-0 sm:pt-1">
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          data-drag-handle="true"
+                          disabled={isSaving}
+                          onPointerDown={(e) => handleStartPointerDrag(idx, e)}
+                          aria-label={`Drag to reorder Stage ${idx + 1}: ${stage.title}`}
+                          title="Drag to reorder"
+                          className="touch-none min-h-[40px] min-w-[36px] lg:min-h-[34px] lg:min-w-[30px] flex items-center justify-center rounded-lg border border-transparent hover:border-line hover:bg-surface-subtle text-ink-muted hover:text-ink cursor-grab active:cursor-grabbing transition-colors disabled:opacity-35"
+                        >
+                          <GripVertical className="w-4 h-4" />
+                        </button>
 
-                <div
-                  ref={(el) => {
-                    cardRefs.current[stage.key] = el;
-                  }}
-                  onPointerDown={(e) => handleCardPointerDown(idx, e)}
-                  className={`rounded-xl border p-3 transition-all duration-150 flex flex-col sm:flex-row sm:items-start gap-3 ${
-                    isDragging
-                      ? 'border-brand ring-2 ring-brand/40 shadow-lg scale-[1.01] bg-brand-tint/40 opacity-65 cursor-grabbing stage-card-lifted-mobile'
-                      : draggedIndex !== null && targetIndex === idx
-                        ? 'border-brand bg-brand-tint/25 ring-1 ring-brand/50'
-                        : `border-line bg-surface hover:border-line-strong sm:cursor-grab${
-                            isJustDropped ? ' stage-card-landed-mobile' : ''
-                          }`
-                  }`}
-                >
-                  <div className="flex flex-wrap sm:flex-nowrap items-center justify-between sm:justify-start gap-2 shrink-0 sm:pt-1">
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        data-drag-handle="true"
-                        onPointerDown={(e) => handleStartPointerDrag(idx, e)}
-                        aria-label={`Drag to reorder Stage ${idx + 1}: ${stage.title}`}
-                        title="Drag to reorder"
-                        className="touch-none min-h-[40px] min-w-[36px] lg:min-h-[34px] lg:min-w-[30px] flex items-center justify-center rounded-lg border border-transparent hover:border-line hover:bg-surface-subtle text-ink-muted hover:text-ink cursor-grab active:cursor-grabbing transition-colors"
-                      >
-                        <GripVertical className="w-4 h-4" />
-                      </button>
+                        <span className="inline-flex items-center px-2.5 py-1 rounded-md bg-nav-active-bg text-nav-active-ink border border-brand/30 font-label text-label-sm tabular-nums whitespace-nowrap">
+                          Stage {idx + 1}
+                        </span>
+                      </div>
 
-                      <span className="inline-flex items-center px-2.5 py-1 rounded-md bg-nav-active-bg text-nav-active-ink border border-brand/30 font-label text-label-sm tabular-nums whitespace-nowrap">
-                        Stage {idx + 1}
-                      </span>
+                      <div className="flex sm:hidden flex-wrap items-center justify-end gap-1 ml-auto">
+                        <select
+                          aria-label={`Jump Stage ${idx + 1} to position`}
+                          disabled={isSaving}
+                          value={idx}
+                          onChange={(e) => moveItem(idx, Number(e.target.value))}
+                          className="min-h-[40px] px-1.5 rounded-lg border border-line bg-surface text-[14px] font-label text-ink tabular-nums disabled:opacity-45"
+                        >
+                          {draftStages.map((_, posIdx) => (
+                            <option key={posIdx} value={posIdx}>
+                              #{posIdx + 1}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => moveItem(idx, 0)}
+                          disabled={idx === 0 || isSaving}
+                          aria-label={`Move Stage ${idx + 1} to top`}
+                          className="min-h-[40px] min-w-[36px] flex items-center justify-center rounded-lg border border-line bg-surface text-brand-ink disabled:opacity-35"
+                        >
+                          <ArrowUpToLine className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => moveItem(idx, idx - 1)}
+                          disabled={idx === 0 || isSaving}
+                          aria-label={`Move Stage ${idx + 1} up`}
+                          className="min-h-[40px] min-w-[36px] flex items-center justify-center rounded-lg border border-line bg-surface text-ink disabled:opacity-35"
+                        >
+                          <ArrowUp className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => moveItem(idx, idx + 1)}
+                          disabled={idx === draftStages.length - 1 || isSaving}
+                          aria-label={`Move Stage ${idx + 1} down`}
+                          className="min-h-[40px] min-w-[36px] flex items-center justify-center rounded-lg border border-line bg-surface text-ink disabled:opacity-35"
+                        >
+                          <ArrowDown className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRequestArchiveRow(stage)}
+                          disabled={archiveDisabled}
+                          aria-label={`Archive Stage ${idx + 1}`}
+                          className="min-h-[40px] min-w-[36px] flex items-center justify-center rounded-lg border border-line bg-surface text-ink-muted disabled:opacity-35"
+                        >
+                          <Archive className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
 
-                    <div className="flex sm:hidden flex-wrap items-center justify-end gap-1 ml-auto">
+                    <div className="flex-1 min-w-0 space-y-2">
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          required
+                          disabled={isSaving}
+                          value={stage.title}
+                          onChange={(e) => updateRowField(stage.key, 'title', e.target.value)}
+                          aria-label={`Stage ${idx + 1} title`}
+                          className="w-full min-h-[44px] lg:min-h-[38px] px-3 py-1.5 rounded-lg border border-line bg-surface text-[16px] lg:text-body-md font-label text-ink focus:border-brand focus:outline-none disabled:opacity-60"
+                        />
+                        {assignedProjects > 0 && (
+                          <span className="hidden md:inline-flex px-2 py-0.5 rounded-md bg-surface-subtle border border-line text-ink-muted font-label text-[11px] tabular-nums shrink-0">
+                            {assignedProjects} {assignedProjects === 1 ? 'project' : 'projects'}
+                          </span>
+                        )}
+                      </div>
+
+                      <textarea
+                        rows={2}
+                        required
+                        disabled={isSaving}
+                        value={stage.description}
+                        onChange={(e) => updateRowField(stage.key, 'description', e.target.value)}
+                        aria-label={`Stage ${idx + 1} description`}
+                        className="w-full min-h-[58px] lg:min-h-[50px] px-3 py-1.5 rounded-lg border border-line bg-surface-subtle/50 text-[15px] lg:text-body-sm text-ink focus:bg-surface focus:border-brand focus:outline-none resize-y disabled:opacity-60"
+                      />
+
+                      <div className="grid grid-cols-3 gap-2">
+                        <label className="block">
+                          <span className="font-label text-[11px] text-ink-muted">SLA Days</span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={90}
+                            step={1}
+                            required
+                            disabled={isSaving}
+                            value={stage.slaInput}
+                            onChange={(e) =>
+                              updateRowField(stage.key, 'slaInput', e.target.value)
+                            }
+                            className="mt-0.5 w-full px-2.5 py-1 rounded-lg border border-line bg-surface text-body-sm text-ink tabular-nums focus:border-brand focus:outline-none disabled:opacity-60"
+                          />
+                        </label>
+                        <label className="block">
+                          <span className="font-label text-[11px] text-ink-muted">Owner</span>
+                          <select
+                            disabled={isSaving}
+                            value={stage.defaultOwner}
+                            onChange={(e) =>
+                              updateRowField(
+                                stage.key,
+                                'defaultOwner',
+                                e.target.value as StageOwner,
+                              )
+                            }
+                            className="mt-0.5 w-full px-2 py-1 rounded-lg border border-line bg-surface text-body-sm text-ink focus:border-brand focus:outline-none disabled:opacity-60"
+                          >
+                            {STAGE_OWNERS.map((o) => (
+                              <option key={o} value={o}>
+                                {o}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="block">
+                          <span className="font-label text-[11px] text-ink-muted">Gate</span>
+                          <select
+                            disabled={isSaving}
+                            value={stage.gate}
+                            onChange={(e) =>
+                              updateRowField(stage.key, 'gate', e.target.value as GateApprover)
+                            }
+                            className="mt-0.5 w-full px-2 py-1 rounded-lg border border-line bg-surface text-body-sm text-ink focus:border-brand focus:outline-none disabled:opacity-60"
+                          >
+                            {GATE_APPROVERS.map((g) => (
+                              <option key={g} value={g}>
+                                {g}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
+                    </div>
+
+                    <div className="hidden sm:flex items-center gap-1 shrink-0 pt-0.5">
                       <select
-                        aria-label={`Jump Stage ${idx + 1} to position`}
+                        aria-label={`Set position for Stage ${idx + 1}`}
+                        disabled={isSaving}
                         value={idx}
                         onChange={(e) => moveItem(idx, Number(e.target.value))}
-                        className="min-h-[40px] px-1.5 rounded-lg border border-line bg-surface text-[14px] font-label text-ink tabular-nums"
+                        className="h-8 px-1.5 rounded-lg border border-line bg-surface hover:border-line-strong font-label text-label-sm text-ink tabular-nums focus:border-brand focus:outline-none disabled:opacity-45"
                       >
                         {draftStages.map((_, posIdx) => (
                           <option key={posIdx} value={posIdx}>
@@ -1930,314 +2208,192 @@ export function EditStageModal({
                       <button
                         type="button"
                         onClick={() => moveItem(idx, 0)}
-                        disabled={idx === 0}
+                        disabled={idx === 0 || isSaving}
                         aria-label={`Move Stage ${idx + 1} to top`}
-                        className="min-h-[40px] min-w-[36px] flex items-center justify-center rounded-lg border border-line bg-surface text-brand-ink disabled:opacity-35"
+                        title="Move to top"
+                        className="w-8 h-8 flex items-center justify-center rounded-lg border border-line bg-surface hover:bg-brand-tint/40 text-brand-ink disabled:opacity-35 transition-colors"
                       >
                         <ArrowUpToLine className="w-4 h-4" />
                       </button>
                       <button
                         type="button"
                         onClick={() => moveItem(idx, idx - 1)}
-                        disabled={idx === 0}
+                        disabled={idx === 0 || isSaving}
                         aria-label={`Move Stage ${idx + 1} up`}
-                        className="min-h-[40px] min-w-[36px] flex items-center justify-center rounded-lg border border-line bg-surface text-ink disabled:opacity-35"
+                        title="Move up"
+                        className="w-8 h-8 flex items-center justify-center rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink disabled:opacity-35 transition-colors"
                       >
                         <ArrowUp className="w-4 h-4" />
                       </button>
                       <button
                         type="button"
                         onClick={() => moveItem(idx, idx + 1)}
-                        disabled={idx === draftStages.length - 1}
+                        disabled={idx === draftStages.length - 1 || isSaving}
                         aria-label={`Move Stage ${idx + 1} down`}
-                        className="min-h-[40px] min-w-[36px] flex items-center justify-center rounded-lg border border-line bg-surface text-ink disabled:opacity-35"
+                        title="Move down"
+                        className="w-8 h-8 flex items-center justify-center rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink disabled:opacity-35 transition-colors"
                       >
                         <ArrowDown className="w-4 h-4" />
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleArchiveRow(stage.key)}
+                        onClick={() => handleRequestArchiveRow(stage)}
                         disabled={archiveDisabled}
                         aria-label={`Archive Stage ${idx + 1}`}
-                        className="min-h-[40px] min-w-[36px] flex items-center justify-center rounded-lg border border-line bg-surface text-ink-muted disabled:opacity-35"
+                        title={
+                          draftStages.length <= 1
+                            ? 'At least one stage must remain active'
+                            : 'Archive stage on save'
+                        }
+                        className="w-8 h-8 flex items-center justify-center rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink-muted disabled:opacity-35 transition-colors"
                       >
                         <Archive className="w-4 h-4" />
                       </button>
                     </div>
                   </div>
 
-                  <div className="flex-1 min-w-0 space-y-2">
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="text"
-                        required
-                        value={stage.title}
-                        onChange={(e) => updateRowField(stage.key, 'title', e.target.value)}
-                        aria-label={`Stage ${idx + 1} title`}
-                        className="w-full min-h-[44px] lg:min-h-[38px] px-3 py-1.5 rounded-lg border border-line bg-surface text-[16px] lg:text-body-md font-label text-ink focus:border-brand focus:outline-none"
-                      />
-                      {assignedProjects > 0 && (
-                        <span className="hidden md:inline-flex px-2 py-0.5 rounded-md bg-surface-subtle border border-line text-ink-muted font-label text-[11px] tabular-nums shrink-0">
-                          {assignedProjects} {assignedProjects === 1 ? 'project' : 'projects'}
-                        </span>
-                      )}
-                    </div>
-
-                    <textarea
-                      rows={2}
-                      required
-                      value={stage.description}
-                      onChange={(e) => updateRowField(stage.key, 'description', e.target.value)}
-                      aria-label={`Stage ${idx + 1} description`}
-                      className="w-full min-h-[58px] lg:min-h-[50px] px-3 py-1.5 rounded-lg border border-line bg-surface-subtle/50 text-[15px] lg:text-body-sm text-ink focus:bg-surface focus:border-brand focus:outline-none resize-y"
+                  {showDropLineAfter(idx) && (
+                    <div
+                      aria-hidden="true"
+                      className="h-1.5 rounded-full bg-brand shadow-sm transition-all duration-150 stage-drop-line-mobile"
                     />
+                  )}
+                </React.Fragment>
+              );
+            })}
+          </div>
 
-                    <div className="grid grid-cols-3 gap-2">
-                      <label className="block">
-                        <span className="font-label text-[11px] text-ink-muted">
-                          SLA Days
-                        </span>
-                        <input
-                          type="number"
-                          min={1}
-                          max={90}
-                          value={stage.slaWorkingDays}
-                          onChange={(e) =>
-                            updateRowField(
-                              stage.key,
-                              'slaWorkingDays',
-                              Math.max(1, Number(e.target.value) || 1),
-                            )
-                          }
-                          className="mt-0.5 w-full px-2.5 py-1 rounded-lg border border-line bg-surface text-body-sm text-ink tabular-nums focus:border-brand focus:outline-none"
-                        />
-                      </label>
-                      <label className="block">
-                        <span className="font-label text-[11px] text-ink-muted">
-                          Owner
-                        </span>
-                        <select
-                          value={stage.defaultOwner}
-                          onChange={(e) =>
-                            updateRowField(
-                              stage.key,
-                              'defaultOwner',
-                              e.target.value as StageOwner,
-                            )
-                          }
-                          className="mt-0.5 w-full px-2 py-1 rounded-lg border border-line bg-surface text-body-sm text-ink focus:border-brand focus:outline-none"
-                        >
-                          {STAGE_OWNERS.map((o) => (
-                            <option key={o} value={o}>
-                              {o}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      <label className="block">
-                        <span className="font-label text-[11px] text-ink-muted">
-                          Gate
-                        </span>
-                        <select
-                          value={stage.gate}
-                          onChange={(e) =>
-                            updateRowField(stage.key, 'gate', e.target.value as GateApprover)
-                          }
-                          className="mt-0.5 w-full px-2 py-1 rounded-lg border border-line bg-surface text-body-sm text-ink focus:border-brand focus:outline-none"
-                        >
-                          {GATE_APPROVERS.map((g) => (
-                            <option key={g} value={g}>
-                              {g}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    </div>
-                  </div>
-
-                  <div className="hidden sm:flex items-center gap-1 shrink-0 pt-0.5">
-                    <select
-                      aria-label={`Set position for Stage ${idx + 1}`}
-                      value={idx}
-                      onChange={(e) => moveItem(idx, Number(e.target.value))}
-                      className="h-8 px-1.5 rounded-lg border border-line bg-surface hover:border-line-strong font-label text-label-sm text-ink tabular-nums focus:border-brand focus:outline-none"
-                    >
-                      {draftStages.map((_, posIdx) => (
-                        <option key={posIdx} value={posIdx}>
-                          #{posIdx + 1}
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      type="button"
-                      onClick={() => moveItem(idx, 0)}
-                      disabled={idx === 0}
-                      aria-label={`Move Stage ${idx + 1} to top`}
-                      title="Move to top"
-                      className="w-8 h-8 flex items-center justify-center rounded-lg border border-line bg-surface hover:bg-brand-tint/40 text-brand-ink disabled:opacity-35 transition-colors"
-                    >
-                      <ArrowUpToLine className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => moveItem(idx, idx - 1)}
-                      disabled={idx === 0}
-                      aria-label={`Move Stage ${idx + 1} up`}
-                      title="Move up"
-                      className="w-8 h-8 flex items-center justify-center rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink disabled:opacity-35 transition-colors"
-                    >
-                      <ArrowUp className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => moveItem(idx, idx + 1)}
-                      disabled={idx === draftStages.length - 1}
-                      aria-label={`Move Stage ${idx + 1} down`}
-                      title="Move down"
-                      className="w-8 h-8 flex items-center justify-center rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink disabled:opacity-35 transition-colors"
-                    >
-                      <ArrowDown className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleArchiveRow(stage.key)}
-                      disabled={archiveDisabled}
-                      aria-label={`Archive Stage ${idx + 1}`}
-                      title={
-                        assignedProjects > 0
-                          ? `Cannot archive: ${assignedProjects} active ${assignedProjects === 1 ? 'project' : 'projects'} here`
-                          : 'Archive stage'
-                      }
-                      className="w-8 h-8 flex items-center justify-center rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink-muted disabled:opacity-35 transition-colors"
-                    >
-                      <Archive className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-
-                {showDropLineAfter(idx) && (
-                  <div
-                    aria-hidden="true"
-                    className="h-1.5 rounded-full bg-brand shadow-sm transition-all duration-150 stage-drop-line-mobile"
-                  />
-                )}
-              </React.Fragment>
-            );
-          })}
+          {draggedIndex !== null && autoScrollDir === 'down' && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute bottom-0 left-0 right-1 z-20 h-7 rounded-b-lg bg-gradient-to-t from-brand/25 to-transparent flex items-end justify-center pb-1"
+            >
+              <span className="px-2 py-0.5 rounded bg-surface-elevated border border-line text-brand-ink font-label text-[11px] shadow-sm">
+                Scrolling down...
+              </span>
+            </div>
+          )}
         </div>
 
-        {draggedIndex !== null && autoScrollDir === 'down' && (
+        {draggedStage && dragPointer && (
+          <>
+            <div
+              aria-hidden="true"
+              style={{
+                left:
+                  typeof window !== 'undefined'
+                    ? Math.max(
+                        Math.min(140, window.innerWidth / 2),
+                        Math.min(
+                          window.innerWidth - Math.min(140, window.innerWidth / 2),
+                          dragPointer.x,
+                        ),
+                      )
+                    : dragPointer.x,
+                top: Math.max(48, dragPointer.y - 34),
+                transform: 'translate(-50%, -100%)',
+              }}
+              className="sm:hidden pointer-events-none fixed z-[70] inline-flex items-center gap-1.5 max-w-[calc(100vw-24px)] px-3 py-1.5 rounded-lg bg-surface-elevated text-ink border border-brand shadow-xl stage-drag-pill-mobile"
+            >
+              <GripVertical className="w-3.5 h-3.5 text-brand-ink shrink-0" />
+              <span className="inline-flex items-center min-w-0 font-label text-label-sm">
+                <span className="max-w-[116px] truncate">
+                  {draggedStage.title.trim() || 'Untitled stage'}
+                </span>
+                <span className="shrink-0">:</span>
+              </span>
+              <span className="font-label text-label-sm text-brand-ink tabular-nums whitespace-nowrap shrink-0">
+                {targetIndex !== null && targetIndex !== draggedIndex
+                  ? `Stage ${draggedIndex! + 1} → Stage ${targetIndex + 1}`
+                  : `Stage ${draggedIndex! + 1}`}
+              </span>
+            </div>
+
+            <div
+              aria-hidden="true"
+              style={{ left: dragPointer.x + 14, top: dragPointer.y - 18 }}
+              className="pointer-events-none fixed z-[70] hidden sm:inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-surface-elevated text-ink border border-brand shadow-xl"
+            >
+              <GripVertical className="w-3.5 h-3.5 text-brand-ink" />
+              <span className="font-label text-label-sm text-brand-ink tabular-nums">
+                {targetIndex !== null && targetIndex !== draggedIndex
+                  ? `Stage ${draggedIndex! + 1} → Stage ${targetIndex + 1}`
+                  : `Stage ${draggedIndex! + 1}`}
+              </span>
+              <span className="font-label text-label-sm max-w-[200px] truncate">
+                {draggedStage.title || 'Untitled stage'}
+              </span>
+            </div>
+          </>
+        )}
+
+        {showUnsavedWarning && (
           <div
-            aria-hidden="true"
-            className="pointer-events-none absolute bottom-0 left-0 right-1 z-20 h-7 rounded-b-lg bg-gradient-to-t from-brand/25 to-transparent flex items-end justify-center pb-1"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="unsavedStagesTitle"
+            aria-describedby="unsavedStagesText"
+            className="fixed inset-0 z-[60] !m-0 bg-backdrop backdrop-blur-sm flex items-center justify-center p-4"
           >
-            <span className="px-2 py-0.5 rounded bg-surface-elevated border border-line text-brand-ink font-label text-[11px] shadow-sm">
-              Scrolling down...
-            </span>
+            <div className="pm-modal-surface rounded-xl w-full max-w-md p-5 sm:p-6 space-y-5">
+              <div className="flex items-start gap-3.5">
+                <div className="w-10 h-10 rounded-lg bg-risk-bg border border-risk-border text-risk-ink flex items-center justify-center shrink-0">
+                  <span className="material-symbols-outlined text-headline-md">warning</span>
+                </div>
+                <div className="space-y-1 min-w-0">
+                  <h2 id="unsavedStagesTitle" className="font-headline text-headline-md text-ink">
+                    You haven’t saved your changes
+                  </h2>
+                  <p id="unsavedStagesText" className="font-body text-body-md text-ink-muted">
+                    Save your stage edits before closing, or discard the draft.
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="min-h-[44px] px-4 py-2 rounded-lg border border-line bg-surface hover:bg-breached-bg text-breached-ink font-label text-label-md transition-colors"
+                >
+                  Discard changes
+                </button>
+                <button
+                  type="button"
+                  autoFocus
+                  onClick={() => setShowUnsavedWarning(false)}
+                  className="min-h-[44px] px-4 py-2 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-label-md transition-colors"
+                >
+                  Keep editing
+                </button>
+                {canManageStages && (
+                  <button
+                    type="button"
+                    disabled={isSaving}
+                    onClick={() => void saveChanges()}
+                    className="min-h-[44px] px-4 py-2 rounded-lg bg-brand hover:bg-brand-hover text-brand-on font-label text-label-md font-semibold transition-colors disabled:opacity-50"
+                  >
+                    Save changes
+                  </button>
+                )}
+              </div>
+            </div>
           </div>
         )}
-      </div>
+      </BottomSheet>
 
-      {draggedStage && dragPointer && (
-        <>
-          <div
-            aria-hidden="true"
-            style={{
-              left:
-                typeof window !== 'undefined'
-                  ? Math.max(
-                      Math.min(140, window.innerWidth / 2),
-                      Math.min(
-                        window.innerWidth - Math.min(140, window.innerWidth / 2),
-                        dragPointer.x,
-                      ),
-                    )
-                  : dragPointer.x,
-              top: Math.max(48, dragPointer.y - 34),
-              transform: 'translate(-50%, -100%)',
-            }}
-            className="sm:hidden pointer-events-none fixed z-[70] inline-flex items-center gap-1.5 max-w-[calc(100vw-24px)] px-3 py-1.5 rounded-lg bg-surface-elevated text-ink border border-brand shadow-xl stage-drag-pill-mobile"
-          >
-            <GripVertical className="w-3.5 h-3.5 text-brand-ink shrink-0" />
-            <span className="inline-flex items-center min-w-0 font-label text-label-sm">
-              <span className="max-w-[116px] truncate">
-                {draggedStage.title.trim() || 'Untitled stage'}
-              </span>
-              <span className="shrink-0">:</span>
-            </span>
-            <span className="font-label text-label-sm text-brand-ink tabular-nums whitespace-nowrap shrink-0">
-              {targetIndex !== null && targetIndex !== draggedIndex
-                ? `Stage ${draggedIndex! + 1} → Stage ${targetIndex + 1}`
-                : `Stage ${draggedIndex! + 1}`}
-            </span>
-          </div>
-
-          <div
-            aria-hidden="true"
-            style={{ left: dragPointer.x + 14, top: dragPointer.y - 18 }}
-            className="pointer-events-none fixed z-[70] hidden sm:inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-surface-elevated text-ink border border-brand shadow-xl"
-          >
-            <GripVertical className="w-3.5 h-3.5 text-brand-ink" />
-            <span className="font-label text-label-sm text-brand-ink tabular-nums">
-              {targetIndex !== null && targetIndex !== draggedIndex
-                ? `Stage ${draggedIndex! + 1} → Stage ${targetIndex + 1}`
-                : `Stage ${draggedIndex! + 1}`}
-            </span>
-            <span className="font-label text-label-sm max-w-[200px] truncate">
-              {draggedStage.title || 'Untitled stage'}
-            </span>
-          </div>
-        </>
-      )}
-      {showUnsavedWarning && (
-        <div
-          role="alertdialog"
-          aria-modal="true"
-          aria-labelledby="unsavedStagesTitle"
-          aria-describedby="unsavedStagesText"
-          className="fixed inset-0 z-[60] !m-0 bg-backdrop backdrop-blur-sm flex items-center justify-center p-4"
-        >
-          <div className="pm-modal-surface rounded-xl w-full max-w-md p-5 sm:p-6 space-y-5">
-            <div className="flex items-start gap-3.5">
-              <div className="w-10 h-10 rounded-lg bg-risk-bg border border-risk-border text-risk-ink flex items-center justify-center shrink-0">
-                <span className="material-symbols-outlined text-headline-md">warning</span>
-              </div>
-              <div className="space-y-1 min-w-0">
-                <h2 id="unsavedStagesTitle" className="font-headline text-headline-md text-ink">
-                  You haven’t saved your changes
-                </h2>
-                <p id="unsavedStagesText" className="font-body text-body-md text-ink-muted">
-                  Save your stage edits before closing, or they will be lost.
-                </p>
-              </div>
-            </div>
-            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
-              <button
-                type="button"
-                onClick={onClose}
-                className="min-h-[44px] px-4 py-2 rounded-lg border border-line bg-surface hover:bg-breached-bg text-breached-ink font-label text-label-md transition-colors"
-              >
-                Discard changes
-              </button>
-              <button
-                type="button"
-                autoFocus
-                onClick={() => setShowUnsavedWarning(false)}
-                className="min-h-[44px] px-4 py-2 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-label-md transition-colors"
-              >
-                Keep editing
-              </button>
-              <button
-                type="button"
-                onClick={saveChanges}
-                className="min-h-[44px] px-4 py-2 rounded-lg bg-brand hover:bg-brand-hover text-brand-on font-label text-label-md font-semibold transition-colors"
-              >
-                Save changes
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-    </BottomSheet>
+      <ConfirmDialogModal
+        isOpen={Boolean(pendingArchiveTarget)}
+        title={`Archive "${pendingArchiveTarget?.title || 'Stage'}"?`}
+        message={
+          pendingArchiveTarget?.projectCount && pendingArchiveTarget.projectCount > 0
+            ? `This stage currently shows ${pendingArchiveTarget.projectCount} active ${pendingArchiveTarget.projectCount === 1 ? 'project' : 'projects'}. Removing it leaves it out of the active stage list so the backend archives it on Save (or blocks it if projects are still assigned).`
+            : 'Removing this stage from the draft leaves it out of the active workflow so the backend archives it when you click Save Changes.'
+        }
+        confirmLabel="Remove Stage"
+        cancelLabel="Keep Stage"
+        onConfirm={handleConfirmArchiveRow}
+        onCancel={() => setPendingArchiveTarget(null)}
+      />
+    </>
   );
 }

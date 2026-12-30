@@ -101,6 +101,7 @@ interface ProjectsViewProps {
   onOpenDocumentsTab: () => void;
   isLoading?: boolean;
   canExecuteAdminActions?: boolean;
+  stagesRefreshSignal?: number;
 }
 
 export function ProjectsView({
@@ -138,6 +139,7 @@ export function ProjectsView({
   onOpenDocumentsTab,
   isLoading = false,
   canExecuteAdminActions = session.role === 'Admin',
+  stagesRefreshSignal = 0,
 }: ProjectsViewProps) {
   const canAdminAct = session.role === 'Admin' && canExecuteAdminActions;
   const [showArchived, setShowArchived] = useState(false);
@@ -190,7 +192,7 @@ export function ProjectsView({
       active = false;
       controller.abort();
     };
-  }, [resetSignal, stagesRefreshToken]);
+  }, [resetSignal, stagesRefreshToken, stagesRefreshSignal]);
 
   useEffect(() => {
     if (!resetSignal) return;

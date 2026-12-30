@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { ConfirmDialogModal, ErrorDialogModal } from './components/DialogModals';
 import { DocumentsView } from './components/DocumentsView';
@@ -16,15 +16,25 @@ import {
 import {
   AddStageModal,
   EditStageModal,
-  OrderedStageDraft,
   ProjectMemberModal,
   ProjectModal,
+  StageMutationResult,
 } from './components/ProjectModals';
 import { ProjectsView } from './components/ProjectsView';
 import { ScrollToTopButton } from './components/ScrollToTopButton';
 import { AppHeader } from './components/AppHeader';
 import { WorkflowSettingsView } from './components/WorkflowSettingsView';
 import { ROLE_PRESETS, STAGES } from './data/seedData';
+import {
+  AdminStagesApiError,
+  createAdminStage,
+  fetchAdminStages,
+  isAbortError as isAdminStagesAbortError,
+  saveAdminStages,
+  type AdminWorkflowStage,
+  type CreateAdminStageInput,
+  type SaveAdminStageItemInput,
+} from './services/adminStagesService';
 import { dataService } from './services/dataService';
 import { useAuth } from '../shared/auth/AuthContext';
 import {
@@ -74,11 +84,9 @@ import {
 import {
   ALLOWED_EMAIL_DOMAINS,
   areAllSubstagesApproved,
-  buildAllSubstagesMap,
   canApproveStageGate,
   getActiveProjectCountsByEmail,
   getProjectSlaMetrics,
-  getTodayISO,
 } from './utils/workflow';
 
 interface ConfirmDialogState {
@@ -222,10 +230,62 @@ function AdminConsoleWorkspace({ theme, onToggleTheme }: AdminConsoleWorkspacePr
   const toastStartedAtRef = useRef(0);
   const toastPausedRef = useRef(false);
 
+  const [adminStages, setAdminStages] = useState<AdminWorkflowStage[]>([]);
+  const [adminStagesLoading, setAdminStagesLoading] = useState(true);
+  const [adminStagesError, setAdminStagesError] = useState<string | null>(null);
+  const [adminStagesRouteNotFound, setAdminStagesRouteNotFound] = useState(false);
+  const [projectStagesRefreshKey, setProjectStagesRefreshKey] = useState(0);
+  const adminStagesAbortRef = useRef<AbortController | null>(null);
+
+  const canManageAdminStages = canActAsAdmin && session.role === 'Admin';
   const activeStages = appState.stages?.length ? appState.stages : STAGES;
   const allowedDomains = appState.settings.allowedDomains?.length
     ? appState.settings.allowedDomains
     : [...ALLOWED_EMAIL_DOMAINS];
+
+  const loadAdminStages = useCallback(async (): Promise<{
+    stages: AdminWorkflowStage[] | null;
+    error?: string;
+    isRouteNotFound?: boolean;
+  }> => {
+    adminStagesAbortRef.current?.abort();
+    const controller = new AbortController();
+    adminStagesAbortRef.current = controller;
+
+    setAdminStagesLoading(true);
+    setAdminStagesError(null);
+    setAdminStagesRouteNotFound(false);
+
+    try {
+      const stagesList = await fetchAdminStages({ signal: controller.signal });
+      if (adminStagesAbortRef.current !== controller) {
+        return { stages: null };
+      }
+      setAdminStages(stagesList);
+      return { stages: stagesList };
+    } catch (err) {
+      if (adminStagesAbortRef.current !== controller || isAdminStagesAbortError(err)) {
+        return { stages: null };
+      }
+      const message =
+        err instanceof Error && err.message ? err.message : 'Unable to load workflow stages.';
+      const isRouteNotFound = err instanceof AdminStagesApiError && err.isRouteNotFound;
+      setAdminStagesError(message);
+      setAdminStagesRouteNotFound(isRouteNotFound);
+      return { stages: null, error: message, isRouteNotFound };
+    } finally {
+      if (adminStagesAbortRef.current === controller) {
+        setAdminStagesLoading(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadAdminStages();
+    return () => {
+      adminStagesAbortRef.current?.abort();
+    };
+  }, [loadAdminStages]);
 
   useEffect(() => {
     let active = true;
@@ -651,117 +711,157 @@ function AdminConsoleWorkspace({ theme, onToggleTheme }: AdminConsoleWorkspacePr
     showToast(`Admin override logged: moved to ${targetStage}`, { tone: 'warning' });
   };
 
-  // Stage config handlers
-  const handleAddStage = (payload: {
-    name: string;
-    description: string;
-    positionIndex: number;
-    slaWorkingDays: number;
-    defaultOwner: StageOwner;
-    gate: GateApprover;
-    substageTemplates: string[];
-  }): boolean => {
-    if (!assertCanExecuteAdminAction()) return false;
-    const duplicate = activeStages.find(
-      (s) => s.id.toLowerCase() === payload.name.toLowerCase(),
-    );
-    if (duplicate) {
+  // Stage config handlers (backed strictly by /api/auth/admin/stages)
+  const handleOpenAddStage = () => {
+    if (!assertCanExecuteAdminAction()) return;
+    if (adminStagesRouteNotFound) {
       setErrorDialog({
-        title: 'Stage Already Exists',
-        message: `A project stage named "${duplicate.id}" already exists.`,
+        title: 'Workflow Stage API Route Not Found (404)',
+        message:
+          adminStagesError ||
+          'Endpoint /api/auth/admin/stages returned 404 (route not found). Stage requests are stopped until the route is available.',
       });
-      return false;
+      return;
     }
-
-    const nextStages = [...activeStages];
-    const clamped = Math.max(0, Math.min(payload.positionIndex, nextStages.length));
-    const newStage: StageDefinition = {
-      id: payload.name,
-      description: payload.description,
-      slaWorkingDays: payload.slaWorkingDays,
-      defaultOwner: payload.defaultOwner,
-      gate: payload.gate,
-      substageTemplates: payload.substageTemplates,
-      isCustom: true,
-    };
-    nextStages.splice(clamped, 0, newStage);
-
-    const today = getTodayISO();
-    const nextProjects = appState.projects.map((p) => ({
-      ...p,
-      substagesByStage: p.substagesByStage[newStage.id]
-        ? p.substagesByStage
-        : {
-            ...p.substagesByStage,
-            [newStage.id]: buildAllSubstagesMap([newStage], newStage.id, p.members, today)[
-              newStage.id
-            ],
-          },
-    }));
-
-    commitState({ ...appState, stages: nextStages, projects: nextProjects });
-    showToast(`Added Stage ${clamped + 1}: "${payload.name}"`);
-    return true;
+    if (adminStagesLoading) {
+      showToast('Loading workflow stages from the server...', { tone: 'info' });
+      return;
+    }
+    if (adminStagesError) {
+      setErrorDialog({
+        title: 'Workflow Stages Unavailable',
+        message: adminStagesError,
+      });
+      return;
+    }
+    setAddStageModalOpen(true);
   };
 
-  const handleSaveStagesBatch = (orderedStages: OrderedStageDraft[]): boolean => {
-    if (!assertCanExecuteAdminAction()) return false;
-    if (orderedStages.length === 0) return false;
-    const seen = new Set<string>();
-    for (const s of orderedStages) {
-      const lower = s.title.trim().toLowerCase();
-      if (!s.title.trim() || !s.description.trim()) return false;
-      if (seen.has(lower)) {
-        setErrorDialog({
-          title: 'Duplicate Stage Name',
-          message: `"${s.title}" appears more than once.`,
-        });
-        return false;
-      }
-      seen.add(lower);
+  const handleOpenEditStages = () => {
+    if (!assertCanExecuteAdminAction()) return;
+    if (adminStagesRouteNotFound) {
+      setErrorDialog({
+        title: 'Workflow Stage API Route Not Found (404)',
+        message:
+          adminStagesError ||
+          'Endpoint /api/auth/admin/stages returned 404 (route not found). Stage requests are stopped until the route is available.',
+      });
+      return;
     }
-
-    const renameMap = new Map<StageId, StageId>();
-    for (const s of orderedStages) {
-      if (s.originalId !== s.title) renameMap.set(s.originalId, s.title);
+    if (adminStagesLoading) {
+      showToast('Loading workflow stages from the server...', { tone: 'info' });
+      return;
     }
+    if (adminStagesError) {
+      setErrorDialog({
+        title: 'Workflow Stages Unavailable',
+        message: adminStagesError,
+      });
+      return;
+    }
+    if (adminStages.length === 0) {
+      setErrorDialog({
+        title: 'No Stages to Edit',
+        message: 'No active workflow stages are available yet. Add a stage first.',
+      });
+      return;
+    }
+    setEditStageModalOpen(true);
+  };
 
-    const nextStages: StageDefinition[] = orderedStages.map((s) => ({
-      id: s.title,
-      description: s.description,
-      slaWorkingDays: s.slaWorkingDays,
-      defaultOwner: s.defaultOwner,
-      gate: s.gate,
-      substageTemplates: s.substageTemplates,
-      isCustom: s.isCustom,
-    }));
-
-    const nextProjects = appState.projects.map((p) => {
-      const renamedStage = renameMap.get(p.currentStage) ?? p.currentStage;
-      const nextSubMap = { ...p.substagesByStage };
-      for (const [oldId, newId] of renameMap.entries()) {
-        if (nextSubMap[oldId]) {
-          nextSubMap[newId] = nextSubMap[oldId];
-          delete nextSubMap[oldId];
-        }
+  const handleAddStage = async (
+    payload: CreateAdminStageInput,
+  ): Promise<StageMutationResult> => {
+    if (!assertCanExecuteAdminAction()) {
+      return { ok: false, error: 'Only Admins can add workflow stages.' };
+    }
+    try {
+      await createAdminStage(payload);
+      const reloadResult = await loadAdminStages();
+      setProjectStagesRefreshKey((k) => k + 1);
+      if (reloadResult.isRouteNotFound) {
+        return {
+          ok: false,
+          error: reloadResult.error,
+          isRouteNotFound: true,
+        };
       }
-      return { ...p, currentStage: renamedStage, substagesByStage: nextSubMap };
-    });
+      showToast(`Added Stage ${payload.position + 1}: "${payload.name}"`);
+      return { ok: true };
+    } catch (err) {
+      const apiErr =
+        err instanceof AdminStagesApiError
+          ? err
+          : new AdminStagesApiError({
+              status: 0,
+              code: 'UNKNOWN_ERROR',
+              message:
+                err instanceof Error && err.message
+                  ? err.message
+                  : 'Failed to add workflow stage.',
+            });
+      if (apiErr.isRouteNotFound) {
+        setAdminStagesRouteNotFound(true);
+        setAdminStagesError(apiErr.message);
+      } else if (apiErr.shouldReloadStages) {
+        await loadAdminStages();
+        setProjectStagesRefreshKey((k) => k + 1);
+      }
+      return {
+        ok: false,
+        error: apiErr.message,
+        isRouteNotFound: apiErr.isRouteNotFound,
+      };
+    }
+  };
 
-    const renamedDefault =
-      renameMap.get(appState.settings.defaultStage) ?? appState.settings.defaultStage;
-    const nextDefaultStage = nextStages.some((s) => s.id === renamedDefault)
-      ? renamedDefault
-      : nextStages[0].id;
-
-    commitState({
-      ...appState,
-      stages: nextStages,
-      projects: nextProjects,
-      settings: { ...appState.settings, defaultStage: nextDefaultStage },
-    });
-    showToast('Saved workflow stages');
-    return true;
+  const handleSaveStagesBatch = async (
+    orderedStages: SaveAdminStageItemInput[],
+  ): Promise<StageMutationResult> => {
+    if (!assertCanExecuteAdminAction()) {
+      return { ok: false, error: 'Only Admins can update workflow stages.' };
+    }
+    if (orderedStages.length === 0) {
+      return { ok: false, error: 'At least one active workflow stage is required.' };
+    }
+    try {
+      await saveAdminStages(orderedStages);
+      const reloadResult = await loadAdminStages();
+      setProjectStagesRefreshKey((k) => k + 1);
+      if (reloadResult.isRouteNotFound) {
+        return {
+          ok: false,
+          error: reloadResult.error,
+          isRouteNotFound: true,
+        };
+      }
+      showToast('Saved workflow stages');
+      return { ok: true };
+    } catch (err) {
+      const apiErr =
+        err instanceof AdminStagesApiError
+          ? err
+          : new AdminStagesApiError({
+              status: 0,
+              code: 'UNKNOWN_ERROR',
+              message:
+                err instanceof Error && err.message
+                  ? err.message
+                  : 'Failed to save workflow stages.',
+            });
+      if (apiErr.isRouteNotFound) {
+        setAdminStagesRouteNotFound(true);
+        setAdminStagesError(apiErr.message);
+      } else if (apiErr.shouldReloadStages) {
+        await loadAdminStages();
+        setProjectStagesRefreshKey((k) => k + 1);
+      }
+      return {
+        ok: false,
+        error: apiErr.message,
+        isRouteNotFound: apiErr.isRouteNotFound,
+      };
+    }
   };
 
   // Ideas handlers
@@ -1163,6 +1263,7 @@ function AdminConsoleWorkspace({ theme, onToggleTheme }: AdminConsoleWorkspacePr
             documents={appState.documents}
             session={session}
             canExecuteAdminActions={canActAsAdmin}
+            stagesRefreshSignal={projectStagesRefreshKey}
             resetSignal={navResetCounter}
             searchQuery={searchQuery}
             onSearchChange={setSearchQuery}
@@ -1201,8 +1302,8 @@ function AdminConsoleWorkspace({ theme, onToggleTheme }: AdminConsoleWorkspacePr
               setEditingProjectId(projectId);
               setProjectModalOpen(true);
             }}
-            onOpenAddStage={() => setAddStageModalOpen(true)}
-            onOpenEditStages={() => setEditStageModalOpen(true)}
+            onOpenAddStage={handleOpenAddStage}
+            onOpenEditStages={handleOpenEditStages}
             onOpenAddMember={(projectId) => {
               setMemberModalProjectId(
                 projectId || selectedProjectId || appState.projects[0]?.id || '',
@@ -1263,11 +1364,15 @@ function AdminConsoleWorkspace({ theme, onToggleTheme }: AdminConsoleWorkspacePr
 
         {activeNav === 'workflow' && (
           <WorkflowSettingsView
-            stages={activeStages}
-            projects={appState.projects}
+            stages={adminStages}
+            isLoading={adminStagesLoading}
+            error={adminStagesError}
+            isRouteNotFound={adminStagesRouteNotFound}
             session={session}
-            onOpenEditStages={() => setEditStageModalOpen(true)}
-            onOpenAddStage={() => setAddStageModalOpen(true)}
+            canManageStages={canManageAdminStages}
+            onRetry={() => void loadAdminStages()}
+            onOpenEditStages={handleOpenEditStages}
+            onOpenAddStage={handleOpenAddStage}
           />
         )}
 
@@ -1310,16 +1415,17 @@ function AdminConsoleWorkspace({ theme, onToggleTheme }: AdminConsoleWorkspacePr
       />
 
       <AddStageModal
-        isOpen={addStageModalOpen}
-        stages={activeStages}
+        isOpen={addStageModalOpen && canManageAdminStages}
+        stages={adminStages}
+        canManageStages={canManageAdminStages}
         onClose={() => setAddStageModalOpen(false)}
         onSave={handleAddStage}
       />
 
       <EditStageModal
-        isOpen={editStageModalOpen}
-        stages={activeStages}
-        projects={appState.projects}
+        isOpen={editStageModalOpen && canManageAdminStages}
+        stages={adminStages}
+        canManageStages={canManageAdminStages}
         onClose={() => setEditStageModalOpen(false)}
         onSave={handleSaveStagesBatch}
       />
