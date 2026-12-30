@@ -23,6 +23,12 @@ import {
   validateCreateAdminProjectInput,
 } from '../adminProjectsService.ts';
 import type { AdminWorkflowStage } from '../adminStagesService.ts';
+import {
+  findStageDefinitionForProject,
+  getCurrentStageSubstages,
+  getProjectSlaMetrics,
+} from '../../utils/workflow.ts';
+import type { StageDefinition } from '../../types.ts';
 
 test('normalizes GET /api/auth/admin/project-captain-options and formats labels', () => {
   const options = normalizeCaptainOptionsResponse({
@@ -580,3 +586,154 @@ test('fetchAdminProjects fetches all pages for page-based and cursor-based pagin
     globalThis.fetch = originalFetch;
   }
 });
+
+test('normalizes full real GET /api/auth/admin/projects payload without inventing captain or stage', () => {
+  const knownStages: AdminWorkflowStage[] = [
+    {
+      id: 3,
+      name: 'Design',
+      description: 'Architecture and UX',
+      slaWorkingDays: 5,
+      defaultOwnerTeam: 'PING_ME',
+      defaultOwnerLabel: 'Ping Me',
+      gate: 'CAPTAIN',
+      gateLabel: 'Captain',
+      order: 2,
+      substageTemplates: [],
+      projectCount: 1,
+    },
+  ];
+
+  const projects = normalizeAdminProjectsResponse(
+    {
+      projects: [
+        {
+          id: 901,
+          name: 'Prompt Registry',
+          description: 'Versioned prompt catalog',
+          currentStageId: 3,
+          status: 'ON_HOLD',
+          version: 4,
+          createdAt: '2026-12-01T09:00:00.000Z',
+          stageStartedAt: '2026-12-10T09:00:00.000Z',
+          slaPausedDays: 2,
+          hold: {
+            onHoldSince: '2026-12-18',
+            reason: 'Waiting for legal sign-off',
+            resumeDate: '2026-12-28',
+          },
+          gate: {
+            status: 'APPROVED',
+            approvedBy: 'Admin User',
+            approvedAt: '2026-12-19',
+          },
+          likeCount: 7,
+          likedByMe: true,
+          members: [
+            {
+              id: 'm1',
+              userId: 'u1',
+              name: 'Neha Verma',
+              email: 'neha@example.com',
+              team: 'PING_ME',
+              isCaptain: true,
+            },
+            {
+              id: 'm2',
+              userId: 'u2',
+              name: 'Karan Rao',
+              email: 'karan@example.com',
+              team: 'TEST_ME',
+              isCaptain: false,
+            },
+          ],
+          substagesByStage: {
+            '3': [
+              {
+                id: 'sub-1',
+                title: 'Architecture Review',
+                ownerTeam: 'Ping Me',
+                status: 'Approved',
+                updatedAt: '2026-12-15',
+                history: [],
+              },
+            ],
+          },
+          isArchived: false,
+        },
+        {
+          id: 902,
+          name: 'Orphan Stage Project',
+          description: 'No captain and unknown stage id',
+          currentStageId: 99,
+          status: 'ACTIVE',
+          version: 1,
+          createdAt: '2026-12-20T09:00:00.000Z',
+          stageStartedAt: '2026-12-20T09:00:00.000Z',
+          slaPausedDays: 0,
+          hold: null,
+          gate: { status: 'PENDING' },
+          likeCount: 0,
+          likedByMe: false,
+          members: [
+            {
+              id: 'm3',
+              userId: 'u3',
+              name: 'Dev Patel',
+              email: 'dev@example.com',
+              team: 'SPARK_ME',
+              isCaptain: false,
+            },
+          ],
+          substagesByStage: {},
+          isArchived: true,
+        },
+      ],
+    },
+    knownStages,
+  );
+
+  assert.equal(projects.length, 2);
+
+  const first = projects[0];
+  assert.equal(first.currentStageId, 3);
+  assert.equal(first.currentStage, 'Design');
+  assert.equal(first.version, 4);
+  assert.equal(first.status, 'On Hold');
+  assert.equal(first.slaPausedDays, 2);
+  assert.equal(first.onHoldSince, '2026-12-18');
+  assert.equal(first.onHoldReason, 'Waiting for legal sign-off');
+  assert.equal(first.resumeDate, '2026-12-28');
+  assert.equal(first.gateStatus, 'Approved');
+  assert.equal(first.gateApprovedBy, 'Admin User');
+  assert.equal(first.gateApprovedAt, '2026-12-19');
+  assert.equal(first.likeCount, 7);
+  assert.equal(first.likedByMe, true);
+  assert.equal(first.isArchived, false);
+  assert.equal(first.members.filter((m) => m.isCaptain).length, 1);
+  assert.equal(getCurrentStageSubstages(first).length, 1);
+
+  const stageDefs: StageDefinition[] = [
+    {
+      apiStageId: 3,
+      id: 'Design',
+      description: 'Architecture and UX',
+      slaWorkingDays: 5,
+      defaultOwner: 'Ping Me',
+      gate: 'Captain',
+      substageTemplates: [],
+    },
+  ];
+  assert.equal(findStageDefinitionForProject(first, stageDefs)?.id, 'Design');
+  assert.equal(getProjectSlaMetrics(first, stageDefs, '2026-12-25').health, 'Paused');
+
+  const second = projects[1];
+  assert.equal(second.currentStageId, 99);
+  assert.equal(second.currentStage, 'Stage 99');
+  assert.equal(second.likeCount, 0);
+  assert.equal(second.likedByMe, false);
+  assert.equal(second.gateStatus, 'Pending');
+  assert.equal(second.isArchived, true);
+  assert.equal(second.members.some((m) => m.isCaptain), false);
+});
+

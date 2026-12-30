@@ -353,10 +353,17 @@ export function normalizeAdminProjectsResponse(
           ? (entry.stage as Record<string, unknown>)
           : null;
       const rawStageId =
-        entry.stageId ?? entry.stage_id ?? stageObj?.id ?? stageObj?.stageId;
+        entry.currentStageId ??
+        entry.current_stage_id ??
+        entry.stageId ??
+        entry.stage_id ??
+        stageObj?.id ??
+        stageObj?.stageId;
+      const currentStageId: string | number | null =
+        typeof rawStageId === 'number' || typeof rawStageId === 'string' ? rawStageId : null;
       const matchedStage =
-        rawStageId !== undefined && rawStageId !== null
-          ? knownStages.find((s) => String(s.id) === String(rawStageId))
+        currentStageId !== null
+          ? knownStages.find((s) => String(s.id) === String(currentStageId))
           : undefined;
 
       const rawStageName =
@@ -372,7 +379,10 @@ export function normalizeAdminProjectsResponse(
       const currentStage =
         typeof rawStageName === 'string' && rawStageName.trim()
           ? rawStageName.trim()
-          : matchedStage?.name ?? (knownStages[0]?.name || 'Initiation');
+          : matchedStage?.name ?? (currentStageId !== null ? `Stage ${currentStageId}` : 'Unassigned');
+
+      const rawVersion = Number(entry.version);
+      const version = Number.isFinite(rawVersion) ? Math.trunc(rawVersion) : undefined;
 
       const createdAt = normalizeISODateOnly(
         entry.createdAt ?? entry.created_at,
@@ -383,12 +393,44 @@ export function normalizeAdminProjectsResponse(
         createdAt,
       );
 
+      const holdObj =
+        entry.hold && typeof entry.hold === 'object' && !Array.isArray(entry.hold)
+          ? (entry.hold as Record<string, unknown>)
+          : null;
+      const onHoldSinceRaw =
+        holdObj?.onHoldSince ??
+        holdObj?.on_hold_since ??
+        holdObj?.since ??
+        holdObj?.startedAt ??
+        holdObj?.started_at ??
+        entry.onHoldSince ??
+        entry.on_hold_since;
+      const onHoldReasonRaw =
+        holdObj?.reason ??
+        holdObj?.onHoldReason ??
+        holdObj?.on_hold_reason ??
+        entry.onHoldReason ??
+        entry.on_hold_reason;
+      const resumeDateRaw =
+        holdObj?.resumeDate ??
+        holdObj?.resume_date ??
+        entry.resumeDate ??
+        entry.resume_date;
+
+      const gateObj =
+        entry.gate && typeof entry.gate === 'object' && !Array.isArray(entry.gate)
+          ? (entry.gate as Record<string, unknown>)
+          : null;
       const rawGate = String(
-        entry.gateStatus ?? entry.gate_status ?? 'Pending',
+        gateObj?.status ?? entry.gateStatus ?? entry.gate_status ?? 'Pending',
       )
         .trim()
         .toUpperCase();
       const gateStatus = rawGate === 'APPROVED' ? 'Approved' : 'Pending';
+      const gateApprovedByRaw =
+        gateObj?.approvedBy ?? gateObj?.approved_by ?? entry.gateApprovedBy ?? entry.gate_approved_by;
+      const gateApprovedAtRaw =
+        gateObj?.approvedAt ?? gateObj?.approved_at ?? entry.gateApprovedAt ?? entry.gate_approved_at;
 
       const substagesByStage: Record<string, ProjectSubstage[]> =
         entry.substagesByStage &&
@@ -400,6 +442,13 @@ export function normalizeAdminProjectsResponse(
       const likedBy = Array.isArray(entry.likedBy)
         ? entry.likedBy.map((e) => String(e ?? '').trim().toLowerCase()).filter(Boolean)
         : [];
+      const rawLikeCount = entry.likeCount ?? entry.like_count;
+      const likeCount =
+        typeof rawLikeCount === 'number' && Number.isFinite(rawLikeCount) && rawLikeCount >= 0
+          ? Math.trunc(rawLikeCount)
+          : undefined;
+      const rawLikedByMe = entry.likedByMe ?? entry.liked_by_me;
+      const likedByMe = typeof rawLikedByMe === 'boolean' ? rawLikedByMe : undefined;
 
       const rawPausedDays = Number(entry.slaPausedDays ?? entry.sla_paused_days ?? 0);
 
@@ -408,27 +457,14 @@ export function normalizeAdminProjectsResponse(
         name,
         description,
         currentStage,
+        currentStageId,
+        version,
         status: normalizeProjectStatus(entry.status),
         stageStartedAt,
         slaPausedDays: Number.isFinite(rawPausedDays) ? rawPausedDays : 0,
-        onHoldSince:
-          typeof entry.onHoldSince === 'string'
-            ? entry.onHoldSince
-            : typeof entry.on_hold_since === 'string'
-              ? entry.on_hold_since
-              : undefined,
-        onHoldReason:
-          typeof entry.onHoldReason === 'string'
-            ? entry.onHoldReason
-            : typeof entry.on_hold_reason === 'string'
-              ? entry.on_hold_reason
-              : undefined,
-        resumeDate:
-          typeof entry.resumeDate === 'string'
-            ? entry.resumeDate
-            : typeof entry.resume_date === 'string'
-              ? entry.resume_date
-              : undefined,
+        onHoldSince: typeof onHoldSinceRaw === 'string' && onHoldSinceRaw.trim() ? onHoldSinceRaw.trim() : undefined,
+        onHoldReason: typeof onHoldReasonRaw === 'string' && onHoldReasonRaw.trim() ? onHoldReasonRaw.trim() : undefined,
+        resumeDate: typeof resumeDateRaw === 'string' && resumeDateRaw.trim() ? resumeDateRaw.trim() : undefined,
         cancelledReason:
           typeof entry.cancelledReason === 'string'
             ? entry.cancelledReason
@@ -443,9 +479,13 @@ export function normalizeAdminProjectsResponse(
               : undefined,
         gateStatus,
         gateApprovedBy:
-          typeof entry.gateApprovedBy === 'string' ? entry.gateApprovedBy : undefined,
+          typeof gateApprovedByRaw === 'string' && gateApprovedByRaw.trim()
+            ? gateApprovedByRaw.trim()
+            : undefined,
         gateApprovedAt:
-          typeof entry.gateApprovedAt === 'string' ? entry.gateApprovedAt : undefined,
+          typeof gateApprovedAtRaw === 'string' && gateApprovedAtRaw.trim()
+            ? gateApprovedAtRaw.trim()
+            : undefined,
         substagesByStage,
         members: normalizeProjectMembers(entry),
         overrideLog: Array.isArray(entry.overrideLog) ? entry.overrideLog : [],
@@ -457,6 +497,8 @@ export function normalizeAdminProjectsResponse(
               : undefined,
         createdAt,
         likedBy,
+        likeCount,
+        likedByMe,
         isArchived: Boolean(entry.isArchived ?? entry.is_archived),
         archivedAt:
           typeof entry.archivedAt === 'string'

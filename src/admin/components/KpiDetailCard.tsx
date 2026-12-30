@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { STAGES } from '../data/seedData';
+import type { AwaitingBreakdown, SlaBreakdown } from '../services/adminDashboardService';
 import { Project, StageDefinition } from '../types';
 import {
   areAllSubstagesApproved,
@@ -17,6 +17,9 @@ interface KpiDetailCardProps {
   activeCard: KpiCardType;
   projects: Project[];
   stages?: StageDefinition[];
+  summaryCount?: number | null;
+  slaBreakdown?: SlaBreakdown | null;
+  awaitingBreakdown?: AwaitingBreakdown | null;
   onClose: () => void;
   onBackToStages?: () => void;
   onCreateProject: () => void;
@@ -28,7 +31,10 @@ interface KpiDetailCardProps {
 export function KpiDetailCard({
   activeCard,
   projects,
-  stages = STAGES,
+  stages = [],
+  summaryCount = null,
+  slaBreakdown = null,
+  awaitingBreakdown = null,
   onClose,
   onBackToStages,
   onCreateProject,
@@ -65,12 +71,14 @@ export function KpiDetailCard({
       );
     });
 
+  const headerCountText = summaryCount !== null ? String(summaryCount) : '—';
+
   const title =
     activeCard === 'active'
-      ? `Tracked Projects (${list.length})`
+      ? `Tracked Projects (${headerCountText})`
       : activeCard === 'late'
-        ? `Late & At-Risk Projects (${list.length})`
-        : `Awaiting Gate or Admin Review (${list.length})`;
+        ? `Late & At-Risk SLA (${headerCountText})`
+        : `Awaiting Gate / Admin (${headerCountText})`;
 
   const subtitle =
     activeCard === 'active'
@@ -124,6 +132,43 @@ export function KpiDetailCard({
           </button>
         </div>
       </div>
+
+      {activeCard === 'late' && slaBreakdown && (
+        <div
+          aria-label="SLA breakdown"
+          className="flex flex-wrap items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-surface-subtle border border-line font-label text-label-sm text-ink-muted tabular-nums"
+        >
+          <span>
+            Late: <strong className="text-breached-ink">{slaBreakdown.late}</strong>
+          </span>
+          <span aria-hidden="true">·</span>
+          <span>
+            At Risk: <strong className="text-risk-ink">{slaBreakdown.atRisk}</strong>
+          </span>
+        </div>
+      )}
+
+      {activeCard === 'awaiting' && awaitingBreakdown && (
+        <div
+          aria-label="Awaiting review breakdown"
+          className="flex flex-wrap items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-surface-subtle border border-line font-label text-label-sm text-ink-muted tabular-nums"
+        >
+          <span>
+            Pending Stage Gates:{' '}
+            <strong className="text-ink">{awaitingBreakdown.pendingStageGates}</strong>
+          </span>
+          <span aria-hidden="true">·</span>
+          <span>
+            Captain Work Awaiting Admin:{' '}
+            <strong className="text-ink">{awaitingBreakdown.captainWorkAwaitingAdmin}</strong>
+          </span>
+          <span aria-hidden="true">·</span>
+          <span>
+            Submitted Ideas:{' '}
+            <strong className="text-ink">{awaitingBreakdown.submittedIdeas}</strong>
+          </span>
+        </div>
+      )}
 
       <div className="border border-line rounded-xl divide-y divide-line max-h-[420px] overflow-y-auto">
         {list.length === 0 ? (

@@ -92,8 +92,6 @@ import {
 } from './utils/theme';
 import {
   ALLOWED_EMAIL_DOMAINS,
-  areAllSubstagesApproved,
-  canApproveStageGate,
   getActiveProjectCountsByEmail,
   getProjectSlaMetrics,
 } from './utils/workflow';
@@ -477,13 +475,42 @@ function AdminConsoleWorkspace({ theme, onToggleTheme }: AdminConsoleWorkspacePr
     return false;
   };
 
-  const apiProjectsList = useMemo(() => adminProjects ?? [], [adminProjects]);
+  const adminStageDefinitions = useMemo<StageDefinition[]>(
+    () =>
+      adminStages.map((s) => ({
+        apiStageId: s.id,
+        id: s.name,
+        description: s.description,
+        slaWorkingDays: s.slaWorkingDays,
+        defaultOwner: s.defaultOwnerLabel,
+        gate: s.gateLabel,
+        substageTemplates: s.substageTemplates,
+      })),
+    [adminStages],
+  );
+
+  const apiProjectsList = useMemo<Project[]>(() => {
+    if (!adminProjects) return [];
+    if (adminStages.length === 0) return adminProjects;
+    return adminProjects.map((project) => {
+      if (project.currentStageId === undefined || project.currentStageId === null) {
+        return project;
+      }
+      const matched = adminStages.find(
+        (s) => String(s.id) === String(project.currentStageId),
+      );
+      if (!matched || matched.name === project.currentStage) {
+        return project;
+      }
+      return { ...project, currentStage: matched.name };
+    });
+  }, [adminProjects, adminStages]);
 
   // Navigation badges
   const navBadges = useMemo<Partial<Record<NavSection, number>>>(() => {
     const visibleProjects = apiProjectsList.filter((p) => !p.isArchived);
     const lateCount = visibleProjects.filter(
-      (p) => getProjectSlaMetrics(p, activeStages).isLate,
+      (p) => getProjectSlaMetrics(p, adminStageDefinitions).isLate,
     ).length;
     const pendingIdeas = appState.ideas.filter(
       (i) => !i.isArchived && i.status === 'Submitted',
@@ -494,17 +521,14 @@ function AdminConsoleWorkspace({ theme, onToggleTheme }: AdminConsoleWorkspacePr
     return {
       overview: lateCount,
       ideas: pendingIdeas,
-      projects: visibleProjects.length,
+      ...(adminProjects !== null ? { projects: visibleProjects.length } : {}),
       documents: pendingBugMeDocs,
     };
-  }, [apiProjectsList, appState.ideas, appState.documents, activeStages]);
+  }, [adminProjects, apiProjectsList, appState.ideas, appState.documents, adminStageDefinitions]);
 
   const editingProject = useMemo(
-    () =>
-      apiProjectsList.find((p) => p.id === editingProjectId) ||
-      appState.projects.find((p) => p.id === editingProjectId) ||
-      null,
-    [apiProjectsList, appState.projects, editingProjectId],
+    () => apiProjectsList.find((p) => p.id === editingProjectId) || null,
+    [apiProjectsList, editingProjectId],
   );
 
   // Project CRUD + Archive
@@ -557,29 +581,15 @@ function AdminConsoleWorkspace({ theme, onToggleTheme }: AdminConsoleWorkspacePr
     return { ok: true };
   };
 
-  const handleEditProjectMeta = (payload: {
+  const handleEditProjectMeta = (_payload: {
     editingId: string;
     name: string;
     description: string;
   }) => {
     if (!assertCanExecuteAdminAction()) return;
-    const next = dataService.updateProjectMeta(appState, payload.editingId, {
-      name: payload.name,
-      description: payload.description,
+    showToast('Updating project details is not connected to a backend API yet.', {
+      tone: 'warning',
     });
-    setAppState(next);
-    setAdminProjects((prev) =>
-      prev
-        ? prev.map((p) =>
-            p.id === payload.editingId
-              ? { ...p, name: payload.name, description: payload.description }
-              : p,
-          )
-        : prev,
-    );
-    showToast(`Updated "${payload.name}"`);
-    setProjectModalOpen(false);
-    setEditingProjectId(null);
   };
 
   const handleAssignProjectMember = (payload: {
@@ -641,179 +651,90 @@ function AdminConsoleWorkspace({ theme, onToggleTheme }: AdminConsoleWorkspacePr
     }
   };
 
-  const handleMakeCaptain = (projectId: string, memberId: string) => {
+  const handleMakeCaptain = (_projectId: string, _memberId: string) => {
     if (!assertCanExecuteAdminAction()) return;
-    const project = appState.projects.find((p) => p.id === projectId);
-    const promoted = project?.members.find((m) => m.id === memberId);
-    if (!project || !promoted) return;
-    commitState({
-      ...appState,
-      projects: appState.projects.map((p) =>
-        p.id === projectId
-          ? {
-              ...p,
-              members: p.members.map((m) => ({ ...m, isCaptain: m.id === memberId })),
-            }
-          : p,
-      ),
-    });
-    showToast(`${promoted.name} is now Captain of ${project.name}`);
-  };
-
-  const handleRemoveProjectMember = (projectId: string, member: ProjectMember) => {
-    if (!assertCanExecuteAdminAction()) return;
-    const project = appState.projects.find((p) => p.id === projectId);
-    if (!project) return;
-    setConfirmDialog({
-      title: 'Unassign Project Member',
-      message: `Unassign ${member.name} from "${project.name}"? Their employee record remains active in ${member.functionalTeam}.`,
-      confirmLabel: 'Unassign',
-      onConfirm: () => {
-        commitState({
-          ...appState,
-          projects: appState.projects.map((p) =>
-            p.id === projectId
-              ? { ...p, members: p.members.filter((m) => m.id !== member.id) }
-              : p,
-          ),
-        });
-        setConfirmDialog(null);
-        showToast(`Unassigned ${member.name} from ${project.name}`);
-      },
+    showToast('Changing the project captain is not connected to a backend API yet.', {
+      tone: 'warning',
     });
   };
 
-  const handleArchiveProject = (project: Project) => {
+  const handleRemoveProjectMember = (_projectId: string, _member: ProjectMember) => {
     if (!assertCanExecuteAdminAction()) return;
-    setConfirmDialog({
-      title: 'Archive Project',
-      message: `Archive "${project.name}"? Records are never permanently deleted and can be restored from the Archived filter.`,
-      confirmLabel: 'Archive Project',
-      onConfirm: () => {
-        const next = dataService.archiveProject(appState, project.id);
-        setAppState(next);
-        if (selectedProjectId === project.id) setSelectedProjectId(null);
-        setConfirmDialog(null);
-        showToast(`Archived "${project.name}"`, { tone: 'warning' });
-      },
+    showToast('Removing project members is not connected to a backend API yet.', {
+      tone: 'warning',
     });
   };
 
-  const handleRestoreArchivedProject = (projectId: string) => {
+  const handleArchiveProject = (_project: Project) => {
     if (!assertCanExecuteAdminAction()) return;
-    const next = dataService.restoreArchivedProject(appState, projectId);
-    setAppState(next);
-    showToast('Restored project from archive');
+    showToast('Archiving projects is not connected to a backend API yet.', {
+      tone: 'warning',
+    });
+  };
+
+  const handleRestoreArchivedProject = (_projectId: string) => {
+    if (!assertCanExecuteAdminAction()) return;
+    showToast('Restoring archived projects is not connected to a backend API yet.', {
+      tone: 'warning',
+    });
   };
 
   // Project execution status & stage gates
   const handleSetProjectStatus = (
-    projectId: string,
-    nextStatus: ProjectStatus,
-    details?: { reason?: string; resumeDate?: string },
+    _projectId: string,
+    _nextStatus: ProjectStatus,
+    _details?: { reason?: string; resumeDate?: string },
   ) => {
-    const next = dataService.setProjectStatus(appState, projectId, nextStatus, details);
-    setAppState(next);
-    showToast(
-      nextStatus === 'On Hold'
-        ? 'Project put On Hold (SLA timer paused)'
-        : `Project status updated to ${nextStatus}`,
-      { tone: nextStatus === 'On Hold' || nextStatus === 'Cancelled' ? 'warning' : 'success' },
-    );
+    if (!assertCanExecuteAdminAction()) return;
+    showToast('Updating project status is not connected to a backend API yet.', {
+      tone: 'warning',
+    });
   };
 
   const handleTransitionSubstage = (
-    projectId: string,
-    stageId: StageId,
-    substageId: string,
-    nextStatus: SubstageStatus,
-    comment?: string,
+    _projectId: string,
+    _stageId: StageId,
+    _substageId: string,
+    _nextStatus: SubstageStatus,
+    _comment?: string,
   ) => {
-    const next = dataService.transitionSubstage(appState, {
-      projectId,
-      stageId,
-      substageId,
-      nextStatus,
-      actor: session,
-      comment,
+    showToast('Updating substage status is not connected to a backend API yet.', {
+      tone: 'warning',
     });
-    setAppState(next);
-    showToast(
-      comment ? 'Substage returned to In Progress for rework' : `Substage moved to ${nextStatus}`,
-      comment ? { tone: 'warning' } : undefined,
-    );
   };
 
   const handleAssignSubstageMember = (
-    projectId: string,
-    stageId: StageId,
-    substageId: string,
-    member: ProjectMember | null,
+    _projectId: string,
+    _stageId: StageId,
+    _substageId: string,
+    _member: ProjectMember | null,
   ) => {
-    const next = dataService.assignSubstageMember(appState, {
-      projectId,
-      stageId,
-      substageId,
-      member,
+    showToast('Assigning substage members is not connected to a backend API yet.', {
+      tone: 'warning',
     });
-    setAppState(next);
-    showToast(member ? `Assigned to ${member.name}` : 'Substage unassigned');
   };
 
-  const handleApproveStageGate = (projectId: string) => {
-    const project = appState.projects.find((p) => p.id === projectId);
-    const stageDef = activeStages.find((s) => s.id === project?.currentStage);
-    if (!project) return;
-    const check = canApproveStageGate(project, stageDef, session);
-    if (!check.allowed) {
-      setErrorDialog({
-        title: 'Gate Approval Blocked',
-        message: check.reason || 'Gate approval requirements are not met.',
-      });
-      return;
-    }
-    const next = dataService.approveStageGate(appState, projectId, session);
-    setAppState(next);
-    showToast(`Approved ${project.currentStage} stage gate`);
+  const handleApproveStageGate = (_projectId: string) => {
+    showToast('Approving stage gates is not connected to a backend API yet.', {
+      tone: 'warning',
+    });
   };
 
-  const handleAdvanceApprovedStage = (projectId: string) => {
-    const project = appState.projects.find((p) => p.id === projectId);
-    if (!project) return;
-    if (!areAllSubstagesApproved(project) || project.gateStatus !== 'Approved') {
-      setErrorDialog({
-        title: 'Stage Advancement Blocked',
-        message:
-          'A project stage advances only when all substages and its stage gate are Approved (or via logged Admin Override).',
-      });
-      return;
-    }
-    const next = dataService.advanceApprovedStage(appState, projectId);
-    setAppState(next);
-    const updated = next.projects.find((p) => p.id === projectId);
-    showToast(`Advanced "${project.name}" to ${updated?.currentStage}`);
+  const handleAdvanceApprovedStage = (_projectId: string) => {
+    showToast('Advancing project stages is not connected to a backend API yet.', {
+      tone: 'warning',
+    });
   };
 
   const handleAdminOverrideStage = (
-    projectId: string,
-    targetStage: StageId,
-    reason: string,
+    _projectId: string,
+    _targetStage: StageId,
+    _reason: string,
   ) => {
-    if (!canActAsAdmin || session.role !== 'Admin') {
-      setErrorDialog({
-        title: 'Admin Access Required',
-        message: 'Only Admins can override workflow stage gates.',
-      });
-      return;
-    }
-    const next = dataService.adminOverrideStage(appState, {
-      projectId,
-      targetStage,
-      reason,
-      actor: session,
+    if (!assertCanExecuteAdminAction()) return;
+    showToast('Overriding project stages is not connected to a backend API yet.', {
+      tone: 'warning',
     });
-    setAppState(next);
-    showToast(`Admin override logged: moved to ${targetStage}`, { tone: 'warning' });
   };
 
   // Stage config handlers (backed strictly by /api/auth/admin/stages)
@@ -1047,11 +968,6 @@ function AdminConsoleWorkspace({ theme, onToggleTheme }: AdminConsoleWorkspacePr
 
   const handleToggleIdeaLike = (ideaId: string) => {
     const next = dataService.toggleIdeaLike(appState, ideaId, session.userEmail);
-    setAppState(next);
-  };
-
-  const handleToggleProjectLike = (projectId: string) => {
-    const next = dataService.toggleProjectLike(appState, projectId, session.userEmail);
     setAppState(next);
   };
 
@@ -1364,7 +1280,7 @@ function AdminConsoleWorkspace({ theme, onToggleTheme }: AdminConsoleWorkspacePr
         {activeNav === 'projects' && (
           <ProjectsView
             projects={apiProjectsList}
-            stages={activeStages}
+            stages={adminStageDefinitions}
             documents={appState.documents}
             session={session}
             isLoading={adminProjectsLoading}
@@ -1372,6 +1288,7 @@ function AdminConsoleWorkspace({ theme, onToggleTheme }: AdminConsoleWorkspacePr
             onRetryProjects={() => void loadAdminProjects()}
             canExecuteAdminActions={canActAsAdmin}
             stagesRefreshSignal={projectStagesRefreshKey}
+            summaryRefreshSignal={projectStagesRefreshKey}
             resetSignal={navResetCounter}
             searchQuery={searchQuery}
             onSearchChange={setSearchQuery}
@@ -1401,7 +1318,7 @@ function AdminConsoleWorkspace({ theme, onToggleTheme }: AdminConsoleWorkspacePr
             onOpenProjectFromKpiCard={(projectId, card) =>
               openProjectById(projectId, 'projects', { fromKpiCard: card })
             }
-            onToggleProjectLike={handleToggleProjectLike}
+            onToggleProjectLike={undefined}
             onOpenCreateProject={() => {
               if (!assertCanExecuteAdminAction()) return;
               setEditingProjectId(null);
@@ -1415,7 +1332,7 @@ function AdminConsoleWorkspace({ theme, onToggleTheme }: AdminConsoleWorkspacePr
             onOpenEditStages={handleOpenEditStages}
             onOpenAddMember={(projectId) => {
               setMemberModalProjectId(
-                projectId || selectedProjectId || appState.projects[0]?.id || '',
+                projectId || selectedProjectId || apiProjectsList[0]?.id || '',
               );
               setMemberModalAllowProjectChange(!projectId);
               setMemberModalOpen(true);

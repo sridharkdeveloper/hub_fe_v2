@@ -21,6 +21,7 @@ export interface RoleSession {
 
 export interface StageDefinition {
   id: StageId;
+  apiStageId?: string | number | null;
   description: string;
   slaWorkingDays: number;
   defaultOwner: StageOwner;
@@ -85,6 +86,8 @@ export interface Project {
   name: string;
   description: string;
   currentStage: StageId;
+  currentStageId?: string | number | null;
+  version?: number;
   status: ProjectStatus;
   stageStartedAt: string;
   slaPausedDays: number;
@@ -102,6 +105,8 @@ export interface Project {
   sourceIdeaId?: string;
   createdAt: string;
   likedBy?: string[];
+  likeCount?: number;
+  likedByMe?: boolean;
   isArchived?: boolean;
   archivedAt?: string;
 }

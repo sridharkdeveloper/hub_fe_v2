@@ -1,6 +1,7 @@
 import { Project, StageDefinition } from '../types';
 import {
   areAllSubstagesApproved,
+  findStageDefinitionForProject,
   getCaptain,
   getCurrentStageSubstages,
   getProjectSlaMetrics,
@@ -16,6 +17,7 @@ interface ProjectCardProps {
   onSelect: () => void;
   onEdit?: () => void;
   onToggleLike?: () => void;
+  showLikeCount?: boolean;
 }
 
 export function ProjectCard({
@@ -26,12 +28,13 @@ export function ProjectCard({
   onSelect,
   onEdit,
   onToggleLike,
+  showLikeCount = false,
 }: ProjectCardProps) {
   const captain = getCaptain(project);
   const sla = getProjectSlaMetrics(project, stages);
   const subs = getCurrentStageSubstages(project);
   const approvedSubs = subs.filter((s) => s.status === 'Approved').length;
-  const stageDef = stages.find((s) => s.id === project.currentStage);
+  const stageDef = findStageDefinitionForProject(project, stages);
   const awaitingGate =
     project.status === 'Active' &&
     areAllSubstagesApproved(project) &&
@@ -39,7 +42,12 @@ export function ProjectCard({
 
   const likedBy = Array.isArray(project.likedBy) ? project.likedBy : [];
   const normalizedEmail = currentUserEmail.trim().toLowerCase();
-  const isLiked = Boolean(normalizedEmail && likedBy.includes(normalizedEmail));
+  const likeCount =
+    typeof project.likeCount === 'number' ? project.likeCount : likedBy.length;
+  const isLiked =
+    typeof project.likedByMe === 'boolean'
+      ? project.likedByMe
+      : Boolean(normalizedEmail && likedBy.includes(normalizedEmail));
 
   const slaBadgeText =
     sla.health === 'Late'
@@ -164,12 +172,13 @@ export function ProjectCard({
           </div>
         </div>
 
-        {onToggleLike && (
+        {(onToggleLike || showLikeCount) && (
           <LikeButton
             liked={isLiked}
-            count={likedBy.length}
+            count={likeCount}
             labelContext={project.name}
             onToggle={onToggleLike}
+            disabled={!onToggleLike}
             size="sm"
           />
         )}

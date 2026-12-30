@@ -163,12 +163,28 @@ export interface ProjectSlaMetrics {
   isPaused: boolean;
 }
 
+export function findStageDefinitionForProject(
+  project: Project,
+  stages: StageDefinition[],
+): StageDefinition | undefined {
+  if (project.currentStageId !== undefined && project.currentStageId !== null) {
+    const byId = stages.find(
+      (s) =>
+        s.apiStageId !== undefined &&
+        s.apiStageId !== null &&
+        String(s.apiStageId) === String(project.currentStageId),
+    );
+    if (byId) return byId;
+  }
+  return stages.find((s) => s.id === project.currentStage);
+}
+
 export function getProjectSlaMetrics(
   project: Project,
   stages: StageDefinition[],
   todayISO = getTodayISO(),
 ): ProjectSlaMetrics {
-  const stageDef = stages.find((s) => s.id === project.currentStage);
+  const stageDef = findStageDefinitionForProject(project, stages);
   const slaDays = stageDef?.slaWorkingDays ?? 5;
 
   if (project.status === 'Completed') {
@@ -377,7 +393,17 @@ export function canRequestSubstageRework(
 }
 
 export function getCurrentStageSubstages(project: Project): ProjectSubstage[] {
-  return project.substagesByStage[project.currentStage] || [];
+  if (project.substagesByStage[project.currentStage]) {
+    return project.substagesByStage[project.currentStage];
+  }
+  if (
+    project.currentStageId !== undefined &&
+    project.currentStageId !== null &&
+    project.substagesByStage[String(project.currentStageId)]
+  ) {
+    return project.substagesByStage[String(project.currentStageId)];
+  }
+  return [];
 }
 
 export function areAllSubstagesApproved(project: Project): boolean {

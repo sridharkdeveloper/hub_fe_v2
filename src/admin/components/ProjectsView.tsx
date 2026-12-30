@@ -2,6 +2,10 @@ import { PageHeader } from './PageHeader';
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Dropdown } from '../../shared/components/Dropdown';
 import {
+  fetchAdminDashboardSummary,
+  type AdminDashboardSummary,
+} from '../services/adminDashboardService';
+import {
   fetchProjectsByStage,
   type StageProjectItem,
 } from '../services/adminProjectsService';
@@ -22,10 +26,10 @@ import {
 } from '../types';
 import {
   areAllSubstagesApproved,
+  findStageDefinitionForProject,
   getCaptain,
   getCurrentStageSubstages,
   getProjectSlaMetrics,
-  isCaptainOwnWork,
 } from '../utils/workflow';
 import {
   Avatar,
@@ -161,6 +165,7 @@ interface ProjectsViewProps {
   onRetryProjects?: () => void;
   canExecuteAdminActions?: boolean;
   stagesRefreshSignal?: number;
+  summaryRefreshSignal?: number;
 }
 
 export function ProjectsView({
@@ -201,6 +206,7 @@ export function ProjectsView({
   onRetryProjects,
   canExecuteAdminActions = session.role === 'Admin',
   stagesRefreshSignal = 0,
+  summaryRefreshSignal = 0,
 }: ProjectsViewProps) {
   const canAdminAct = session.role === 'Admin' && canExecuteAdminActions;
   const [showArchived, setShowArchived] = useState(false);
@@ -208,6 +214,11 @@ export function ProjectsView({
   const [slaFilter, setSlaFilter] = useState<SlaHealthFilter>('all');
   const [sortBy, setSortBy] = useState<ProjectSortOption>('sla-urgency');
   const [stageSortBy, setStageSortBy] = useState<StageProjectSortOption>('created-desc');
+
+  const [dashboardSummary, setDashboardSummary] = useState<AdminDashboardSummary | null>(null);
+  const [summaryLoading, setSummaryLoading] = useState(true);
+  const [summaryError, setSummaryError] = useState<string | null>(null);
+  const [summaryRefreshToken, setSummaryRefreshToken] = useState(0);
 
   const [apiStages, setApiStages] = useState<ProjectStageCardItem[] | null>(null);
   const [stagesLoading, setStagesLoading] = useState(true);
@@ -310,6 +321,37 @@ export function ProjectsView({
   );
 
   useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+
+    setSummaryLoading(true);
+    setSummaryError(null);
+
+    fetchAdminDashboardSummary({ signal: controller.signal })
+      .then((data) => {
+        if (!active) return;
+        setDashboardSummary(data);
+      })
+      .catch((err) => {
+        if (!active || isAbortError(err)) return;
+        setDashboardSummary(null);
+        setSummaryError(
+          err instanceof Error && err.message
+            ? err.message
+            : 'Unable to load dashboard summary.',
+        );
+      })
+      .finally(() => {
+        if (active) setSummaryLoading(false);
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [summaryRefreshToken, summaryRefreshSignal]);
+
+  useEffect(() => {
     return () => {
       cancelStageProjectsRequest();
     };
@@ -404,9 +446,19 @@ export function ProjectsView({
       return stages;
     }
     return apiStages.map((item) => {
-      const localMatch = stages.find((s) => s.id === item.filterStageId);
+      const localMatch =
+        stages.find(
+          (s) =>
+            s.apiStageId !== undefined &&
+            s.apiStageId !== null &&
+            String(s.apiStageId) === String(item.id),
+        ) ??
+        stages.find(
+          (s) => s.id === item.stageName || s.id === item.filterStageId,
+        );
       return {
-        id: item.filterStageId,
+        apiStageId: item.id,
+        id: localMatch?.id ?? item.stageName,
         description: item.description,
         slaWorkingDays: item.slaDays,
         defaultOwner: item.defaultOwner ?? localMatch?.defaultOwner ?? 'Captain',
@@ -458,6 +510,12 @@ export function ProjectsView({
   }, [projects]);
 
   const stageOrderMap = new Map(effectiveStageDefs.map((s, idx) => [s.id, idx]));
+  const stageOrderByApiId = new Map<string, number>();
+  effectiveStageDefs.forEach((s, idx) => {
+    if (s.apiStageId !== undefined && s.apiStageId !== null) {
+      stageOrderByApiId.set(String(s.apiStageId), idx);
+    }
+  });
 
   const q = searchQuery.trim().toLowerCase();
   const filteredProjects = visiblePool
@@ -466,7 +524,12 @@ export function ProjectsView({
       const subs = getCurrentStageSubstages(project);
       const approvedSubs = subs.filter((s) => s.status === 'Approved').length;
       const progressRatio = subs.length > 0 ? approvedSubs / subs.length : 0;
-      const likesCount = Array.isArray(project.likedBy) ? project.likedBy.length : 0;
+      const likesCount =
+        typeof project.likeCount === 'number'
+          ? project.likeCount
+          : Array.isArray(project.likedBy)
+            ? project.likedBy.length
+            : 0;
       return { project, sla, subs, approvedSubs, progressRatio, likesCount };
     })
     .filter(({ project, sla }) => {
@@ -493,9 +556,19 @@ export function ProjectsView({
     .sort((a, b) => {
       switch (sortBy) {
         case 'stage-order': {
-          const diff =
-            (stageOrderMap.get(a.project.currentStage) ?? 999) -
-            (stageOrderMap.get(b.project.currentStage) ?? 999);
+          const aOrder =
+            (a.project.currentStageId != null
+              ? stageOrderByApiId.get(String(a.project.currentStageId))
+              : undefined) ??
+            stageOrderMap.get(a.project.currentStage) ??
+            999;
+          const bOrder =
+            (b.project.currentStageId != null
+              ? stageOrderByApiId.get(String(b.project.currentStageId))
+              : undefined) ??
+            stageOrderMap.get(b.project.currentStage) ??
+            999;
+          const diff = aOrder - bOrder;
           return diff !== 0 ? diff : a.project.name.localeCompare(b.project.name);
         }
         case 'name':
@@ -576,27 +649,25 @@ export function ProjectsView({
               (stageProjects?.length ?? 0) === 1 ? 'project' : 'projects'
             }`
           : `${filteredStageProjects.length} ${filteredStageProjects.length === 1 ? 'project' : 'projects'}`
-    : `${filteredProjects.length} ${filteredProjects.length === 1 ? 'project' : 'projects'}`;
-
-  const nonArchived = projects.filter((p) => !p.isArchived);
-  const lateOrRiskCount = nonArchived.filter((p) => {
-    const sla = getProjectSlaMetrics(p, effectiveStageDefs);
-    return sla.isLate || sla.health === 'At Risk';
-  }).length;
-  const awaitingApprovalCount = nonArchived.filter((p) => {
-    const subs = getCurrentStageSubstages(p);
-    const awaitingGate =
-      p.status === 'Active' && areAllSubstagesApproved(p) && p.gateStatus === 'Pending';
-    const captainPending = subs.some(
-      (s) => s.status === 'Captain Review' && isCaptainOwnWork(s, p),
-    );
-    return awaitingGate || captainPending;
-  }).length;
+    : isLoading
+      ? 'Loading...'
+      : projectsError && projects.length === 0
+        ? '—'
+        : `${filteredProjects.length} ${filteredProjects.length === 1 ? 'project' : 'projects'}`;
 
   const selectedProject = selectedProjectId
     ? projects.find((p) => p.id === selectedProjectId) || null
     : null;
   const hasSelection = Boolean(selectedProject);
+
+  const activeKpiSummaryCount =
+    activeKpiCard === 'active'
+      ? (dashboardSummary?.trackedProjects ?? null)
+      : activeKpiCard === 'late'
+        ? (dashboardSummary?.lateAndAtRiskSla ?? null)
+        : activeKpiCard === 'awaiting'
+          ? (dashboardSummary?.awaitingGateAdmin ?? null)
+          : null;
 
   return (
     <div className="space-y-3 lg:space-y-4 min-w-0 pb-24 md:pb-0">
@@ -652,41 +723,62 @@ export function ProjectsView({
       
 
       {/* Interactive KPI Summary Strip */}
-      <section
-        aria-label="Project tracker metrics"
-        className="flex overflow-x-auto snap-x snap-mandatory no-scrollbar gap-2.5 min-[360px]:grid min-[360px]:grid-cols-3 lg:grid lg:grid-cols-3 lg:gap-4 lg:overflow-visible min-w-0"
-      >
-        <StatCard
-          label="Tracked Projects"
-          shortLabel="Projects"
-          value={nonArchived.length}
-          helperText="Click to browse all"
-          isActive={activeKpiCard === 'active'}
-          icon="rocket_launch"
-          iconBoxClassName="bg-brand-tint border border-brand/30 text-brand-tint-ink"
-          onClick={() => onToggleKpiCard(activeKpiCard === 'active' ? null : 'active')}
-        />
-        <StatCard
-          label="Late & At-Risk SLA"
-          shortLabel="Late / Risk"
-          value={lateOrRiskCount}
-          helperText="Click to inspect SLAs"
-          isActive={activeKpiCard === 'late'}
-          icon="schedule"
-          iconBoxClassName="bg-breached-bg border border-breached-border text-breached-ink"
-          onClick={() => onToggleKpiCard(activeKpiCard === 'late' ? null : 'late')}
-        />
-        <StatCard
-          label="Awaiting Gate / Admin"
-          shortLabel="Approvals"
-          value={awaitingApprovalCount}
-          helperText="Click to review queue"
-          isActive={activeKpiCard === 'awaiting'}
-          icon="verified_user"
-          iconBoxClassName="bg-track-bg border border-track-border text-track-ink"
-          onClick={() => onToggleKpiCard(activeKpiCard === 'awaiting' ? null : 'awaiting')}
-        />
-      </section>
+      <div className="space-y-2.5 min-w-0">
+        {summaryError && (
+          <div
+            role="alert"
+            className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border border-risk-border bg-risk-bg text-risk-ink font-body text-body-sm"
+          >
+            <span className="min-w-0 truncate">{summaryError}</span>
+            <button
+              type="button"
+              onClick={() => setSummaryRefreshToken((prev) => prev + 1)}
+              className="px-2.5 py-1 rounded-lg border border-risk-border bg-surface text-ink font-label text-label-sm font-semibold hover:bg-surface-hover shrink-0"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
+        <section
+          aria-label="Project tracker metrics"
+          className="flex overflow-x-auto snap-x snap-mandatory no-scrollbar gap-2.5 min-[360px]:grid min-[360px]:grid-cols-3 lg:grid lg:grid-cols-3 lg:gap-4 lg:overflow-visible min-w-0"
+        >
+          <StatCard
+            label="Tracked Projects"
+            shortLabel="Projects"
+            value={dashboardSummary ? dashboardSummary.trackedProjects : null}
+            loading={summaryLoading}
+            helperText="Click to browse all"
+            isActive={activeKpiCard === 'active'}
+            icon="rocket_launch"
+            iconBoxClassName="bg-brand-tint border border-brand/30 text-brand-tint-ink"
+            onClick={() => onToggleKpiCard(activeKpiCard === 'active' ? null : 'active')}
+          />
+          <StatCard
+            label="Late & At-Risk SLA"
+            shortLabel="Late / Risk"
+            value={dashboardSummary ? dashboardSummary.lateAndAtRiskSla : null}
+            loading={summaryLoading}
+            helperText="Click to inspect SLAs"
+            isActive={activeKpiCard === 'late'}
+            icon="schedule"
+            iconBoxClassName="bg-breached-bg border border-breached-border text-breached-ink"
+            onClick={() => onToggleKpiCard(activeKpiCard === 'late' ? null : 'late')}
+          />
+          <StatCard
+            label="Awaiting Gate / Admin"
+            shortLabel="Approvals"
+            value={dashboardSummary ? dashboardSummary.awaitingGateAdmin : null}
+            loading={summaryLoading}
+            helperText="Click to review queue"
+            isActive={activeKpiCard === 'awaiting'}
+            icon="verified_user"
+            iconBoxClassName="bg-track-bg border border-track-border text-track-ink"
+            onClick={() => onToggleKpiCard(activeKpiCard === 'awaiting' ? null : 'awaiting')}
+          />
+        </section>
+      </div>
 
       {/* Expandable KPI Tracker */}
       {activeKpiCard && !hasSelection && (
@@ -695,7 +787,10 @@ export function ProjectsView({
             key={activeKpiCard}
             activeCard={activeKpiCard}
             projects={projects}
-            stages={stages}
+            stages={effectiveStageDefs}
+            summaryCount={activeKpiSummaryCount}
+            slaBreakdown={dashboardSummary?.slaBreakdown ?? null}
+            awaitingBreakdown={dashboardSummary?.awaitingBreakdown ?? null}
             onClose={() => onToggleKpiCard(null)}
             onBackToStages={() => {
               shouldScrollToStagesRef.current = true;
@@ -1402,7 +1497,7 @@ export function ProjectsView({
                       <ProjectCard
                         key={project.id}
                         project={project}
-                        stages={stages}
+                        stages={effectiveStageDefs}
                         isSelected={project.id === selectedProjectId}
                         currentUserEmail={session.userEmail}
                         onSelect={() => onSelectProject(project.id)}
@@ -1412,6 +1507,7 @@ export function ProjectsView({
                             ? () => onToggleProjectLike(project.id)
                             : undefined
                         }
+                        showLikeCount
                       />
                     ))}
                   </div>
@@ -1433,7 +1529,10 @@ export function ProjectsView({
                         <tbody className="divide-y divide-line font-body text-body-sm">
                           {filteredProjects.map(({ project, sla, subs, approvedSubs }) => {
                             const captain = getCaptain(project);
-                            const stageDef = stages.find((s) => s.id === project.currentStage);
+                            const stageDef = findStageDefinitionForProject(
+                              project,
+                              effectiveStageDefs,
+                            );
                             const awaitingGate =
                               project.status === 'Active' &&
                               areAllSubstagesApproved(project) &&
@@ -1441,9 +1540,14 @@ export function ProjectsView({
                             const isSelected = project.id === selectedProjectId;
                             const likedBy = Array.isArray(project.likedBy) ? project.likedBy : [];
                             const normalizedEmail = session.userEmail.trim().toLowerCase();
-                            const isLiked = Boolean(
-                              normalizedEmail && likedBy.includes(normalizedEmail),
-                            );
+                            const likeCount =
+                              typeof project.likeCount === 'number'
+                                ? project.likeCount
+                                : likedBy.length;
+                            const isLiked =
+                              typeof project.likedByMe === 'boolean'
+                                ? project.likedByMe
+                                : Boolean(normalizedEmail && likedBy.includes(normalizedEmail));
 
                             const slaBadgeText =
                               sla.health === 'Late'
@@ -1557,15 +1661,18 @@ export function ProjectsView({
                                   onClick={(e) => e.stopPropagation()}
                                 >
                                   <div className="inline-flex items-center justify-end gap-1">
-                                    {onToggleProjectLike && (
-                                      <LikeButton
-                                        liked={isLiked}
-                                        count={likedBy.length}
-                                        labelContext={project.name}
-                                        onToggle={() => onToggleProjectLike(project.id)}
-                                        size="sm"
-                                      />
-                                    )}
+                                    <LikeButton
+                                      liked={isLiked}
+                                      count={likeCount}
+                                      labelContext={project.name}
+                                      onToggle={
+                                        onToggleProjectLike
+                                          ? () => onToggleProjectLike(project.id)
+                                          : undefined
+                                      }
+                                      disabled={!onToggleProjectLike}
+                                      size="sm"
+                                    />
                                     <button
                                       type="button"
                                       onClick={() => onSelectProject(project.id)}
@@ -1611,7 +1718,7 @@ export function ProjectsView({
           <ProjectInspector
             project={selectedProject}
             allProjects={projects}
-            stages={stages}
+            stages={effectiveStageDefs}
             documents={documents}
             session={session}
             canExecuteAdminActions={canAdminAct}
