@@ -14,7 +14,7 @@ interface ProjectCardProps {
   isSelected: boolean;
   currentUserEmail?: string;
   onSelect: () => void;
-  onEdit: () => void;
+  onEdit?: () => void;
   onToggleLike?: () => void;
 }
 
@@ -101,17 +101,19 @@ export function ProjectCard({
           >
             <span className="material-symbols-outlined text-[19px]">visibility</span>
           </button>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onEdit();
-            }}
-            aria-label={`Edit ${project.name}`}
-            className="w-9 h-9 rounded-lg flex items-center justify-center text-ink-muted hover:bg-surface-subtle hover:text-ink transition-colors"
-          >
-            <span className="material-symbols-outlined text-[19px]">edit</span>
-          </button>
+          {onEdit && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onEdit();
+              }}
+              aria-label={`Edit ${project.name}`}
+              className="w-9 h-9 rounded-lg flex items-center justify-center text-ink-muted hover:bg-surface-subtle hover:text-ink transition-colors"
+            >
+              <span className="material-symbols-outlined text-[19px]">edit</span>
+            </button>
+          )}
         </div>
       </div>
 

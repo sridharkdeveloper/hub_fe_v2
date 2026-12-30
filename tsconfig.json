@@ -30,6 +30,7 @@
   "include": [
     "src/user",
     "src/admin",
+    "src/shared",
     "vite.config.ts"
   ],
   "exclude": [

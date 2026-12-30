@@ -66,6 +66,7 @@ interface ProjectInspectorProps {
   onAdvanceApprovedStage: () => void;
   onAdminOverrideStage: (targetStage: StageId, reason: string) => void;
   onOpenDocumentsTab: () => void;
+  canExecuteAdminActions?: boolean;
 }
 
 export function ProjectInspector({
@@ -89,6 +90,7 @@ export function ProjectInspector({
   onAdvanceApprovedStage,
   onAdminOverrideStage,
   onOpenDocumentsTab,
+  canExecuteAdminActions = session.role === 'Admin',
 }: ProjectInspectorProps) {
   const [onHoldOpen, setOnHoldOpen] = useState(false);
   const [cancelModalOpen, setCancelModalOpen] = useState(false);
@@ -124,7 +126,12 @@ export function ProjectInspector({
     setMobileAdminControlsOpen(false);
   }, [project.id, project.currentStage]);
 
+  const canAdminAct = session.role === 'Admin' && canExecuteAdminActions;
   const captain = getCaptain(project);
+  const isProjectCaptain = Boolean(
+    captain && captain.email.trim().toLowerCase() === session.userEmail.trim().toLowerCase(),
+  );
+  const canControlLifecycle = canAdminAct || isProjectCaptain;
   const stageIndex = Math.max(0, stages.findIndex((s) => s.id === project.currentStage));
   const stageDef = stages[stageIndex];
   const stageStep = stageIndex + 1;
@@ -187,14 +194,16 @@ export function ProjectInspector({
             </h2>
 
             <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={onEditProject}
-                className="min-h-[44px] inline-flex items-center gap-1 px-3 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-label-sm font-semibold transition-colors whitespace-nowrap"
-              >
-                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">edit</span>
-                <span>Edit</span>
-              </button>
+              {canAdminAct && (
+                <button
+                  type="button"
+                  onClick={onEditProject}
+                  className="min-h-[44px] inline-flex items-center gap-1 px-3 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-label-sm font-semibold transition-colors whitespace-nowrap"
+                >
+                  <span className="material-symbols-outlined text-[18px]" aria-hidden="true">edit</span>
+                  <span>Edit</span>
+                </button>
+              )}
 
               <div ref={mobileActionsRef} className="relative">
                 <button
@@ -247,7 +256,7 @@ export function ProjectInspector({
                       </button>
                     )}
 
-                    {!project.isArchived ? (
+                    {canAdminAct && (!project.isArchived ? (
                       <button
                         type="button"
                         role="menuitem"
@@ -279,7 +288,7 @@ export function ProjectInspector({
                           <span>Restore project</span>
                         </button>
                       )
-                    )}
+                    ))}
                   </div>
                 )}
               </div>
@@ -330,16 +339,18 @@ export function ProjectInspector({
               />
             )}
 
-            <button
-              type="button"
-              onClick={onEditProject}
-              className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-label-sm transition-colors whitespace-nowrap"
-            >
-              <span className="material-symbols-outlined text-[18px]">edit</span>
-              <span>Edit</span>
-            </button>
+            {canAdminAct && (
+              <button
+                type="button"
+                onClick={onEditProject}
+                className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-label-sm transition-colors whitespace-nowrap"
+              >
+                <span className="material-symbols-outlined text-[18px]">edit</span>
+                <span>Edit</span>
+              </button>
+            )}
 
-            {!project.isArchived ? (
+            {canAdminAct && (!project.isArchived ? (
               <button
                 type="button"
                 onClick={onArchiveProject}
@@ -360,7 +371,7 @@ export function ProjectInspector({
                   <span>Restore</span>
                 </button>
               )
-            )}
+            ))}
 
             <button
               type="button"
@@ -404,47 +415,49 @@ export function ProjectInspector({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 md:gap-2 shrink-0">
-          {project.status !== 'Active' && (
-            <button
-              type="button"
-              onClick={() => onSetProjectStatus('Active')}
-              className="min-h-[44px] md:min-h-0 px-3.5 md:px-3 py-2 md:py-1.5 rounded-lg bg-brand hover:bg-brand-hover text-brand-on font-label text-label-sm font-semibold transition-colors whitespace-nowrap"
-            >
-              Resume Active
-            </button>
-          )}
-          {project.status === 'Active' && (
-            <button
-              type="button"
-              onClick={() => setOnHoldOpen(true)}
-              className="min-h-[44px] md:min-h-0 px-3.5 md:px-3 py-2 md:py-1.5 rounded-lg border border-risk-border bg-risk-bg hover:opacity-90 text-risk-ink font-label text-label-sm font-semibold transition-colors whitespace-nowrap"
-            >
-              Put On Hold
-            </button>
-          )}
-          {project.status !== 'Completed' &&
-            stageIndex === stages.length - 1 &&
-            allSubsApproved &&
-            project.gateStatus === 'Approved' && (
+        {canControlLifecycle && (
+          <div className="flex flex-wrap items-center gap-2.5 md:gap-2 shrink-0">
+            {project.status !== 'Active' && (
               <button
                 type="button"
-                onClick={() => onSetProjectStatus('Completed')}
-                className="min-h-[44px] md:min-h-0 px-3.5 md:px-3 py-2 md:py-1.5 rounded-lg bg-done-bg border border-done-border text-done-ink font-label text-label-sm font-semibold transition-colors whitespace-nowrap"
+                onClick={() => onSetProjectStatus('Active')}
+                className="min-h-[44px] md:min-h-0 px-3.5 md:px-3 py-2 md:py-1.5 rounded-lg bg-brand hover:bg-brand-hover text-brand-on font-label text-label-sm font-semibold transition-colors whitespace-nowrap"
               >
-                Mark Completed
+                Resume Active
               </button>
             )}
-          {project.status !== 'Cancelled' && project.status !== 'Completed' && (
-            <button
-              type="button"
-              onClick={() => setCancelModalOpen(true)}
-              className="min-h-[44px] md:min-h-0 px-3.5 md:px-3 py-2 md:py-1.5 rounded-lg border border-breached-border text-breached-ink hover:bg-breached-bg font-label text-label-sm font-semibold transition-colors whitespace-nowrap"
-            >
-              Cancel Project
-            </button>
-          )}
-        </div>
+            {project.status === 'Active' && (
+              <button
+                type="button"
+                onClick={() => setOnHoldOpen(true)}
+                className="min-h-[44px] md:min-h-0 px-3.5 md:px-3 py-2 md:py-1.5 rounded-lg border border-risk-border bg-risk-bg hover:opacity-90 text-risk-ink font-label text-label-sm font-semibold transition-colors whitespace-nowrap"
+              >
+                Put On Hold
+              </button>
+            )}
+            {project.status !== 'Completed' &&
+              stageIndex === stages.length - 1 &&
+              allSubsApproved &&
+              project.gateStatus === 'Approved' && (
+                <button
+                  type="button"
+                  onClick={() => onSetProjectStatus('Completed')}
+                  className="min-h-[44px] md:min-h-0 px-3.5 md:px-3 py-2 md:py-1.5 rounded-lg bg-done-bg border border-done-border text-done-ink font-label text-label-sm font-semibold transition-colors whitespace-nowrap"
+                >
+                  Mark Completed
+                </button>
+              )}
+            {canAdminAct && project.status !== 'Cancelled' && project.status !== 'Completed' && (
+              <button
+                type="button"
+                onClick={() => setCancelModalOpen(true)}
+                className="min-h-[44px] md:min-h-0 px-3.5 md:px-3 py-2 md:py-1.5 rounded-lg border border-breached-border text-breached-ink hover:bg-breached-bg font-label text-label-sm font-semibold transition-colors whitespace-nowrap"
+              >
+                Cancel Project
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Captain Spotlight */}
@@ -620,7 +633,7 @@ export function ProjectInspector({
                   </button>
                 )}
 
-                {session.role === 'Admin' && (
+                {canAdminAct && (
                   <div className="pt-2.5 mt-0.5 border-t border-line/70 space-y-2.5">
                     <button
                       type="button"
@@ -693,7 +706,7 @@ export function ProjectInspector({
                   </button>
                 )}
 
-                {session.role === 'Admin' && (
+                {canAdminAct && (
                   <div className="sm:pl-2 sm:border-l sm:border-line">
                     <button
                       type="button"
@@ -783,13 +796,14 @@ export function ProjectInspector({
                         <span>Assignee:</span>
                         <select
                           aria-label={`Assignee for ${sub.title}`}
+                          disabled={!canControlLifecycle}
                           value={sub.assignedToEmail || ''}
                           onChange={(e) => {
                             const member =
                               project.members.find((m) => m.email === e.target.value) || null;
                             onAssignSubstageMember(project.currentStage, sub.id, member);
                           }}
-                          className="px-2 py-1 md:py-0.5 rounded-lg border border-line bg-surface text-[14px] md:text-label-sm text-ink focus:border-brand focus:outline-none"
+                          className="px-2 py-1 md:py-0.5 rounded-lg border border-line bg-surface text-[14px] md:text-label-sm text-ink focus:border-brand focus:outline-none disabled:opacity-60 disabled:cursor-not-allowed"
                         >
                           <option value="">Unassigned</option>
                           {project.members.map((m) => (
@@ -857,14 +871,16 @@ export function ProjectInspector({
           <h3 className="font-headline text-title-md text-ink tabular-nums">
             Project Team Roster ({project.members.length})
           </h3>
-          <button
-            type="button"
-            onClick={onAddMember}
-            className="min-h-[44px] md:min-h-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-brand hover:bg-brand-hover text-brand-on font-label text-label-md font-semibold transition-colors whitespace-nowrap"
-          >
-            <span className="material-symbols-outlined text-body-lg">person_add</span>
-            <span>Add Project Member</span>
-          </button>
+          {canAdminAct && (
+            <button
+              type="button"
+              onClick={onAddMember}
+              className="min-h-[44px] md:min-h-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-brand hover:bg-brand-hover text-brand-on font-label text-label-md font-semibold transition-colors whitespace-nowrap"
+            >
+              <span className="material-symbols-outlined text-body-lg">person_add</span>
+              <span>Add Project Member</span>
+            </button>
+          )}
         </div>
 
         {project.members.length === 0 ? (
@@ -916,24 +932,26 @@ export function ProjectInspector({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2.5 md:gap-2 shrink-0">
-                    {!member.isCaptain && (
+                  {canAdminAct && (
+                    <div className="flex items-center gap-2.5 md:gap-2 shrink-0">
+                      {!member.isCaptain && (
+                        <button
+                          type="button"
+                          onClick={() => onMakeCaptain(member.id)}
+                          className="min-h-[44px] md:min-h-0 px-3.5 md:px-3 py-2 md:py-1.5 rounded-lg border border-brand/40 text-brand-ink hover:bg-brand-tint font-label text-label-sm font-semibold transition-colors whitespace-nowrap"
+                        >
+                          Make Captain
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => onMakeCaptain(member.id)}
-                        className="min-h-[44px] md:min-h-0 px-3.5 md:px-3 py-2 md:py-1.5 rounded-lg border border-brand/40 text-brand-ink hover:bg-brand-tint font-label text-label-sm font-semibold transition-colors whitespace-nowrap"
+                        onClick={() => onRemoveMember(member)}
+                        className="min-h-[44px] md:min-h-0 px-3.5 md:px-3 py-2 md:py-1.5 rounded-lg border border-line text-ink-muted hover:text-breached-ink hover:bg-breached-bg font-label text-label-sm transition-colors"
                       >
-                        Make Captain
+                        Unassign
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => onRemoveMember(member)}
-                      className="min-h-[44px] md:min-h-0 px-3.5 md:px-3 py-2 md:py-1.5 rounded-lg border border-line text-ink-muted hover:text-breached-ink hover:bg-breached-bg font-label text-label-sm transition-colors"
-                    >
-                      Unassign
-                    </button>
-                  </div>
+                    </div>
+                  )}
                 </div>
               );
             })}

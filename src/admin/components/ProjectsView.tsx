@@ -95,6 +95,7 @@ interface ProjectsViewProps {
   onAdminOverrideStage: (projectId: string, targetStage: StageId, reason: string) => void;
   onOpenDocumentsTab: () => void;
   isLoading?: boolean;
+  canExecuteAdminActions?: boolean;
 }
 
 export function ProjectsView({
@@ -131,7 +132,9 @@ export function ProjectsView({
   onAdminOverrideStage,
   onOpenDocumentsTab,
   isLoading = false,
+  canExecuteAdminActions = session.role === 'Admin',
 }: ProjectsViewProps) {
+  const canAdminAct = session.role === 'Admin' && canExecuteAdminActions;
   const [showArchived, setShowArchived] = useState(false);
   const [viewMode, setViewMode] = useState<ProjectViewMode>('cards');
   const [slaFilter, setSlaFilter] = useState<SlaHealthFilter>('all');
@@ -279,14 +282,16 @@ export function ProjectsView({
             />
           </div>
 
-          <button
-            type="button"
-            onClick={onOpenCreateProject}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-brand hover:bg-brand-hover text-brand-on font-label text-label-lg font-semibold transition-colors whitespace-nowrap shrink-0"
-          >
-            <span className="material-symbols-outlined text-body-lg">add</span>
-            <span>Create Project</span>
-          </button>
+          {canAdminAct && (
+            <button
+              type="button"
+              onClick={onOpenCreateProject}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-brand hover:bg-brand-hover text-brand-on font-label text-label-lg font-semibold transition-colors whitespace-nowrap shrink-0"
+            >
+              <span className="material-symbols-outlined text-body-lg">add</span>
+              <span>Create Project</span>
+            </button>
+          )}
       </PageHeader>
 
       {/* Mobile Sticky Search */}
@@ -485,7 +490,7 @@ export function ProjectsView({
               })}
             </div>
 
-            {session.role === 'Admin' && (
+            {canAdminAct && (
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-1">
                 <button
                   type="button"
@@ -645,18 +650,28 @@ export function ProjectsView({
                     description={
                       hasActiveFilters
                         ? 'No projects match the current stage, SLA health, or search filters.'
-                        : 'Clear filters or create a new project to start tracking.'
+                        : canAdminAct
+                          ? 'Clear filters or create a new project to start tracking.'
+                          : 'No projects are currently available.'
                     }
-                    actionLabel={hasActiveFilters ? 'Reset Filters' : 'Create Project'}
-                    onAction={() => {
-                      if (hasActiveFilters) {
-                        onStatusFilterChange('all');
-                        setSlaFilter('all');
-                        onSearchChange('');
-                      } else {
-                        onOpenCreateProject();
-                      }
-                    }}
+                    actionLabel={
+                      hasActiveFilters
+                        ? 'Reset Filters'
+                        : canAdminAct
+                          ? 'Create Project'
+                          : undefined
+                    }
+                    onAction={
+                      hasActiveFilters
+                        ? () => {
+                            onStatusFilterChange('all');
+                            setSlaFilter('all');
+                            onSearchChange('');
+                          }
+                        : canAdminAct
+                          ? onOpenCreateProject
+                          : undefined
+                    }
                   />
                 ) : viewMode === 'cards' ? (
                   <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
@@ -668,7 +683,7 @@ export function ProjectsView({
                         isSelected={project.id === selectedProjectId}
                         currentUserEmail={session.userEmail}
                         onSelect={() => onSelectProject(project.id)}
-                        onEdit={() => onOpenEditProject(project.id)}
+                        onEdit={canAdminAct ? () => onOpenEditProject(project.id) : undefined}
                         onToggleLike={
                           onToggleProjectLike
                             ? () => onToggleProjectLike(project.id)
@@ -838,16 +853,18 @@ export function ProjectsView({
                                         visibility
                                       </span>
                                     </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => onOpenEditProject(project.id)}
-                                      aria-label={`Edit ${project.name}`}
-                                      className="w-9 h-9 rounded-lg flex items-center justify-center text-ink-muted hover:bg-surface-subtle hover:text-ink transition-colors"
-                                    >
-                                      <span className="material-symbols-outlined text-[19px]">
-                                        edit
-                                      </span>
-                                    </button>
+                                    {canAdminAct && (
+                                      <button
+                                        type="button"
+                                        onClick={() => onOpenEditProject(project.id)}
+                                        aria-label={`Edit ${project.name}`}
+                                        className="w-9 h-9 rounded-lg flex items-center justify-center text-ink-muted hover:bg-surface-subtle hover:text-ink transition-colors"
+                                      >
+                                        <span className="material-symbols-outlined text-[19px]">
+                                          edit
+                                        </span>
+                                      </button>
+                                    )}
                                   </div>
                                 </td>
                               </tr>
@@ -872,6 +889,7 @@ export function ProjectsView({
             stages={stages}
             documents={documents}
             session={session}
+            canExecuteAdminActions={canAdminAct}
             onClose={() => (onCloseInspector ? onCloseInspector() : onSelectProject(null))}
             onEditProject={() => onOpenEditProject(selectedProject.id)}
             onToggleLike={
@@ -909,7 +927,7 @@ export function ProjectsView({
         </section>
       )}
 
-      <FAB onClick={onOpenCreateProject} label="New Project" />
+      {canAdminAct && <FAB onClick={onOpenCreateProject} label="New Project" />}
     </div>
   );
 }

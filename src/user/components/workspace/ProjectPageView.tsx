@@ -1,4 +1,6 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
+import { getProjectPermissions, getUserPermissions } from '../../../shared/auth/permissions';
+import { ProjectMemberRoute } from '../../../shared/routing/RouteGuards';
 import type { AuthUser } from '../../api/authApi';
 import { isUsingMock, workspaceService } from '../../services/workspaceService';
 import type {
@@ -176,18 +178,49 @@ export function ProjectPageView({
     );
   }
 
-  const isCaptain = sameEmail(project.captainEmail, user.email);
+  const projectPerms = getProjectPermissions(project, user);
+  const userPerms = getUserPermissions(user);
+  const isCaptain = projectPerms.canManageProjectAsCaptain;
+  const canParticipate = projectPerms.canParticipateInProject;
   const myTeamMember = project.team.find((m) => sameEmail(m.email, user.email));
-  const userRole: ProjectRole | 'Viewer' = isCaptain
+  const userRole: ProjectRole | 'Admin (Read-Only)' | 'Viewer' = isCaptain
     ? 'Captain'
-    : myTeamMember?.role ?? 'Viewer';
+    : myTeamMember?.role ?? (userPerms.isAdmin ? 'Admin (Read-Only)' : 'Viewer');
+
+  if (!projectPerms.canViewProject) {
+    return (
+      <ProjectMemberRoute
+        project={project}
+        user={user}
+        renderForbidden={() => (
+          <div className="flex flex-col gap-4">
+            <div>
+              <Button variant="outline" onClick={onBack}>
+                <span className="material-symbols-outlined text-[1rem]">arrow_back</span>
+                <span>Back to Projects</span>
+              </Button>
+            </div>
+            <EmptyStateView
+              icon="lock"
+              title="Project access restricted"
+              description="Only members assigned to this project (and Admins) can view or participate in its workspace."
+              actionLabel="Back to Projects"
+              onAction={onBack}
+            />
+          </div>
+        )}
+      >
+        {null}
+      </ProjectMemberRoute>
+    );
+  }
 
   const stageMeta = getStageMeta(project.stage);
   const healthTone = getHealthTone(project.health);
   const todayIso = new Date().toISOString().slice(0, 10);
 
   const handleMoveStage = async () => {
-    if (selectedStage === project.stage) return;
+    if (!isCaptain || selectedStage === project.stage) return;
     setIsSaving(true);
     setMutationError(null);
     try {
@@ -202,7 +235,7 @@ export function ProjectPageView({
 
   const handleHoldProject = async (e: FormEvent) => {
     e.preventDefault();
-    if (!holdReason.trim()) return;
+    if (!isCaptain || !holdReason.trim()) return;
     setIsSaving(true);
     setMutationError(null);
     try {
@@ -218,6 +251,7 @@ export function ProjectPageView({
   };
 
   const handleResumeProject = async () => {
+    if (!isCaptain) return;
     setIsSaving(true);
     setMutationError(null);
     try {
@@ -232,6 +266,7 @@ export function ProjectPageView({
 
   const handleAssignSubstage = async (e: FormEvent) => {
     e.preventDefault();
+    if (!isCaptain) return;
     setIsSaving(true);
     setMutationError(null);
     try {
@@ -316,6 +351,7 @@ export function ProjectPageView({
     substageId: string,
     decision: 'approve' | 'return',
   ) => {
+    if (!isCaptain) return;
     if (decision === 'return' && !reviewNote.trim()) {
       setReviewValidationError('Please include a note explaining what changes are required.');
       return;
@@ -347,6 +383,7 @@ export function ProjectPageView({
 
   const handleAddDirectoryMember = async (e: FormEvent) => {
     e.preventDefault();
+    if (!isCaptain) return;
     const dirMatch = directory.find((d) => d.email === selectedDirEmail);
     const name = dirMatch ? dirMatch.name : customMemberName.trim();
     const email = dirMatch ? dirMatch.email : customMemberEmail.trim();
@@ -372,6 +409,7 @@ export function ProjectPageView({
   };
 
   const handleRemoveMember = async (email: string) => {
+    if (!isCaptain) return;
     setIsSaving(true);
     setMutationError(null);
     try {
@@ -386,7 +424,7 @@ export function ProjectPageView({
 
   const handleAddProjectComment = async (e: FormEvent) => {
     e.preventDefault();
-    if (!projectComment.trim()) return;
+    if (!canParticipate || !projectComment.trim()) return;
     setIsSaving(true);
     setMutationError(null);
     try {
@@ -405,6 +443,7 @@ export function ProjectPageView({
   };
 
   const handleDirectFileUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    if (!canParticipate) return;
     const file = e.target.files?.[0];
     if (!file) return;
     setIsSaving(true);
@@ -1101,20 +1140,22 @@ export function ProjectPageView({
             </ul>
           )}
 
-          <form onSubmit={handleAddProjectComment} className="flex flex-col gap-2.5">
-            <Textarea
-              label="Post comment"
-              rows={2}
-              value={projectComment}
-              onChange={(e) => setProjectComment(e.target.value)}
-              placeholder="Write a project update, decision, or question..."
-            />
-            <div className="flex justify-end">
-              <Button type="submit" disabled={isSaving || !projectComment.trim()}>
-                Post comment
-              </Button>
-            </div>
-          </form>
+          {canParticipate && (
+            <form onSubmit={handleAddProjectComment} className="flex flex-col gap-2.5">
+              <Textarea
+                label="Post comment"
+                rows={2}
+                value={projectComment}
+                onChange={(e) => setProjectComment(e.target.value)}
+                placeholder="Write a project update, decision, or question..."
+              />
+              <div className="flex justify-end">
+                <Button type="submit" disabled={isSaving || !projectComment.trim()}>
+                  Post comment
+                </Button>
+              </div>
+            </form>
+          )}
         </section>
       )}
 
@@ -1125,11 +1166,13 @@ export function ProjectPageView({
             <h2 className="font-headline text-headline-md text-light-on-surface">
               Project Files ({project.files.length})
             </h2>
-            <label className="min-h-[2.75rem] inline-flex items-center gap-1.5 px-4 py-2 rounded-[0.625rem] bg-cyan-primary text-cyan-on-primary text-[0.9375rem] font-semibold cursor-pointer hover:bg-cyan-primary-hover">
-              <span className="material-symbols-outlined text-[1.125rem]">upload_file</span>
-              <span>Upload file</span>
-              <input type="file" onChange={handleDirectFileUpload} className="sr-only" />
-            </label>
+            {canParticipate && (
+              <label className="min-h-[2.75rem] inline-flex items-center gap-1.5 px-4 py-2 rounded-[0.625rem] bg-cyan-primary text-cyan-on-primary text-[0.9375rem] font-semibold cursor-pointer hover:bg-cyan-primary-hover">
+                <span className="material-symbols-outlined text-[1.125rem]">upload_file</span>
+                <span>Upload file</span>
+                <input type="file" onChange={handleDirectFileUpload} className="sr-only" />
+              </label>
+            )}
           </div>
 
           {project.files.length === 0 ? (

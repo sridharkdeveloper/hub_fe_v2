@@ -10,6 +10,7 @@
     "noUncheckedSideEffectImports": true
   },
   "include": [
-    "src/admin"
+    "src/admin",
+    "src/shared"
   ]
 }

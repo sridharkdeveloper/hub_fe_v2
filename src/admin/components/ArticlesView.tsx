@@ -43,7 +43,8 @@ interface ArticlesViewProps {
   user: AuthUser;
   isRestoringAuth?: boolean;
   resetSignal?: number;
-  onShareIdea: () => void;
+  canShareIdea?: boolean;
+  onShareIdea?: () => void;
   onNotify?: (message: string, tone?: 'success' | 'error' | 'warning' | 'info') => void;
 }
 
@@ -1566,9 +1567,11 @@ export function ArticlesView({
   user,
   isRestoringAuth = false,
   resetSignal = 0,
+  canShareIdea = false,
   onShareIdea,
   onNotify,
 }: ArticlesViewProps) {
+  const showShareIdeaButton = Boolean(canShareIdea && onShareIdea);
   const userId = String(user.id);
   const userEmailLower = user.email.trim().toLowerCase();
   const deleteDialogTitleId = useId();
@@ -3234,20 +3237,28 @@ export function ArticlesView({
           </div>
         </div>
 
-        <div className="relative z-10 grid grid-cols-2 sm:flex sm:flex-row sm:items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={onShareIdea}
-            className="!h-11 !min-h-[2.75rem] !min-w-0 px-3 sm:px-4 rounded-[0.75rem] text-[0.875rem] sm:text-[0.9375rem] whitespace-nowrap bg-surface text-ink border border-line shadow-[var(--token-shadow-card)] hover:bg-surface-hover hover:border-line-strong inline-flex items-center justify-center gap-2 font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-surface cursor-pointer"
-          >
-            <span
-              aria-hidden="true"
-              className="material-symbols-outlined text-[1.0625rem] sm:text-[1.125rem] shrink-0 text-ink-muted"
+        <div
+          className={`relative z-10 ${
+            showShareIdeaButton
+              ? 'grid grid-cols-2 sm:flex sm:flex-row sm:items-center gap-2 shrink-0'
+              : 'flex sm:flex-row sm:items-center gap-2 shrink-0'
+          }`}
+        >
+          {showShareIdeaButton && (
+            <button
+              type="button"
+              onClick={onShareIdea}
+              className="!h-11 !min-h-[2.75rem] !min-w-0 px-3 sm:px-4 rounded-[0.75rem] text-[0.875rem] sm:text-[0.9375rem] whitespace-nowrap bg-surface text-ink border border-line shadow-[var(--token-shadow-card)] hover:bg-surface-hover hover:border-line-strong inline-flex items-center justify-center gap-2 font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-surface cursor-pointer"
             >
-              add
-            </span>
-            <span className="truncate">Share Idea</span>
-          </button>
+              <span
+                aria-hidden="true"
+                className="material-symbols-outlined text-[1.0625rem] sm:text-[1.125rem] shrink-0 text-ink-muted"
+              >
+                add
+              </span>
+              <span className="truncate">Share Idea</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -3463,16 +3474,18 @@ export function ArticlesView({
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={onShareIdea}
-              className="!h-11 !min-h-[2.75rem] !min-w-0 px-5 rounded-[0.75rem] bg-surface text-ink border border-line shadow-[var(--token-shadow-card)] hover:bg-surface-hover hover:border-line-strong font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
-            >
-              <span aria-hidden="true" className="material-symbols-outlined text-[1.125rem] text-ink-muted">
-                add
-              </span>
-              <span>Share Idea</span>
-            </button>
+            {showShareIdeaButton && (
+              <button
+                type="button"
+                onClick={onShareIdea}
+                className="!h-11 !min-h-[2.75rem] !min-w-0 px-5 rounded-[0.75rem] bg-surface text-ink border border-line shadow-[var(--token-shadow-card)] hover:bg-surface-hover hover:border-line-strong font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              >
+                <span aria-hidden="true" className="material-symbols-outlined text-[1.125rem] text-ink-muted">
+                  add
+                </span>
+                <span>Share Idea</span>
+              </button>
+            )}
           </div>
         </div>
       ) : (

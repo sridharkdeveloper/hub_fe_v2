@@ -1,6 +1,15 @@
-import { useCallback, useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { getUserPermissions } from '../../shared/auth/permissions';
+import {
+  buildArticleDetailPath,
+  buildIdeaDetailPath,
+  buildProjectDetailPath,
+  navigateAcrossPortal,
+  ROUTES,
+} from '../../shared/routing/routes';
 import { getCurrentUser, type AuthUser } from '../api/authApi';
+import { workspaceService } from '../services/workspaceService';
 import type { IdeaItem, NavTabKey, ProjectItem } from '../types/workspace';
 import { AppLayout, type AppNavItem } from './layout/AppLayout';
 import { ArticlesView } from './workspace/ArticlesView';
@@ -8,36 +17,50 @@ import { IdeaDetailView } from './workspace/IdeaDetailView';
 import { IdeaFormModal } from './workspace/IdeaFormModal';
 import { IdeasView } from './workspace/IdeasView';
 import { ProjectPageView } from './workspace/ProjectPageView';
+import { ProjectsListView } from './workspace/ProjectsListView';
+import { classifyScreenError, type ScreenErrorInfo } from './workspace/workspaceUtils';
 import { Button } from './ui/Button';
 import { useToast } from './ui/Toast';
 
+export type WorkspaceSection =
+  | 'ideas'
+  | 'idea-new'
+  | 'idea-detail'
+  | 'articles'
+  | 'article-detail'
+  | 'projects'
+  | 'project-detail';
+
 interface AiHubWorkspaceProps {
   user: AuthUser;
+  section: WorkspaceSection;
   onUserUpdated: (user: AuthUser) => void;
   onLogout: () => void;
   isLoggingOut?: boolean;
 }
 
-const NAV_ITEMS: readonly AppNavItem[] = [
-  { key: 'all-ideas', label: 'All Ideas' },
-  { key: 'articles', label: 'Articles' },
-  { key: 'share-idea', label: 'Share Idea' },
-];
-
 export function AiHubWorkspace({
   user,
+  section,
   onUserUpdated,
   onLogout,
   isLoggingOut = false,
 }: AiHubWorkspaceProps) {
   const { showToast } = useToast();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { ideaId: routeIdeaId, articleId: routeArticleId, projectId: routeProjectId } =
+    useParams<{ ideaId?: string; articleId?: string; projectId?: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const activeTab: 'all-ideas' | 'articles' =
-    searchParams.get('tab') === 'articles' ? 'articles' : 'all-ideas';
-  const selectedIdeaId = searchParams.get('idea') || null;
+  const permissions = useMemo(() => getUserPermissions(user), [user]);
+  const canCreateIdea = permissions.canCreateIdea;
+  const canAccessAdminConsole = permissions.canAccessAdminConsole;
+
+  const selectedIdeaId = routeIdeaId ?? searchParams.get('idea') ?? null;
+  const selectedArticleId = routeArticleId ?? searchParams.get('article') ?? null;
+  const selectedProjectId = routeProjectId ?? searchParams.get('project') ?? null;
   const scrollToCommentsOnOpen = searchParams.get('comments') === '1';
-  const selectedProjectId = searchParams.get('project') || null;
   const focusSubstageId = searchParams.get('substage') || null;
 
   const [ideaModalOpen, setIdeaModalOpen] = useState(false);
@@ -47,9 +70,61 @@ export function AiHubWorkspace({
   const [draftPaused, setDraftPaused] = useState(false);
   const [pendingEditIdea, setPendingEditIdea] = useState<IdeaItem | null>(null);
 
+  const [projects, setProjects] = useState<ProjectItem[]>([]);
+  const [projectsLoading, setProjectsLoading] = useState(false);
+  const [projectsError, setProjectsError] = useState<ScreenErrorInfo | null>(null);
+
+  const effectiveIdeaModalOpen =
+    ideaModalOpen || (section === 'idea-new' && canCreateIdea);
+
   useEffect(() => {
-    if (ideaModalOpen) setDraftPaused(false);
-  }, [ideaModalOpen]);
+    if (effectiveIdeaModalOpen) setDraftPaused(false);
+  }, [effectiveIdeaModalOpen]);
+
+  // Display notice once if an Admin was redirected away from /app/ideas/new
+  useEffect(() => {
+    const blockedMsg = (location.state as { adminIdeaBlockedMessage?: string } | null)
+      ?.adminIdeaBlockedMessage;
+    if (!blockedMsg) return;
+    showToast(blockedMsg, { tone: 'info', durationMs: 5500 });
+    navigate(`${location.pathname}${location.search}`, { replace: true, state: {} });
+  }, [location.pathname, location.search, location.state, navigate, showToast]);
+
+  // Redirect legacy /app?idea=... / ?tab=articles / ?project=... query URLs to canonical routes
+  useEffect(() => {
+    const legacyProject = searchParams.get('project');
+    const legacySubstage = searchParams.get('substage');
+    const legacyIdea = searchParams.get('idea');
+    const legacyTab = searchParams.get('tab');
+    const legacyArticle = searchParams.get('article');
+    const legacyComments = searchParams.get('comments') === '1';
+
+    if (legacyProject && section !== 'project-detail') {
+      navigate(buildProjectDetailPath(legacyProject, legacySubstage), { replace: true });
+      return;
+    }
+
+    if (legacyIdea && section !== 'idea-detail') {
+      navigate(buildIdeaDetailPath(legacyIdea, { comments: legacyComments }), { replace: true });
+      return;
+    }
+
+    if (legacyTab === 'articles') {
+      const nextQuery = new URLSearchParams(searchParams);
+      nextQuery.delete('tab');
+      nextQuery.delete('article');
+      if (legacyArticle) {
+        nextQuery.delete('comments');
+        const qs = nextQuery.toString();
+        const base = buildArticleDetailPath(legacyArticle, { comments: legacyComments });
+        const target = qs ? `${base}${base.includes('?') ? '&' : '?'}${qs}` : base;
+        navigate(target, { replace: true });
+      } else if (section !== 'articles') {
+        const qs = nextQuery.toString();
+        navigate(qs ? `${ROUTES.app.articles}?${qs}` : ROUTES.app.articles, { replace: true });
+      }
+    }
+  }, [navigate, searchParams, section]);
 
   const [ideas, setIdeas] = useState<IdeaItem[]>([]);
   const [ideasRefreshToken, setIdeasRefreshToken] = useState(0);
@@ -71,6 +146,25 @@ export function AiHubWorkspace({
     };
   }, [onUserUpdated]);
 
+  const loadProjects = useCallback(async () => {
+    setProjectsLoading(true);
+    setProjectsError(null);
+    try {
+      const list = await workspaceService.getProjects(user);
+      setProjects(list);
+    } catch (err) {
+      setProjectsError(classifyScreenError(err));
+    } finally {
+      setProjectsLoading(false);
+    }
+  }, [user]);
+
+  useEffect(() => {
+    if (section === 'projects') {
+      loadProjects();
+    }
+  }, [section, loadProjects]);
+
   const refreshIdeasList = useCallback(() => {
     setIdeasRefreshToken((prev) => prev + 1);
   }, []);
@@ -87,47 +181,56 @@ export function AiHubWorkspace({
     );
   }, [setSearchParams]);
 
+  const navItems: readonly AppNavItem[] = useMemo(() => {
+    const items: AppNavItem[] = [
+      { key: 'all-ideas', label: 'All Ideas' },
+      { key: 'projects', label: 'Projects' },
+      { key: 'articles', label: 'Articles' },
+    ];
+    if (canCreateIdea) {
+      items.push({ key: 'share-idea', label: 'Share Idea' });
+    }
+    return items;
+  }, [canCreateIdea]);
+
   const handleNavChange = (key: string) => {
     if (key === 'share-idea') {
+      if (!canCreateIdea) return;
       setEditingIdea(null);
       setIdeaModalInitialError(undefined);
-      setIdeaModalOpen(true);
+      navigate(ROUTES.app.ideaNew);
       return;
     }
-    const next = new URLSearchParams();
     if (key === 'articles') {
-      next.set('tab', 'articles');
+      navigate(ROUTES.app.articles);
+      return;
     }
-    setSearchParams(next);
+    if (key === 'projects') {
+      navigate(ROUTES.app.projects);
+      return;
+    }
+    navigate(ROUTES.app.ideas);
   };
 
   const handleOpenProject = (projectId: string, substageId?: string) => {
-    setSearchParams((prev) => {
-      const next = new URLSearchParams(prev);
-      next.set('project', projectId);
-      if (substageId) {
-        next.set('substage', substageId);
-      } else {
-        next.delete('substage');
-      }
-      return next;
-    });
+    navigate(buildProjectDetailPath(projectId, substageId));
   };
 
   const handleBackFromProject = () => {
-    setSearchParams((prev) => {
-      const next = new URLSearchParams(prev);
-      next.delete('project');
-      next.delete('substage');
-      return next;
-    });
-    if (activeTab === 'all-ideas') {
-      refreshIdeasList();
-    }
+    navigate(ROUTES.app.projects);
   };
 
-  const handleProjectUpdated = (_updated: ProjectItem) => {
-    // Project edits persist in workspaceService
+  const handleProjectUpdated = (updated: ProjectItem) => {
+    setProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+  };
+
+  const handleCloseIdeaModal = () => {
+    setIdeaModalOpen(false);
+    setEditingIdea(null);
+    setIdeaModalInitialError(undefined);
+    if (section === 'idea-new') {
+      navigate(ROUTES.app.ideas, { replace: true });
+    }
   };
 
   const handleIdeaSaved = (saved: IdeaItem, meta?: { failedUploads?: string[] }) => {
@@ -138,18 +241,10 @@ export function AiHubWorkspace({
         ? prev.map((i) => (String(i.id) === String(saved.id) ? saved : i))
         : [saved, ...prev];
     });
-    setSearchParams((prev) => {
-      const next = new URLSearchParams(prev);
-      next.delete('tab');
-      next.delete('article');
-      next.delete('atab');
-      next.delete('topic');
-      next.delete('project');
-      next.delete('substage');
-      next.delete('comments');
-      next.set('idea', String(saved.id));
-      return next;
-    });
+    setIdeaModalOpen(false);
+    setEditingIdea(null);
+    setIdeaModalInitialError(undefined);
+    navigate(buildIdeaDetailPath(saved.id));
     refreshIdeasList();
     setIdeaDetailRefreshToken((prev) => prev + 1);
     const failedCount = meta?.failedUploads?.length ?? 0;
@@ -171,15 +266,7 @@ export function AiHubWorkspace({
 
   const handleIdeaDeleted = (ideaId: string) => {
     setIdeas((prev) => prev.filter((item) => String(item.id) !== String(ideaId)));
-    setSearchParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        next.delete('idea');
-        next.delete('comments');
-        return next;
-      },
-      { replace: true },
-    );
+    navigate(ROUTES.app.ideas, { replace: true });
     refreshIdeasList();
     showToast('Idea deleted');
   };
@@ -189,56 +276,96 @@ export function AiHubWorkspace({
     setIdeaModalOpen(false);
     setEditingIdea(null);
     setIdeaModalInitialError(undefined);
-    setSearchParams((prev) => {
-      const next = new URLSearchParams(prev);
-      next.delete('tab');
-      next.delete('article');
-      next.delete('atab');
-      next.delete('topic');
-      next.delete('project');
-      next.delete('substage');
-      next.delete('comments');
-      next.set('idea', String(ideaId));
-      return next;
-    });
+    navigate(buildIdeaDetailPath(ideaId));
   };
 
   const handleOpenAddArticle = () => {
-    const next = new URLSearchParams();
-    next.set('tab', 'articles');
-    setSearchParams(next);
     setOpenAddArticle(true);
+    navigate(ROUTES.app.articles);
   };
 
   const selectedIdea = selectedIdeaId
     ? ideas.find((i) => String(i.id) === String(selectedIdeaId)) ?? null
     : null;
 
-  const activeNavKey: NavTabKey = ideaModalOpen ? 'share-idea' : activeTab;
+  const activeNavKey: NavTabKey = effectiveIdeaModalOpen
+    ? 'share-idea'
+    : section === 'articles' || section === 'article-detail'
+      ? 'articles'
+      : section === 'projects' || section === 'project-detail'
+        ? 'projects'
+        : 'all-ideas';
 
   return (
     <AppLayout
-      navItems={NAV_ITEMS}
+      navItems={navItems}
       activeNavKey={activeNavKey}
       onNavChange={handleNavChange}
       user={user}
       onLogout={onLogout}
       isLoggingOut={isLoggingOut}
     >
-      {draftPaused && !ideaModalOpen && (
+      {canAccessAdminConsole && (
+        <div
+          role="region"
+          aria-label="Admin workspace quick links"
+          className="rounded-[0.75rem] border border-[var(--accent-soft-border)] bg-[var(--accent-soft)] px-3.5 py-2.5 flex items-center justify-between gap-3 flex-wrap"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <span
+              aria-hidden="true"
+              className="material-symbols-outlined text-[1.125rem] text-[var(--accent-text)] shrink-0"
+            >
+              shield_person
+            </span>
+            <p className="text-[0.8125rem] text-[var(--text)] leading-snug">
+              <strong className="font-semibold text-[var(--accent-text)]">Admin Read-Only View</strong>
+              <span className="text-[var(--text-muted)]">
+                {' '}
+                — Review ideas or create projects from the Admin Console.
+              </span>
+            </p>
+          </div>
+          <div className="flex items-center gap-2 flex-wrap shrink-0">
+            <button
+              type="button"
+              onClick={() => navigateAcrossPortal(ROUTES.admin.ideaApprovals)}
+              className="min-h-[2.25rem] px-3 py-1 rounded-[0.5rem] bg-[var(--surface)] border border-[var(--border)] text-[0.8125rem] font-semibold text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer transition-colors"
+            >
+              Review Ideas
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateAcrossPortal(ROUTES.admin.projects)}
+              className="min-h-[2.25rem] px-3 py-1 rounded-[0.5rem] bg-[var(--surface)] border border-[var(--border)] text-[0.8125rem] font-semibold text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer transition-colors"
+            >
+              Create Project
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateAcrossPortal(ROUTES.admin.overview)}
+              className="min-h-[2.25rem] px-3 py-1 rounded-[0.5rem] bg-[var(--accent)] text-[var(--accent-on)] text-[0.8125rem] font-semibold hover:bg-[var(--accent-hover)] cursor-pointer transition-colors"
+            >
+              Admin Console
+            </button>
+          </div>
+        </div>
+      )}
+
+      {draftPaused && !effectiveIdeaModalOpen && canCreateIdea && (
         <div className="mb-4 rounded-[0.75rem] border border-cyan-primary/35 bg-cyan-primary/10 px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
           <span className="text-[0.875rem]">Your unsubmitted idea is kept while you review.</span>
           <button
             type="button"
             className="text-[0.875rem] font-semibold underline cursor-pointer"
-            onClick={() => setIdeaModalOpen(true)}
+            onClick={() => navigate(ROUTES.app.ideaNew)}
           >
             Back to my idea
           </button>
         </div>
       )}
 
-      {selectedProjectId ? (
+      {section === 'project-detail' && selectedProjectId ? (
         <ProjectPageView
           user={user}
           projectId={selectedProjectId}
@@ -246,7 +373,17 @@ export function AiHubWorkspace({
           onBack={handleBackFromProject}
           onProjectUpdated={handleProjectUpdated}
         />
-      ) : activeTab === 'all-ideas' && selectedIdeaId ? (
+      ) : section === 'projects' ? (
+        <ProjectsListView
+          mode="my-projects"
+          user={user}
+          projects={projects}
+          loading={projectsLoading}
+          error={projectsError}
+          onRetry={loadProjects}
+          onOpenProject={(projectId) => handleOpenProject(projectId)}
+        />
+      ) : section === 'idea-detail' && selectedIdeaId ? (
         <IdeaDetailView
           user={user}
           ideaId={selectedIdeaId}
@@ -254,14 +391,7 @@ export function AiHubWorkspace({
           refreshToken={ideaDetailRefreshToken}
           scrollToComments={scrollToCommentsOnOpen}
           onScrolledToComments={clearScrollToComments}
-          onBack={() => {
-            setSearchParams((prev) => {
-              const next = new URLSearchParams(prev);
-              next.delete('idea');
-              next.delete('comments');
-              return next;
-            });
-          }}
+          onBack={() => navigate(ROUTES.app.ideas)}
           onIdeaUpdated={handleIdeaUpdated}
           onIdeaSubmitted={() => {
             refreshIdeasList();
@@ -269,6 +399,7 @@ export function AiHubWorkspace({
           }}
           onIdeaDeleted={handleIdeaDeleted}
           onEditIdea={(idea, options) => {
+            if (!canCreateIdea) return;
             if (draftPaused) {
               setPendingEditIdea(idea);
               return;
@@ -279,7 +410,31 @@ export function AiHubWorkspace({
           }}
           onOpenProject={(projectId) => handleOpenProject(projectId)}
         />
-      ) : activeTab === 'all-ideas' ? (
+      ) : section === 'articles' || section === 'article-detail' ? (
+        <ArticlesView
+          user={user}
+          routeArticleId={section === 'article-detail' ? selectedArticleId : null}
+          onOpenArticle={(articleId, options) =>
+            navigate(
+              buildArticleDetailPath(articleId, {
+                comments: options?.scrollToComments,
+              }),
+            )
+          }
+          onCloseArticle={() => navigate(ROUTES.app.articles)}
+          onShareIdea={
+            canCreateIdea
+              ? () => {
+                  setEditingIdea(null);
+                  setIdeaModalInitialError(undefined);
+                  navigate(ROUTES.app.ideaNew);
+                }
+              : undefined
+          }
+          autoOpenComposer={openAddArticle}
+          onComposerOpened={() => setOpenAddArticle(false)}
+        />
+      ) : (
         <IdeasView
           user={user}
           ideas={ideas}
@@ -289,53 +444,36 @@ export function AiHubWorkspace({
           onIdeasUpdated={setIdeas}
           refreshToken={ideasRefreshToken}
           onSelectIdea={(ideaId, options) => {
-            setSearchParams((prev) => {
-              const next = new URLSearchParams(prev);
-              next.set('idea', String(ideaId));
-              if (options?.scrollToComments) {
-                next.set('comments', '1');
-              } else {
-                next.delete('comments');
-              }
-              return next;
-            });
+            navigate(
+              buildIdeaDetailPath(ideaId, {
+                comments: options?.scrollToComments,
+              }),
+            );
           }}
           onOpenNewIdea={() => {
+            if (!canCreateIdea) return;
             setEditingIdea(null);
             setIdeaModalInitialError(undefined);
-            setIdeaModalOpen(true);
+            navigate(ROUTES.app.ideaNew);
           }}
           onAddArticle={handleOpenAddArticle}
         />
-      ) : (
-        <ArticlesView
-          user={user}
-          onShareIdea={() => {
-            setEditingIdea(null);
-            setIdeaModalInitialError(undefined);
-            setIdeaModalOpen(true);
-          }}
-          autoOpenComposer={openAddArticle}
-          onComposerOpened={() => setOpenAddArticle(false)}
-        />
       )}
 
-      <IdeaFormModal
-        open={ideaModalOpen}
-        user={user}
-        editingIdea={editingIdea}
-        initialError={ideaModalInitialError}
-        onClose={() => {
-          setIdeaModalOpen(false);
-          setEditingIdea(null);
-          setIdeaModalInitialError(undefined);
-        }}
-        onSaved={(saved, meta) => {
-          setIdeaModalInitialError(undefined);
-          handleIdeaSaved(saved, meta);
-        }}
-        onViewIdea={handleViewIdea}
-      />
+      {canCreateIdea && (
+        <IdeaFormModal
+          open={effectiveIdeaModalOpen}
+          user={user}
+          editingIdea={editingIdea}
+          initialError={ideaModalInitialError}
+          onClose={handleCloseIdeaModal}
+          onSaved={(saved, meta) => {
+            setIdeaModalInitialError(undefined);
+            handleIdeaSaved(saved, meta);
+          }}
+          onViewIdea={handleViewIdea}
+        />
+      )}
 
       {pendingEditIdea && (
         <div

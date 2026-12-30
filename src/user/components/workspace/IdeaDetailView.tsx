@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
+import { getUserPermissions } from '../../../shared/auth/permissions';
 import { isAbortError } from '../../api/apiClient';
 import type { AuthUser } from '../../api/authApi';
 import { isUsingMock, workspaceService } from '../../services/workspaceService';
@@ -167,6 +168,7 @@ export function IdeaDetailView({
   onOpenProject,
 }: IdeaDetailViewProps) {
   const { showToast } = useToast();
+  const canCreateIdea = getUserPermissions(user).canCreateIdea;
   const userId = String(user.id);
   const userEmailLower = user.email.trim().toLowerCase();
 
@@ -718,6 +720,7 @@ export function IdeaDetailView({
   };
 
   const handleSubmitDraft = async () => {
+    if (!canCreateIdea) return;
     const current = ideaRef.current;
     if (!current || current.status !== 'Draft' || isSubmittingDraft || isDeletingIdea) return;
 
@@ -835,11 +838,13 @@ export function IdeaDetailView({
   const isCollaborationClosed = idea.status === 'On Progress' || idea.status === 'Launched';
 
   const canEdit =
+    canCreateIdea &&
     isOwner &&
     (idea.status === 'Draft' ||
       idea.status === 'Pending Approval' ||
       idea.status === 'Changes Requested');
   const canDelete =
+    canCreateIdea &&
     isOwner &&
     (idea.status === 'Draft' ||
       idea.status === 'Pending Approval' ||

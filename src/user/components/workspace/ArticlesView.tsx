@@ -8,6 +8,7 @@ import {
   type FormEvent,
 } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { getUserPermissions } from '../../../shared/auth/permissions';
 import type { AuthUser } from '../../api/authApi';
 import { workspaceService } from '../../services/workspaceService';
 import type {
@@ -40,7 +41,10 @@ import {
 
 interface ArticlesViewProps {
   user: AuthUser;
-  onShareIdea: () => void;
+  onShareIdea?: () => void;
+  routeArticleId?: string | null;
+  onOpenArticle?: (articleId: string, options?: { scrollToComments?: boolean }) => void;
+  onCloseArticle?: () => void;
   autoOpenComposer?: boolean;
   onComposerOpened?: () => void;
 }
@@ -155,9 +159,13 @@ function CommentAvatar({ name }: { name: string }) {
 export function ArticlesView({
   user,
   onShareIdea,
+  routeArticleId,
+  onOpenArticle,
+  onCloseArticle,
   autoOpenComposer = false,
   onComposerOpened,
 }: ArticlesViewProps) {
+  const canCreateIdea = getUserPermissions(user).canCreateIdea;
   const userId = String(user.id);
   const userEmailLower = user.email.trim().toLowerCase();
   const deleteDialogTitleId = useId();
@@ -180,7 +188,8 @@ export function ArticlesView({
   const [composerOpen, setComposerOpen] = useState(false);
   const [editingArticle, setEditingArticle] = useState<ArticleItem | null>(null);
 
-  const selectedArticleId = searchParams.get('article') || null;
+  const selectedArticleId =
+    routeArticleId !== undefined ? routeArticleId : searchParams.get('article') || null;
   const scrollToCommentsOnOpen = searchParams.get('comments') === '1';
   const [detailArticle, setDetailArticle] = useState<ArticleItem | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -567,18 +576,22 @@ export function ArticlesView({
   }, []);
 
   const performBackToArticles = useCallback(() => {
+    setDetailArticle(null);
+    setDetailError(null);
+    setCopiedArticleId(null);
+    resetCommentState();
+    setActionError(null);
+    if (onCloseArticle) {
+      onCloseArticle();
+      return;
+    }
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
       next.delete('article');
       next.delete('comments');
       return next;
     });
-    setDetailArticle(null);
-    setDetailError(null);
-    setCopiedArticleId(null);
-    resetCommentState();
-    setActionError(null);
-  }, [resetCommentState, setSearchParams]);
+  }, [onCloseArticle, resetCommentState, setSearchParams]);
 
   const handleRequestBackToArticles = () => {
     if (hasUnsavedCommentChanges) {
@@ -655,9 +668,16 @@ export function ArticlesView({
     setEditingArticle(null);
 
     if (mode === 'create') {
+      if (onCloseArticle) {
+        onCloseArticle();
+      }
       setSearchParams((prev) => {
         const next = new URLSearchParams(prev);
-        next.set('tab', 'articles');
+        if (!onOpenArticle) {
+          next.set('tab', 'articles');
+        } else {
+          next.delete('tab');
+        }
         next.set('atab', 'mine');
         next.delete('topic');
         next.delete('article');
@@ -717,18 +737,22 @@ export function ArticlesView({
       setConfirmDeleteArticle(null);
       setArticles((prev) => prev.filter((item) => item.id !== targetId));
       if (selectedArticleId === targetId) {
-        setSearchParams(
-          (prev) => {
-            const next = new URLSearchParams(prev);
-            next.delete('article');
-            next.delete('comments');
-            return next;
-          },
-          { replace: true },
-        );
         setDetailArticle(null);
         setCopiedArticleId(null);
         resetCommentState();
+        if (onCloseArticle) {
+          onCloseArticle();
+        } else {
+          setSearchParams(
+            (prev) => {
+              const next = new URLSearchParams(prev);
+              next.delete('article');
+              next.delete('comments');
+              return next;
+            },
+            { replace: true },
+          );
+        }
       }
       showToast('Article deleted');
       setRefreshToken((prev) => prev + 1);
@@ -1735,15 +1759,25 @@ export function ArticlesView({
     }
   }
 
-  const headerActions: readonly PageHeaderAction[] = [
-    { label: 'Share Idea', icon: 'add', onClick: onShareIdea, variant: 'outline' },
-    {
-      label: 'Add Article',
-      icon: 'edit_square',
-      onClick: handleOpenCreateModal,
-      variant: 'primary',
-    },
-  ];
+  const headerActions: readonly PageHeaderAction[] =
+    canCreateIdea && onShareIdea
+      ? [
+          { label: 'Share Idea', icon: 'add', onClick: onShareIdea, variant: 'outline' },
+          {
+            label: 'Add Article',
+            icon: 'edit_square',
+            onClick: handleOpenCreateModal,
+            variant: 'primary',
+          },
+        ]
+      : [
+          {
+            label: 'Add Article',
+            icon: 'edit_square',
+            onClick: handleOpenCreateModal,
+            variant: 'primary',
+          },
+        ];
 
   const articleTabs: ReadonlyArray<FilterTabItem<ArticleTab>> = [
     {
@@ -1785,7 +1819,11 @@ export function ArticlesView({
           onChange={(tab) => {
             setSearchParams((prev) => {
               const next = new URLSearchParams(prev);
-              next.set('tab', 'articles');
+              if (!onOpenArticle) {
+                next.set('tab', 'articles');
+              } else {
+                next.delete('tab');
+              }
               if (tab === 'mine') {
                 next.set('atab', 'mine');
               } else {
@@ -1908,9 +1946,9 @@ export function ArticlesView({
               handleOpenCreateModal();
             }
           }}
-          secondaryActionLabel="Share Idea"
-          secondaryActionIcon="add"
-          onSecondaryAction={onShareIdea}
+          secondaryActionLabel={canCreateIdea && onShareIdea ? 'Share Idea' : undefined}
+          secondaryActionIcon={canCreateIdea && onShareIdea ? 'add' : undefined}
+          onSecondaryAction={canCreateIdea && onShareIdea ? onShareIdea : undefined}
         />
       ) : (
         <>
@@ -1936,13 +1974,17 @@ export function ArticlesView({
                   coverImageUrl={validCover}
                   coverImageAlt={article.title}
                   onClick={() => {
-                    setSearchParams((prev) => {
-                      const next = new URLSearchParams(prev);
-                      next.set('tab', 'articles');
-                      next.set('article', article.id);
-                      next.delete('comments');
-                      return next;
-                    });
+                    if (onOpenArticle) {
+                      onOpenArticle(article.id);
+                    } else {
+                      setSearchParams((prev) => {
+                        const next = new URLSearchParams(prev);
+                        next.set('tab', 'articles');
+                        next.set('article', article.id);
+                        next.delete('comments');
+                        return next;
+                      });
+                    }
                     setDetailArticle(article);
                     setCopiedArticleId(null);
                     resetCommentState();
@@ -1996,13 +2038,17 @@ export function ArticlesView({
                   onOpenComments={
                     isPublished
                       ? () => {
-                          setSearchParams((prev) => {
-                            const next = new URLSearchParams(prev);
-                            next.set('tab', 'articles');
-                            next.set('article', article.id);
-                            next.set('comments', '1');
-                            return next;
-                          });
+                          if (onOpenArticle) {
+                            onOpenArticle(article.id, { scrollToComments: true });
+                          } else {
+                            setSearchParams((prev) => {
+                              const next = new URLSearchParams(prev);
+                              next.set('tab', 'articles');
+                              next.set('article', article.id);
+                              next.set('comments', '1');
+                              return next;
+                            });
+                          }
                           setDetailArticle(article);
                           setCopiedArticleId(null);
                           resetCommentState();

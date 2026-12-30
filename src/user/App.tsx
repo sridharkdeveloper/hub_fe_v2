@@ -1,13 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { useAuth } from '../shared/auth/AuthContext';
 import {
-  hasInMemorySession,
-  hasStoredSessionHint,
-  logoutUser,
-  restoreInitialSession,
-  setOnSessionExpired,
-  type AuthUser,
-} from './api/authApi';
+  AdminRoute,
+  AuthenticatedRoute,
+  CrossPortalRedirect,
+  IdeaCreationRoute,
+  PublicRoute,
+} from '../shared/routing/RouteGuards';
+import { ROUTES } from '../shared/routing/routes';
+import type { AuthUser } from './api/authApi';
 import { AiHubWorkspace } from './components/AiHubWorkspace';
 import { AuthFormStep } from './components/AuthFormStep';
 import { ConfirmRegistrationStep } from './components/ConfirmRegistrationStep';
@@ -20,6 +22,7 @@ import { ToastProvider } from './components/ui/Toast';
 interface LoginLocationState {
   email?: string;
   banner?: string;
+  from?: string;
 }
 
 interface RegisterLocationState {
@@ -57,12 +60,15 @@ function LoginRoute({ onLoginSuccess }: { onLoginSuccess: (user: AuthUser) => vo
   useEffect(() => {
     if (state?.banner) {
       setBanner(state.banner);
-      navigate(location.pathname, {
+      navigate(`${location.pathname}${location.search}`, {
         replace: true,
-        state: state.email ? { email: state.email } : null,
+        state: {
+          ...(state.email ? { email: state.email } : {}),
+          ...(state.from ? { from: state.from } : {}),
+        },
       });
     }
-  }, [location.pathname, state?.banner, state?.email, navigate]);
+  }, [location.pathname, location.search, state?.banner, state?.email, state?.from, navigate]);
 
   return (
     <AuthLayout activeStage={1} ariaLabel="Employee login form">
@@ -73,13 +79,13 @@ function LoginRoute({ onLoginSuccess }: { onLoginSuccess: (user: AuthUser) => vo
         initialBanner={banner}
         onModeChange={(nextMode) => {
           if (nextMode === 'register') {
-            navigate('/register');
+            navigate(ROUTES.public.register);
           }
         }}
         onRegisterSuccess={() => {}}
         onLoginSuccess={onLoginSuccess}
         onEmailNotVerified={(email) =>
-          navigate('/verify-email', {
+          navigate(ROUTES.public.verifyEmail, {
             state: {
               email,
               resendAfterSeconds: 0,
@@ -90,7 +96,7 @@ function LoginRoute({ onLoginSuccess }: { onLoginSuccess: (user: AuthUser) => vo
           })
         }
         onForgotPassword={(email) =>
-          navigate('/forgot-password', {
+          navigate(ROUTES.public.forgotPassword, {
             state: email ? ({ email } satisfies ForgotPasswordLocationState) : undefined,
           })
         }
@@ -112,13 +118,13 @@ function RegisterRoute() {
         initialEmail={state?.email ?? ''}
         onModeChange={(nextMode, nextEmail) => {
           if (nextMode === 'login') {
-            navigate('/login', {
+            navigate(ROUTES.public.login, {
               state: nextEmail ? ({ email: nextEmail } satisfies LoginLocationState) : undefined,
             });
           }
         }}
         onRegisterSuccess={({ email, resendAfterSeconds }) =>
-          navigate('/verify-email', {
+          navigate(ROUTES.public.verifyEmail, {
             state: {
               email,
               resendAfterSeconds,
@@ -140,7 +146,7 @@ function VerifyEmailRoute() {
   const email = state?.email?.trim() ?? '';
 
   if (!email) {
-    return <Navigate to="/register" replace />;
+    return <Navigate to={ROUTES.public.register} replace />;
   }
 
   return (
@@ -150,14 +156,14 @@ function VerifyEmailRoute() {
         initialResendAfterSeconds={state?.resendAfterSeconds ?? 0}
         initialBanner={state?.banner ?? null}
         initialBannerIsError={state?.isErrorBanner ?? false}
-        onMissingEmail={() => navigate('/register', { replace: true })}
+        onMissingEmail={() => navigate(ROUTES.public.register, { replace: true })}
         onConfirmSuccess={() =>
-          navigate('/registration-success', {
+          navigate(ROUTES.public.registrationSuccess, {
             replace: true,
             state: { email, verified: true } satisfies RegistrationSuccessLocationState,
           })
         }
-        onBackToRegister={() => navigate('/register')}
+        onBackToRegister={() => navigate(ROUTES.public.register)}
       />
     </AuthLayout>
   );
@@ -169,14 +175,14 @@ function RegistrationSuccessRoute() {
   const state = (location.state as RegistrationSuccessLocationState | null) ?? null;
 
   if (!state?.verified) {
-    return <Navigate to="/login" replace />;
+    return <Navigate to={ROUTES.public.login} replace />;
   }
 
   return (
     <AuthLayout activeStage={3} ariaLabel="Registration successful">
       <RegistrationSuccessStep
         onGoToLogin={() =>
-          navigate('/login', {
+          navigate(ROUTES.public.login, {
             replace: true,
             state: {
               email: state.email ?? '',
@@ -199,7 +205,7 @@ function ForgotPasswordRoute() {
       <ForgotPasswordStep
         initialEmail={state?.email ?? ''}
         onSuccess={({ email, resendAfterSeconds }) =>
-          navigate('/reset-password', {
+          navigate(ROUTES.public.resetPassword, {
             state: {
               email,
               resendAfterSeconds,
@@ -207,7 +213,7 @@ function ForgotPasswordRoute() {
             } satisfies ResetPasswordLocationState,
           })
         }
-        onBackToLogin={() => navigate('/login')}
+        onBackToLogin={() => navigate(ROUTES.public.login)}
       />
     </AuthLayout>
   );
@@ -220,7 +226,7 @@ function ResetPasswordRoute() {
   const email = state?.email?.trim() ?? '';
 
   if (!email) {
-    return <Navigate to="/forgot-password" replace />;
+    return <Navigate to={ROUTES.public.forgotPassword} replace />;
   }
 
   return (
@@ -229,14 +235,14 @@ function ResetPasswordRoute() {
         email={email}
         initialResendAfterSeconds={state?.resendAfterSeconds ?? 0}
         initialBanner={state?.banner ?? null}
-        onMissingEmail={() => navigate('/forgot-password', { replace: true })}
+        onMissingEmail={() => navigate(ROUTES.public.forgotPassword, { replace: true })}
         onChangeEmail={() =>
-          navigate('/forgot-password', {
+          navigate(ROUTES.public.forgotPassword, {
             state: { email } satisfies ForgotPasswordLocationState,
           })
         }
         onSuccess={(resetEmail) =>
-          navigate('/login', {
+          navigate(ROUTES.public.login, {
             replace: true,
             state: {
               email: resetEmail,
@@ -249,70 +255,59 @@ function ResetPasswordRoute() {
   );
 }
 
+function WorkspaceElement({
+  section,
+}: {
+  section:
+    | 'ideas'
+    | 'idea-new'
+    | 'idea-detail'
+    | 'articles'
+    | 'article-detail'
+    | 'projects'
+    | 'project-detail';
+}) {
+  const navigate = useNavigate();
+  const { user, updateUser, logout, isLoggingOut } = useAuth();
+
+  const handleLogout = useCallback(async () => {
+    await logout();
+    navigate(ROUTES.public.login, { replace: true });
+  }, [logout, navigate]);
+
+  if (!user) return null;
+
+  return (
+    <AiHubWorkspace
+      user={user}
+      section={section}
+      onUserUpdated={updateUser}
+      onLogout={handleLogout}
+      isLoggingOut={isLoggingOut}
+    />
+  );
+}
+
 export default function App() {
   const location = useLocation();
   const navigate = useNavigate();
-  const shouldAttemptInitialRestore =
-    location.pathname === '/app' || hasStoredSessionHint();
-  const didStartRestoreRef = useRef(false);
-  const [isRestoringSession, setIsRestoringSession] = useState(shouldAttemptInitialRestore);
-  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
-  const [isLoggingOut, setIsLoggingOut] = useState(false);
-
-  const handleSessionExpired = useCallback(() => {
-    setCurrentUser(null);
-    navigate('/login', { replace: true });
-  }, [navigate]);
+  const {
+    user,
+    isAuthenticated,
+    isRestoringSession,
+    permissions,
+    loginSuccess,
+    setSessionExpiredCallback,
+  } = useAuth();
 
   useEffect(() => {
-    setOnSessionExpired(handleSessionExpired);
-    return () => {
-      setOnSessionExpired(null);
-    };
-  }, [handleSessionExpired]);
-
-  useEffect(() => {
-    if (didStartRestoreRef.current) return;
-    didStartRestoreRef.current = true;
-
-    if (!shouldAttemptInitialRestore) {
-      setIsRestoringSession(false);
-      return;
-    }
-
-    let active = true;
-
-    restoreInitialSession().then((session) => {
-      if (!active) return;
-      if (session?.user) {
-        setCurrentUser(session.user);
-      }
-      setIsRestoringSession(false);
+    setSessionExpiredCallback(() => {
+      navigate(ROUTES.public.login, { replace: true });
     });
-
     return () => {
-      active = false;
+      setSessionExpiredCallback(null);
     };
-  }, [shouldAttemptInitialRestore]);
-
-  const handleLoginSuccess = (user: AuthUser) => {
-    setCurrentUser(user);
-    navigate('/app', { replace: true });
-  };
-
-  const handleLogout = async () => {
-    if (isLoggingOut) return;
-    setIsLoggingOut(true);
-    try {
-      await logoutUser();
-    } catch {
-      // In-memory session is always cleared inside logoutUser()
-    } finally {
-      setIsLoggingOut(false);
-      setCurrentUser(null);
-      navigate('/login', { replace: true });
-    }
-  };
+  }, [navigate, setSessionExpiredCallback]);
 
   if (isRestoringSession) {
     return (
@@ -334,66 +329,179 @@ export default function App() {
     );
   }
 
-  const isAuthenticated = Boolean(currentUser && hasInMemorySession());
-
   return (
     <ToastProvider>
       <Routes>
-        <Route path="/" element={<Navigate to={isAuthenticated ? '/app' : '/login'} replace />} />
-
         <Route
-          path="/login"
+          path={ROUTES.root}
           element={
-            isAuthenticated ? (
-              <Navigate to="/app" replace />
+            isAuthenticated && user ? (
+              permissions.isAdmin ? (
+                <CrossPortalRedirect
+                  to={ROUTES.admin.overview}
+                  label="Redirecting to Admin Console..."
+                />
+              ) : (
+                <Navigate to={ROUTES.app.root} replace />
+              )
             ) : (
-              <LoginRoute onLoginSuccess={handleLoginSuccess} />
+              <Navigate to={ROUTES.public.login} replace />
             )
           }
         />
 
         <Route
-          path="/register"
-          element={isAuthenticated ? <Navigate to="/app" replace /> : <RegisterRoute />}
-        />
-
-        <Route
-          path="/verify-email"
-          element={isAuthenticated ? <Navigate to="/app" replace /> : <VerifyEmailRoute />}
-        />
-
-        <Route
-          path="/registration-success"
-          element={isAuthenticated ? <Navigate to="/app" replace /> : <RegistrationSuccessRoute />}
-        />
-
-        <Route
-          path="/forgot-password"
-          element={isAuthenticated ? <Navigate to="/app" replace /> : <ForgotPasswordRoute />}
-        />
-
-        <Route
-          path="/reset-password"
-          element={isAuthenticated ? <Navigate to="/app" replace /> : <ResetPasswordRoute />}
-        />
-
-        <Route
-          path="/app"
+          path={ROUTES.public.login}
           element={
-            isAuthenticated && currentUser ? (
-              <AiHubWorkspace
-                user={currentUser}
-                onUserUpdated={setCurrentUser}
-                onLogout={handleLogout}
-                isLoggingOut={isLoggingOut}
+            <PublicRoute>
+              <LoginRoute onLoginSuccess={loginSuccess} />
+            </PublicRoute>
+          }
+        />
+
+        <Route
+          path={ROUTES.public.register}
+          element={
+            <PublicRoute>
+              <RegisterRoute />
+            </PublicRoute>
+          }
+        />
+
+        <Route
+          path={ROUTES.public.verifyEmail}
+          element={
+            <PublicRoute>
+              <VerifyEmailRoute />
+            </PublicRoute>
+          }
+        />
+
+        <Route
+          path={ROUTES.public.registrationSuccess}
+          element={
+            <PublicRoute>
+              <RegistrationSuccessRoute />
+            </PublicRoute>
+          }
+        />
+
+        <Route
+          path={ROUTES.public.forgotPassword}
+          element={
+            <PublicRoute>
+              <ForgotPasswordRoute />
+            </PublicRoute>
+          }
+        />
+
+        <Route
+          path={ROUTES.public.resetPassword}
+          element={
+            <PublicRoute>
+              <ResetPasswordRoute />
+            </PublicRoute>
+          }
+        />
+
+        {/* Employee AI Hub Workspace routes */}
+        <Route
+          path={ROUTES.app.root}
+          element={
+            <AuthenticatedRoute>
+              <WorkspaceElement section="ideas" />
+            </AuthenticatedRoute>
+          }
+        />
+        <Route
+          path={ROUTES.app.ideas}
+          element={
+            <AuthenticatedRoute>
+              <WorkspaceElement section="ideas" />
+            </AuthenticatedRoute>
+          }
+        />
+        <Route
+          path={ROUTES.app.ideaNew}
+          element={
+            <AuthenticatedRoute>
+              <IdeaCreationRoute>
+                <WorkspaceElement section="idea-new" />
+              </IdeaCreationRoute>
+            </AuthenticatedRoute>
+          }
+        />
+        <Route
+          path={ROUTES.app.ideaDetail}
+          element={
+            <AuthenticatedRoute>
+              <WorkspaceElement section="idea-detail" />
+            </AuthenticatedRoute>
+          }
+        />
+        <Route
+          path={ROUTES.app.articles}
+          element={
+            <AuthenticatedRoute>
+              <WorkspaceElement section="articles" />
+            </AuthenticatedRoute>
+          }
+        />
+        <Route
+          path={ROUTES.app.articleDetail}
+          element={
+            <AuthenticatedRoute>
+              <WorkspaceElement section="article-detail" />
+            </AuthenticatedRoute>
+          }
+        />
+        <Route
+          path={ROUTES.app.projects}
+          element={
+            <AuthenticatedRoute>
+              <WorkspaceElement section="projects" />
+            </AuthenticatedRoute>
+          }
+        />
+        <Route
+          path={ROUTES.app.projectDetail}
+          element={
+            <AuthenticatedRoute>
+              <WorkspaceElement section="project-detail" />
+            </AuthenticatedRoute>
+          }
+        />
+
+        {/* Admin MPA handover route */}
+        <Route
+          path="/admin/*"
+          element={
+            <AdminRoute>
+              <CrossPortalRedirect
+                to={`${location.pathname}${location.search}${location.hash}`}
+                label="Redirecting to Admin Dashboard..."
               />
-            ) : (
-              <Navigate to="/login" replace />
-            )
+            </AdminRoute>
           }
         />
 
-        <Route path="*" element={<Navigate to={isAuthenticated ? '/app' : '/login'} replace />} />
+        <Route
+          path="*"
+          element={
+            isAuthenticated && user ? (
+              permissions.isAdmin ? (
+                <CrossPortalRedirect
+                  to={ROUTES.admin.overview}
+                  label="Redirecting to Admin Console..."
+                />
+              ) : (
+                <Navigate to={ROUTES.app.root} replace />
+              )
+            ) : (
+              <Navigate to={ROUTES.public.login} replace />
+            )
+          }
+        />
       </Routes>
     </ToastProvider>
   );

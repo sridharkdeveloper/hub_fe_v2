@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { getUserPermissions } from '../../../shared/auth/permissions';
 import { isAbortError } from '../../api/apiClient';
 import type { AuthUser } from '../../api/authApi';
 import { workspaceService } from '../../services/workspaceService';
@@ -496,10 +497,14 @@ export function IdeasView({
     })),
   ];
 
-  const headerActions: readonly PageHeaderAction[] = [
-    { label: 'Add Article', icon: 'article', onClick: onAddArticle, variant: 'outline' },
-    { label: 'Share Idea', icon: 'add', onClick: onOpenNewIdea, variant: 'primary' },
-  ];
+  const canCreateIdea = useMemo(() => getUserPermissions(user).canCreateIdea, [user]);
+
+  const headerActions: readonly PageHeaderAction[] = canCreateIdea
+    ? [
+        { label: 'Add Article', icon: 'article', onClick: onAddArticle, variant: 'outline' },
+        { label: 'Share Idea', icon: 'add', onClick: onOpenNewIdea, variant: 'primary' },
+      ]
+    : [{ label: 'Add Article', icon: 'article', onClick: onAddArticle, variant: 'primary' }];
 
   return (
     <div className="w-full max-w-[1280px] mx-auto flex flex-col gap-4 sm:gap-6 min-w-0">
@@ -582,19 +587,41 @@ export function IdeasView({
           icon={getIdeaTabIcon(filter)}
           accentColor={getIdeaFilterColor(filter)}
           title="No ideas match this view"
-          description="Clear your filters or share a new idea to get started."
-          actionLabel={filter !== 'all' || searchQuery ? 'Reset filters' : 'Share Idea'}
-          actionIcon={filter !== 'all' || searchQuery ? 'refresh' : 'add'}
-          onAction={() => {
-            if (filter !== 'all' || searchQuery) {
-              handleResetFilters();
-            } else {
-              onOpenNewIdea();
-            }
-          }}
-          secondaryActionLabel={filter !== 'all' || searchQuery ? 'Share Idea' : undefined}
-          secondaryActionIcon={filter !== 'all' || searchQuery ? 'add' : undefined}
-          onSecondaryAction={filter !== 'all' || searchQuery ? onOpenNewIdea : undefined}
+          description={
+            canCreateIdea
+              ? 'Clear your filters or share a new idea to get started.'
+              : 'Clear your filters or review incoming submissions in Admin Console.'
+          }
+          actionLabel={
+            filter !== 'all' || searchQuery
+              ? 'Reset filters'
+              : canCreateIdea
+                ? 'Share Idea'
+                : undefined
+          }
+          actionIcon={
+            filter !== 'all' || searchQuery
+              ? 'refresh'
+              : canCreateIdea
+                ? 'add'
+                : undefined
+          }
+          onAction={
+            filter !== 'all' || searchQuery
+              ? handleResetFilters
+              : canCreateIdea
+                ? onOpenNewIdea
+                : undefined
+          }
+          secondaryActionLabel={
+            canCreateIdea && (filter !== 'all' || searchQuery) ? 'Share Idea' : undefined
+          }
+          secondaryActionIcon={
+            canCreateIdea && (filter !== 'all' || searchQuery) ? 'add' : undefined
+          }
+          onSecondaryAction={
+            canCreateIdea && (filter !== 'all' || searchQuery) ? onOpenNewIdea : undefined
+          }
         />
       ) : (
         <>

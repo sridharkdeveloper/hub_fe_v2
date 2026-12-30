@@ -1,4 +1,6 @@
 import { useEffect } from 'react';
+import { isDevRoleSwitcherEnabled } from '../../shared/auth/permissions';
+import { navigateAcrossPortal, ROUTES } from '../../shared/routing/routes';
 import { DirectoryEmployee, HubSettings, NavSection, RoleSession, UserRole } from '../types';
 import { MobileNavItem } from './BottomNav';
 import { Avatar } from './DesignPrimitives';
@@ -187,44 +189,46 @@ export function Drawer({
 
         {/* Role Switcher & Active User Card */}
         <div className="pt-4 border-t border-line space-y-3">
-          <div className="space-y-1.5">
-            <p className="font-label text-[11px] text-ink-subtle font-medium">Test Role Switcher</p>
-            <div className="grid grid-cols-3 gap-1 bg-surface-subtle p-1 rounded-lg border border-line">
-              {ROLES.map((r) => (
-                <button
-                  key={r}
-                  type="button"
-                  onClick={() => onSwitchRole(r)}
-                  className={`py-1.5 rounded-md font-label text-[12px] transition-colors ${
-                    session.role === r
-                      ? 'bg-brand text-brand-on font-semibold'
-                      : 'text-ink-muted hover:text-ink'
-                  }`}
+          {import.meta.env.DEV && isDevRoleSwitcherEnabled() && (
+            <div className="space-y-1.5">
+              <p className="font-label text-[11px] text-ink-subtle font-medium">Test Role Switcher</p>
+              <div className="grid grid-cols-3 gap-1 bg-surface-subtle p-1 rounded-lg border border-line">
+                {ROLES.map((r) => (
+                  <button
+                    key={r}
+                    type="button"
+                    onClick={() => onSwitchRole(r)}
+                    className={`py-1.5 rounded-md font-label text-[12px] transition-colors ${
+                      session.role === r
+                        ? 'bg-brand text-brand-on font-semibold'
+                        : 'text-ink-muted hover:text-ink'
+                    }`}
+                  >
+                    {r}
+                  </button>
+                ))}
+              </div>
+              {session.role !== 'Admin' && (
+                <select
+                  aria-label="Act as employee"
+                  value={session.userEmail}
+                  onChange={(e) => {
+                    const emp = employees.find((x) => x.email === e.target.value);
+                    if (emp) onSelectPersona(emp);
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-surface border border-line text-ink font-body text-[12px]"
                 >
-                  {r}
-                </button>
-              ))}
+                  {employees
+                    .filter((e) => !e.isArchived)
+                    .map((emp) => (
+                      <option key={emp.id} value={emp.email}>
+                        {emp.name} ({emp.functionalTeam})
+                      </option>
+                    ))}
+                </select>
+              )}
             </div>
-            {session.role !== 'Admin' && (
-              <select
-                aria-label="Act as employee"
-                value={session.userEmail}
-                onChange={(e) => {
-                  const emp = employees.find((x) => x.email === e.target.value);
-                  if (emp) onSelectPersona(emp);
-                }}
-                className="w-full px-2.5 py-1.5 rounded-lg bg-surface border border-line text-ink font-body text-[12px]"
-              >
-                {employees
-                  .filter((e) => !e.isArchived)
-                  .map((emp) => (
-                    <option key={emp.id} value={emp.email}>
-                      {emp.name} ({emp.functionalTeam})
-                    </option>
-                  ))}
-              </select>
-            )}
-          </div>
+          )}
 
           <div className="bg-surface-subtle rounded-lg p-3 flex items-center gap-3 border border-line">
             <Avatar
@@ -241,6 +245,20 @@ export function Drawer({
               </p>
             </div>
           </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              navigateAcrossPortal(ROUTES.app.ideas);
+            }}
+            className="w-full min-h-[2.5rem] px-4 py-2 rounded-[0.5rem] border border-line bg-surface text-ink text-[0.875rem] font-semibold hover:bg-surface-subtle inline-flex items-center justify-between gap-2 transition-colors"
+          >
+            <span>Employee Portal</span>
+            <span className="material-symbols-outlined text-[1rem] text-ink-muted" aria-hidden="true">
+              open_in_new
+            </span>
+          </button>
 
           <button
             type="button"

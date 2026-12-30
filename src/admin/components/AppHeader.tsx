@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { isDevRoleSwitcherEnabled } from '../../shared/auth/permissions';
+import { navigateAcrossPortal, ROUTES } from '../../shared/routing/routes';
 import { AI_HUB_LOGO_URL } from '../data/seedData';
 import { DirectoryEmployee, HubSettings, NavSection, RoleSession, UserRole } from '../types';
 import { ThemeMode } from '../utils/theme';
@@ -116,6 +118,8 @@ export function AppHeader({
     setSettingsOpen(false);
   };
 
+  const showDevSwitcher = import.meta.env.DEV && isDevRoleSwitcherEnabled();
+
   return (
     <>
       <header className="sticky top-0 lg:static z-30 w-full shrink-0 bg-surface border-b border-line pt-[env(safe-area-inset-top)]">
@@ -144,7 +148,7 @@ export function AppHeader({
                 <button
                   type="button"
                   aria-expanded={accountOpen}
-                  aria-label="Account and test role"
+                  aria-label={showDevSwitcher ? 'Account and test role' : 'Account menu'}
                   onClick={() => {
                     setSettingsOpen(false);
                     setAccountOpen((v) => !v);
@@ -164,43 +168,60 @@ export function AppHeader({
                       </p>
                       <p className="text-[0.75rem] text-ink-subtle truncate">{session.userEmail}</p>
                     </div>
-                    <div className="space-y-1.5">
-                      <p className="text-[0.75rem] font-medium text-ink-muted">Role switcher (test modes)</p>
-                      <div role="group" aria-label="Switch testing role" className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-surface-subtle border border-line">
-                        {(['Admin', 'Captain', 'Member'] as UserRole[]).map((r) => (
-                          <button
-                            key={r}
-                            type="button"
-                            aria-pressed={session.role === r}
-                            onClick={() => onSwitchRole(r)}
-                            className={`py-1.5 rounded-lg text-[0.8125rem] ${
-                              session.role === r ? 'bg-brand text-brand-on font-semibold' : 'text-ink-muted hover:text-ink'
-                            }`}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAccountOpen(false);
+                        navigateAcrossPortal(ROUTES.app.ideas);
+                      }}
+                      className="w-full min-h-[2.25rem] px-3 py-1.5 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink text-[0.8125rem] font-semibold inline-flex items-center justify-between gap-2 transition-colors"
+                    >
+                      <span>Employee Portal (Read-Only)</span>
+                      <span className="material-symbols-outlined text-[1rem] text-ink-muted" aria-hidden="true">
+                        open_in_new
+                      </span>
+                    </button>
+
+                    {showDevSwitcher && (
+                      <div className="space-y-1.5 pt-2 border-t border-line">
+                        <p className="text-[0.75rem] font-medium text-ink-muted">Role switcher (test modes)</p>
+                        <div role="group" aria-label="Switch testing role" className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-surface-subtle border border-line">
+                          {(['Admin', 'Captain', 'Member'] as UserRole[]).map((r) => (
+                            <button
+                              key={r}
+                              type="button"
+                              aria-pressed={session.role === r}
+                              onClick={() => onSwitchRole(r)}
+                              className={`py-1.5 rounded-lg text-[0.8125rem] ${
+                                session.role === r ? 'bg-brand text-brand-on font-semibold' : 'text-ink-muted hover:text-ink'
+                              }`}
+                            >
+                              {r}
+                            </button>
+                          ))}
+                        </div>
+                        {session.role !== 'Admin' && (
+                          <select
+                            aria-label="Select active employee persona"
+                            value={session.userEmail}
+                            onChange={(e) => {
+                              const emp = employees.find((x) => x.email === e.target.value);
+                              if (emp) onSelectPersona(emp);
+                            }}
+                            className="w-full px-2 py-2 rounded-lg bg-surface border border-line text-ink text-[0.8125rem]"
                           >
-                            {r}
-                          </button>
-                        ))}
+                            {employees
+                              .filter((e) => !e.isArchived)
+                              .map((emp) => (
+                                <option key={emp.id} value={emp.email}>
+                                  {emp.name} ({emp.functionalTeam})
+                                </option>
+                              ))}
+                          </select>
+                        )}
                       </div>
-                      {session.role !== 'Admin' && (
-                        <select
-                          aria-label="Select active employee persona"
-                          value={session.userEmail}
-                          onChange={(e) => {
-                            const emp = employees.find((x) => x.email === e.target.value);
-                            if (emp) onSelectPersona(emp);
-                          }}
-                          className="w-full px-2 py-2 rounded-lg bg-surface border border-line text-ink text-[0.8125rem]"
-                        >
-                          {employees
-                            .filter((e) => !e.isArchived)
-                            .map((emp) => (
-                              <option key={emp.id} value={emp.email}>
-                                {emp.name} ({emp.functionalTeam})
-                              </option>
-                            ))}
-                        </select>
-                      )}
-                    </div>
+                    )}
                   </div>
                 )}
               </div>

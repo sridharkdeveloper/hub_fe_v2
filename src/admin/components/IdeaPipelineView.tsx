@@ -14,6 +14,7 @@ import {
 } from '../utils/workflow';
 import { EmptyState, StatusChip, StatusTone } from './DesignPrimitives';
 import { LikeButton } from './LikeButton';
+import { isDevRoleSwitcherEnabled } from '../../shared/auth/permissions';
 import { ApproveIdeaModal, ReasonModal } from './ProjectModals';
 import { ConfirmDialogModal } from './DialogModals';
 
@@ -23,6 +24,8 @@ interface IdeaPipelineViewProps {
   projects: import('../types').Project[];
   allowedDomains?: string[];
   session: RoleSession;
+  canCreateIdea?: boolean;
+  canExecuteAdminActions?: boolean;
   resetSignal?: number;
   onSubmitIdea: (idea: Omit<IdeaItem, 'id' | 'status' | 'votes' | 'likedBy' | 'createdAt'>) => void;
   onReviewWithReason: (
@@ -54,6 +57,8 @@ export function IdeaPipelineView({
   projects,
   allowedDomains = [...ALLOWED_EMAIL_DOMAINS],
   session,
+  canCreateIdea = false,
+  canExecuteAdminActions = true,
   resetSignal = 0,
   onSubmitIdea,
   onReviewWithReason,
@@ -204,10 +209,11 @@ export function IdeaPipelineView({
   ).length;
   const approvedCount = ideas.filter((i) => !i.isArchived && i.status === 'Approved').length;
 
-  const canReview = session.role === 'Admin';
+  const canReview = session.role === 'Admin' && canExecuteAdminActions;
   const sessionEmailLower = session.userEmail.trim().toLowerCase();
 
   const openSubmitModal = () => {
+    if (!canCreateIdea) return;
     setProposerName(session.userName);
     setProposerEmail(session.userEmail);
     setProposerTeam(session.functionalTeam || 'Spark Me');
@@ -217,6 +223,7 @@ export function IdeaPipelineView({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canCreateIdea) return;
     if (!title.trim() || !summary.trim() || !proposerName.trim()) return;
     const err = getAllowedDomainError(proposerEmail, allowedDomains);
     if (err) {
@@ -261,14 +268,16 @@ export function IdeaPipelineView({
             />
           </div>
 
-          <button
-            type="button"
-            onClick={openSubmitModal}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-brand hover:bg-brand-hover text-brand-on font-label text-label-lg font-semibold transition-colors whitespace-nowrap shrink-0"
-          >
-            <span className="material-symbols-outlined text-body-lg">add</span>
-            <span>Submit Idea</span>
-          </button>
+          {canCreateIdea && (
+            <button
+              type="button"
+              onClick={openSubmitModal}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-brand hover:bg-brand-hover text-brand-on font-label text-label-lg font-semibold transition-colors whitespace-nowrap shrink-0"
+            >
+              <span className="material-symbols-outlined text-body-lg">add</span>
+              <span>Submit Idea</span>
+            </button>
+          )}
       </PageHeader>
 
       {/* KPI Strip */}
@@ -381,7 +390,7 @@ export function IdeaPipelineView({
         </div>
       </div>
 
-      {!canReview && !showArchived && (
+      {import.meta.env.DEV && isDevRoleSwitcherEnabled() && !canReview && !showArchived && (
         <div className="rounded-xl border border-line bg-surface px-4 py-2.5 flex items-center gap-2 text-body-sm text-ink-muted">
           <span className="material-symbols-outlined text-[18px] text-brand-ink">info</span>
           <span>
@@ -396,9 +405,29 @@ export function IdeaPipelineView({
         <EmptyState
           icon="lightbulb"
           title="No ideas in this view"
-          description="Submit a new AI initiative idea or clear your active filter."
-          actionLabel="Submit Idea"
-          onAction={openSubmitModal}
+          description={
+            canCreateIdea
+              ? 'Submit a new AI initiative idea or clear your active filter.'
+              : 'No ideas match your active filter.'
+          }
+          actionLabel={
+            statusFilter !== 'All' || searchQuery || showArchived
+              ? 'Reset Filters'
+              : canCreateIdea
+                ? 'Submit Idea'
+                : undefined
+          }
+          onAction={
+            statusFilter !== 'All' || searchQuery || showArchived
+              ? () => {
+                  setStatusFilter('All');
+                  setSearchQuery('');
+                  setShowArchived(false);
+                }
+              : canCreateIdea
+                ? openSubmitModal
+                : undefined
+          }
         />
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
@@ -406,7 +435,7 @@ export function IdeaPipelineView({
             const likedBy = Array.isArray(idea.likedBy) ? idea.likedBy : [];
             const isLiked = likedBy.includes(sessionEmailLower);
             const isOwner = idea.proposerEmail.trim().toLowerCase() === sessionEmailLower;
-            const isAdmin = session.role === 'Admin';
+            const isAdmin = canReview;
             const restoredStatus = idea.archivedFromStatus || idea.status;
             const isApprovedLocked =
               idea.status === 'Approved' || restoredStatus === 'Approved';
@@ -528,7 +557,7 @@ export function IdeaPipelineView({
                         </>
                       )}
 
-                    {!idea.isArchived && idea.status === 'Changes Requested' && (
+                    {canCreateIdea && !idea.isArchived && idea.status === 'Changes Requested' && (
                       <button
                         type="button"
                         onClick={() => onResubmitIdea(idea.id)}
@@ -578,7 +607,7 @@ export function IdeaPipelineView({
       )}
 
       {/* Submit Idea Modal */}
-      {submitModalOpen && (
+      {canCreateIdea && submitModalOpen && (
         <div
           role="dialog"
           aria-modal="true"

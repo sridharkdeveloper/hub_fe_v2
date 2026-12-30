@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { ArticlesView } from './components/ArticlesView';
 import { ConfirmDialogModal, ErrorDialogModal } from './components/DialogModals';
 import { DocumentsView } from './components/DocumentsView';
@@ -22,17 +23,25 @@ import {
 } from './components/ProjectModals';
 import { ProjectsView } from './components/ProjectsView';
 import { ScrollToTopButton } from './components/ScrollToTopButton';
-import { AppHeader, NAV_ITEMS } from './components/AppHeader';
+import { AppHeader } from './components/AppHeader';
 import { WorkflowSettingsView } from './components/WorkflowSettingsView';
 import { ROLE_PRESETS, STAGES } from './data/seedData';
 import { dataService } from './services/dataService';
+import { useAuth } from '../shared/auth/AuthContext';
 import {
-  getInMemoryUser,
-  logoutUser,
-  restoreInitialSession,
-  setOnSessionExpired,
-  type AuthUser,
-} from '../user/api/authApi';
+  canExecuteAdminMutation,
+  isAdminPreviewMismatch,
+  isDevRoleSwitcherEnabled,
+  resolveEffectiveAdminSession,
+} from '../shared/auth/permissions';
+import { AdminRoute } from '../shared/routing/RouteGuards';
+import {
+  getAdminPathForSection,
+  getAdminSectionFromPath,
+  navigateAcrossPortal,
+  ROUTES,
+} from '../shared/routing/routes';
+import { getCurrentUser } from '../user/api/authApi';
 import {
   AppPersistedState,
   DirectoryEmployee,
@@ -128,34 +137,55 @@ interface ProjectReturnState {
   projectsKpiCard?: KpiCardType | null;
 }
 
-function readAdminSection(): NavSection {
-  const section = window.location.pathname.split('/')[2];
-  return NAV_ITEMS.find((item) => item.id === section)?.id ?? 'overview';
+interface AdminConsoleWorkspaceProps {
+  theme: ThemeMode;
+  onToggleTheme: () => void;
 }
 
-export default function App() {
+function AdminConsoleWorkspace({ theme, onToggleTheme }: AdminConsoleWorkspaceProps) {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const {
+    user: authUser,
+    isRestoringSession: isRestoringAuth,
+    isLoggingOut,
+    permissions,
+    updateUser,
+    logout,
+  } = useAuth();
+
   const [appState, setAppState] = useState<AppPersistedState>(() =>
     dataService.getInitialState(),
   );
-  const [session, setSession] = useState<RoleSession>(() => dataService.getSession());
-  const [activeNav, setActiveNavState] = useState<NavSection>(readAdminSection);
+  const [devPersistedSession, setDevPersistedSession] = useState<RoleSession>(() =>
+    dataService.getSession(),
+  );
+  const session = useMemo(
+    () =>
+      resolveEffectiveAdminSession({
+        realUser: authUser,
+        persistedSession: devPersistedSession,
+      }),
+    [authUser, devPersistedSession],
+  );
+  const previewMismatch = useMemo(
+    () => isAdminPreviewMismatch(authUser, session),
+    [authUser, session],
+  );
+  const canActAsAdmin = useMemo(
+    () => canExecuteAdminMutation(authUser, session),
+    [authUser, session],
+  );
+
+  const activeNav = getAdminSectionFromPath(location.pathname);
   const setActiveNav = (nav: NavSection) => {
-    const path = nav === 'overview' ? '/admin' : '/admin/' + nav;
-    if (window.location.pathname.replace(/\/$/, '') !== path || window.location.search) {
-      window.history.pushState(null, '', path);
+    const path = getAdminPathForSection(nav);
+    if (location.pathname.replace(/\/$/, '') !== path || location.search) {
+      navigate(path);
     }
-    setActiveNavState(nav);
   };
-  useEffect(() => {
-    const onPopState = () => setActiveNavState(readAdminSection());
-    window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
-  }, []);
+
   const [navResetCounter, setNavResetCounter] = useState(0);
-  const [theme, setTheme] = useState<ThemeMode>(() => getInitialTheme());
-  const [isLoggingOut, setIsLoggingOut] = useState(false);
-  const [authUser, setAuthUser] = useState<AuthUser | null>(() => getInMemoryUser());
-  const [isRestoringAuth, setIsRestoringAuth] = useState<boolean>(() => !getInMemoryUser());
   const mainScrollRef = useRef<HTMLElement>(null);
 
   // Lifted Overview state so X returns to the exact Overview tab/card/filter/scroll
@@ -198,60 +228,29 @@ export default function App() {
     : [...ALLOWED_EMAIL_DOMAINS];
 
   useEffect(() => {
-    applyThemeToDocument(theme);
-    return subscribeSystemTheme((systemTheme) => {
-      if (getSavedTheme() === null) {
-        setTheme(systemTheme);
-      }
-    });
-  }, []);
-
-  useEffect(() => {
-    setOnSessionExpired(() => setAuthUser(null));
     let active = true;
-    if (getInMemoryUser()) {
-      setIsRestoringAuth(false);
-    } else {
-      restoreInitialSession()
-        .then((restored) => {
-          if (!active) return;
-          if (restored?.user) {
-            setAuthUser(restored.user);
-          }
-          setIsRestoringAuth(false);
-        })
-        .catch(() => {
-          if (active) setIsRestoringAuth(false);
-        });
-    }
+    getCurrentUser()
+      .then((freshUser) => {
+        if (active) {
+          updateUser(freshUser);
+        }
+      })
+      .catch(() => {
+        // 401 refresh failure is handled globally via session expiration listener
+      });
     return () => {
       active = false;
-      setOnSessionExpired(null);
     };
-  }, []);
-
-  const handleToggleTheme = () => {
-    const next: ThemeMode = theme === 'dark' ? 'light' : 'dark';
-    saveThemePreference(next);
-    setTheme(next);
-  };
+  }, [updateUser]);
 
   const handleLogout = async () => {
-    if (isLoggingOut) return;
-    setIsLoggingOut(true);
+    await logout();
     try {
-      await logoutUser();
+      window.localStorage.removeItem('ai-hub-role-session-v1');
     } catch {
-      // Ignore network failures during logout and still redirect to login
-    } finally {
-      setAuthUser(null);
-      try {
-        window.localStorage.removeItem('ai-hub-role-session-v1');
-      } catch {
-        // Ignore storage errors
-      }
-      window.location.assign('/login');
+      // Ignore storage errors
     }
+    navigateAcrossPortal(ROUTES.public.login);
   };
 
   useEffect(() => {
@@ -326,15 +325,17 @@ export default function App() {
     setAppState(next);
   };
 
-  // Role switcher (Admin / Captain / Member)
+  // Dev-only Role switcher (Admin / Captain / Member)
   const handleSwitchRole = (role: UserRole) => {
+    if (!isDevRoleSwitcherEnabled()) return;
     const preset = ROLE_PRESETS[role];
     dataService.saveSession(preset);
-    setSession(preset);
-    showToast(`Switched test role to ${role} (${preset.userName})`, { tone: 'info' });
+    setDevPersistedSession(preset);
+    showToast(`Switched preview role to ${role} (${preset.userName})`, { tone: 'info' });
   };
 
   const handleSelectPersona = (employee: DirectoryEmployee) => {
+    if (!isDevRoleSwitcherEnabled()) return;
     const nextSession: RoleSession = {
       role: session.role,
       userName: employee.name,
@@ -342,8 +343,14 @@ export default function App() {
       functionalTeam: employee.functionalTeam,
     };
     dataService.saveSession(nextSession);
-    setSession(nextSession);
+    setDevPersistedSession(nextSession);
     showToast(`Active persona: ${employee.name} (${employee.functionalTeam})`, { tone: 'info' });
+  };
+
+  const assertCanExecuteAdminAction = () => {
+    if (canActAsAdmin) return true;
+    showToast('Switch preview role back to Admin to perform Admin actions.', { tone: 'warning' });
+    return false;
   };
 
   // Navigation badges
@@ -379,6 +386,7 @@ export default function App() {
     stage: StageId;
     captain?: DirectoryEmployee;
   }) => {
+    if (!assertCanExecuteAdminAction()) return;
     if (payload.editingId) {
       const next = dataService.updateProjectMeta(appState, payload.editingId, {
         name: payload.name,
@@ -406,6 +414,7 @@ export default function App() {
     employee: DirectoryEmployee;
     makeCaptain: boolean;
   }) => {
+    if (!assertCanExecuteAdminAction()) return;
     const activeMap = getActiveProjectCountsByEmail(appState.projects);
     const targetProject = appState.projects.find((p) => p.id === payload.projectId);
     if (!targetProject) return;
@@ -460,6 +469,7 @@ export default function App() {
   };
 
   const handleMakeCaptain = (projectId: string, memberId: string) => {
+    if (!assertCanExecuteAdminAction()) return;
     const project = appState.projects.find((p) => p.id === projectId);
     const promoted = project?.members.find((m) => m.id === memberId);
     if (!project || !promoted) return;
@@ -478,6 +488,7 @@ export default function App() {
   };
 
   const handleRemoveProjectMember = (projectId: string, member: ProjectMember) => {
+    if (!assertCanExecuteAdminAction()) return;
     const project = appState.projects.find((p) => p.id === projectId);
     if (!project) return;
     setConfirmDialog({
@@ -500,6 +511,7 @@ export default function App() {
   };
 
   const handleArchiveProject = (project: Project) => {
+    if (!assertCanExecuteAdminAction()) return;
     setConfirmDialog({
       title: 'Archive Project',
       message: `Archive "${project.name}"? Records are never permanently deleted and can be restored from the Archived filter.`,
@@ -515,6 +527,7 @@ export default function App() {
   };
 
   const handleRestoreArchivedProject = (projectId: string) => {
+    if (!assertCanExecuteAdminAction()) return;
     const next = dataService.restoreArchivedProject(appState, projectId);
     setAppState(next);
     showToast('Restored project from archive');
@@ -613,7 +626,7 @@ export default function App() {
     targetStage: StageId,
     reason: string,
   ) => {
-    if (session.role !== 'Admin') {
+    if (!canActAsAdmin || session.role !== 'Admin') {
       setErrorDialog({
         title: 'Admin Access Required',
         message: 'Only Admins can override workflow stage gates.',
@@ -640,6 +653,7 @@ export default function App() {
     gate: GateApprover;
     substageTemplates: string[];
   }): boolean => {
+    if (!assertCanExecuteAdminAction()) return false;
     const duplicate = activeStages.find(
       (s) => s.id.toLowerCase() === payload.name.toLowerCase(),
     );
@@ -683,6 +697,7 @@ export default function App() {
   };
 
   const handleSaveStagesBatch = (orderedStages: OrderedStageDraft[]): boolean => {
+    if (!assertCanExecuteAdminAction()) return false;
     if (orderedStages.length === 0) return false;
     const seen = new Set<string>();
     for (const s of orderedStages) {
@@ -755,6 +770,7 @@ export default function App() {
     status: Extract<IdeaStatus, 'Changes Requested' | 'Rejected'>,
     reason: string,
   ) => {
+    if (!assertCanExecuteAdminAction()) return;
     const next = dataService.reviewIdeaWithReason(appState, {
       ideaId,
       status,
@@ -772,6 +788,7 @@ export default function App() {
   };
 
   const handleApproveIdea = (idea: IdeaItem, captain: DirectoryEmployee) => {
+    if (!assertCanExecuteAdminAction()) return;
     const { state, project } = dataService.approveIdeaToProject(appState, {
       idea,
       captain,
@@ -786,6 +803,7 @@ export default function App() {
   };
 
   const handleArchiveIdea = (ideaId: string) => {
+    if (!assertCanExecuteAdminAction()) return;
     const res = dataService.archiveIdea(appState, { ideaId, actor: session });
     if (res.error) {
       setErrorDialog({
@@ -799,6 +817,7 @@ export default function App() {
   };
 
   const handleUnarchiveIdea = (ideaId: string) => {
+    if (!assertCanExecuteAdminAction()) return;
     const target = appState.ideas.find((i) => i.id === ideaId);
     const restoredStatus = target?.archivedFromStatus || target?.status || 'Submitted';
     const res = dataService.unarchiveIdea(appState, { ideaId, actor: session });
@@ -825,6 +844,7 @@ export default function App() {
 
   // Teams & Directory handlers
   const handleAddEmployee = (emp: Omit<DirectoryEmployee, 'id'>) => {
+    if (!assertCanExecuteAdminAction()) return;
     const newEmp: DirectoryEmployee = { ...emp, id: `emp-${Date.now()}` };
     commitState({
       ...appState,
@@ -834,6 +854,7 @@ export default function App() {
   };
 
   const handleSwitchFunctionalTeam = (employeeId: string, team: FunctionalTeamId) => {
+    if (!assertCanExecuteAdminAction()) return;
     const targetEmp = appState.employees.find((e) => e.id === employeeId);
     if (!targetEmp) return;
     const normEmail = targetEmp.email.toLowerCase();
@@ -853,6 +874,7 @@ export default function App() {
   };
 
   const handleArchiveEmployee = (employeeId: string) => {
+    if (!assertCanExecuteAdminAction()) return;
     const emp = appState.employees.find((e) => e.id === employeeId);
     if (!emp) return;
     commitState({
@@ -896,6 +918,7 @@ export default function App() {
   };
 
   const handleSaveSettings = (nextSettings: HubSettings) => {
+    if (!assertCanExecuteAdminAction()) return;
     const next = dataService.updateSettings(appState, nextSettings);
     setAppState(next);
     showToast('Saved Hub settings');
@@ -1041,7 +1064,7 @@ export default function App() {
         onSelectPersona={handleSelectPersona}
         badges={navBadges}
         theme={theme}
-        onToggleTheme={handleToggleTheme}
+        onToggleTheme={onToggleTheme}
         onLogout={handleLogout}
         isLoggingOut={isLoggingOut}
       />
@@ -1051,6 +1074,29 @@ export default function App() {
         className="app-main flex-1 w-full min-w-0 lg:min-h-0 lg:overflow-y-auto"
       >
         <div className="mx-auto w-full max-w-[112.5rem] min-w-0 px-4 py-4 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-6 sm:py-6 sm:pb-[calc(6rem+env(safe-area-inset-bottom))] md:pb-6 lg:px-8 lg:py-7 xl:px-10 flex flex-col gap-4 sm:gap-6">
+        {import.meta.env.DEV && isDevRoleSwitcherEnabled() && previewMismatch && (
+          <div
+            role="status"
+            className="rounded-xl border border-risk-border bg-risk-bg px-4 py-2.5 flex flex-wrap items-center justify-between gap-3"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="material-symbols-outlined text-[1.125rem] text-risk-ink shrink-0" aria-hidden="true">
+                visibility
+              </span>
+              <p className="font-body text-body-sm text-ink">
+                Previewing as <strong className="font-semibold">{session.role}</strong> ({session.userName}). Admin mutations are locked until you switch back.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => handleSwitchRole('Admin')}
+              className="px-3 py-1.5 rounded-lg bg-brand hover:bg-brand-hover text-brand-on font-label text-label-sm font-semibold whitespace-nowrap shrink-0 transition-colors"
+            >
+              Reset to Admin
+            </button>
+          </div>
+        )}
+
         {activeNav === 'overview' && (
           <OverviewView
             projects={appState.projects}
@@ -1086,6 +1132,8 @@ export default function App() {
             projects={appState.projects}
             allowedDomains={allowedDomains}
             session={session}
+            canCreateIdea={permissions.canCreateIdea}
+            canExecuteAdminActions={canActAsAdmin}
             resetSignal={navResetCounter}
             onSubmitIdea={handleSubmitIdea}
             onReviewWithReason={handleReviewIdeaWithReason}
@@ -1106,6 +1154,7 @@ export default function App() {
             stages={activeStages}
             documents={appState.documents}
             session={session}
+            canExecuteAdminActions={canActAsAdmin}
             resetSignal={navResetCounter}
             searchQuery={searchQuery}
             onSearchChange={setSearchQuery}
@@ -1190,18 +1239,12 @@ export default function App() {
           />
         )}
 
-        {activeNav === 'articles' && (
+        {activeNav === 'articles' && authUser && (
           <ArticlesView
-            user={
-              authUser ?? {
-                id: '',
-                userName: session.userName,
-                email: session.userEmail,
-              }
-            }
+            user={authUser}
             isRestoringAuth={isRestoringAuth}
             resetSignal={navResetCounter}
-            onShareIdea={() => handleSelectNav('ideas')}
+            canShareIdea={permissions.canCreateIdea}
             onNotify={(message, tone) => showToast(message, tone ? { tone } : undefined)}
           />
         )}
@@ -1355,3 +1398,111 @@ export default function App() {
     </div>
   );
 }
+
+const ADMIN_SECTION_ROUTES = [
+  ROUTES.admin.overview,
+  ROUTES.admin.ideaApprovals,
+  ROUTES.admin.projects,
+  ROUTES.admin.teams,
+  ROUTES.admin.documents,
+  ROUTES.admin.articles,
+  ROUTES.admin.directory,
+  ROUTES.admin.workflow,
+  ROUTES.admin.settings,
+] as const;
+
+export default function App() {
+  const { isRestoringSession, setSessionExpiredCallback } = useAuth();
+  const [theme, setTheme] = useState<ThemeMode>(() => getInitialTheme());
+
+  useEffect(() => {
+    applyThemeToDocument(theme);
+    return subscribeSystemTheme((systemTheme) => {
+      if (getSavedTheme() === null) {
+        setTheme(systemTheme);
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    setSessionExpiredCallback(() => {
+      navigateAcrossPortal(ROUTES.public.login, { replace: true });
+    });
+    return () => {
+      setSessionExpiredCallback(null);
+    };
+  }, [setSessionExpiredCallback]);
+
+  const handleToggleTheme = () => {
+    const next: ThemeMode = theme === 'dark' ? 'light' : 'dark';
+    saveThemePreference(next);
+    setTheme(next);
+  };
+
+  if (isRestoringSession) {
+    return (
+      <div className="min-h-[100dvh] flex items-center justify-center bg-canvas text-ink px-4">
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex flex-col items-center justify-center gap-3 text-center"
+        >
+          <span
+            aria-hidden="true"
+            className="w-7 h-7 rounded-full border-2 border-brand border-t-transparent animate-spin"
+          />
+          <p className="font-body text-[0.9375rem] text-ink-muted">Checking your session...</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <Routes>
+      <Route
+        path={ROUTES.admin.root}
+        element={
+          <AdminRoute>
+            <Navigate to={ROUTES.admin.overview} replace />
+          </AdminRoute>
+        }
+      />
+      <Route
+        path={ROUTES.admin.legacyIdeas}
+        element={
+          <AdminRoute>
+            <Navigate to={ROUTES.admin.ideaApprovals} replace />
+          </AdminRoute>
+        }
+      />
+      {ADMIN_SECTION_ROUTES.map((routePath) => (
+        <Route
+          key={routePath}
+          path={routePath}
+          element={
+            <AdminRoute>
+              <AdminConsoleWorkspace theme={theme} onToggleTheme={handleToggleTheme} />
+            </AdminRoute>
+          }
+        />
+      ))}
+      <Route
+        path="/admin/*"
+        element={
+          <AdminRoute>
+            <Navigate to={ROUTES.admin.overview} replace />
+          </AdminRoute>
+        }
+      />
+      <Route
+        path="*"
+        element={
+          <AdminRoute>
+            <Navigate to={ROUTES.admin.overview} replace />
+          </AdminRoute>
+        }
+      />
+    </Routes>
+  );
+}
+

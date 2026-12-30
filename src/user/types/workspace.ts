@@ -1,6 +1,7 @@
 export type NavTabKey =
   | 'dashboard'
   | 'all-ideas'
+  | 'projects'
   | 'my-projects'
   | 'articles'
   | 'launched'

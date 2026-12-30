@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { getProjectPermissions, getUserPermissions } from '../../../shared/auth/permissions';
 import type { AuthUser } from '../../api/authApi';
 import { isUsingMock } from '../../services/workspaceService';
 import type { ProjectHealth, ProjectItem, ProjectRole, ProjectStatus } from '../../types/workspace';
@@ -28,11 +29,13 @@ function sameEmail(a: string, b: string): boolean {
 }
 
 function resolveRole(project: ProjectItem, user: AuthUser): ProjectRole | null {
-  if (sameEmail(project.captainEmail, user.email)) return 'Captain';
+  const perms = getProjectPermissions(project, user);
+  if (perms.isProjectCaptain) return 'Captain';
+  if (!perms.isMember) return null;
   const found = project.team.find(
     (m) => sameEmail(m.email, user.email) || m.userId === String(user.id),
   );
-  return found?.role ?? null;
+  return found?.role ?? 'Contributor';
 }
 
 export function ProjectsListView({
@@ -47,13 +50,17 @@ export function ProjectsListView({
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | ProjectStatus>('all');
   const [healthFilter, setHealthFilter] = useState<'all' | ProjectHealth>('all');
+  const userPermissions = useMemo(() => getUserPermissions(user), [user]);
 
   const baseList = useMemo(() => {
     if (mode === 'launched') {
       return projects.filter((p) => p.status === 'Launched');
     }
-    return projects.filter((p) => resolveRole(p, user) !== null);
-  }, [mode, projects, user]);
+    if (userPermissions.isAdmin) {
+      return projects;
+    }
+    return projects.filter((p) => getProjectPermissions(p, user).isMember);
+  }, [mode, projects, user, userPermissions.isAdmin]);
 
   const filteredList = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
