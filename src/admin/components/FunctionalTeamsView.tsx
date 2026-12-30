@@ -1,5 +1,6 @@
 import { PageHeader } from './PageHeader';
 import { useMemo } from 'react';
+import { Dropdown } from '../../shared/components/Dropdown';
 import {
   DirectoryEmployee,
   FunctionalTeamId,
@@ -155,22 +156,21 @@ export function FunctionalTeamsView({
                           </div>
                         </div>
 
-                        <label className="shrink-0">
-                          <span className="sr-only">Change functional team for {emp.name}</span>
-                          <select
+                        <div className="shrink-0 w-full sm:w-[9.5rem]">
+                          <Dropdown
+                            size="sm"
+                            ariaLabel={`Change functional team for ${emp.name}`}
                             value={emp.functionalTeam}
-                            onChange={(e) =>
-                              onSwitchEmployeeTeam(emp.id, e.target.value as FunctionalTeamId)
+                            onChange={(next) =>
+                              onSwitchEmployeeTeam(emp.id, next as FunctionalTeamId)
                             }
-                            className="px-2.5 py-1.5 rounded-lg border border-line bg-surface font-label text-[12px] text-ink focus:border-brand focus:outline-none"
-                          >
-                            {FUNCTIONAL_TEAMS.map((ft) => (
-                              <option key={ft.id} value={ft.id}>
-                                {ft.id}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
+                            options={FUNCTIONAL_TEAMS.map((ft) => ({
+                              value: ft.id,
+                              label: ft.id,
+                              secondaryText: ft.responsibility,
+                            }))}
+                          />
+                        </div>
                       </div>
                     );
                   })

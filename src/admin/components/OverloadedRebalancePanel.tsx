@@ -7,6 +7,11 @@ import {
   RoleSession,
   SimulatedEmail,
 } from '../types';
+import {
+  Dropdown,
+  findDuplicateDropdownNames,
+  type DropdownOption,
+} from '../../shared/components/Dropdown';
 import { getCaptain } from '../utils/workflow';
 import { Avatar, EmptyState, ProgressBar, StatusChip } from './DesignPrimitives';
 
@@ -850,22 +855,46 @@ export function OverloadedRebalancePanel({
                         {previewDraft.fromEmployee.name} is Project Captain. Captaincy cannot be
                         removed without choosing a new captain.
                       </p>
-                      <label className="block font-label text-label-sm text-ink">
+                      <label htmlFor="newCaptainSelect" className="block font-label text-label-sm text-ink">
                         New Project Captain *
                       </label>
-                      <select
+                      <Dropdown
+                        id="newCaptainSelect"
+                        size="sm"
                         required
+                        searchable
+                        searchPlaceholder="Search replacement captain..."
                         value={newCaptainEmail}
-                        onChange={(e) => setNewCaptainEmail(e.target.value)}
-                        className="w-full px-3 py-2 rounded-lg border border-line bg-surface text-body-sm text-ink focus:border-brand focus:outline-none"
-                      >
-                        <option value="">Choose a new captain...</option>
-                        {previewMeta.replacementCaptainOptions.map((opt) => (
-                          <option key={opt.email} value={opt.email}>
-                            {opt.name} ({opt.team})
-                          </option>
-                        ))}
-                      </select>
+                        onChange={setNewCaptainEmail}
+                        mobileSheetTitle="New Project Captain"
+                        options={(() => {
+                          const dupNames = findDuplicateDropdownNames(
+                            previewMeta.replacementCaptainOptions.map((o) => o.name),
+                          );
+                          const opts: DropdownOption[] = [
+                            {
+                              value: '',
+                              label: 'Choose a new captain...',
+                              avatarName: '?',
+                              avatarMuted: true,
+                              isPlaceholder: true,
+                            },
+                          ];
+                          for (const opt of previewMeta.replacementCaptainOptions) {
+                            opts.push({
+                              value: opt.email,
+                              label: opt.name,
+                              secondaryText: opt.team,
+                              tertiaryText: dupNames.has(opt.name.trim().toLowerCase())
+                                ? opt.email
+                                : undefined,
+                              avatarName: opt.name,
+                              keywords: `${opt.email} ${opt.team}`,
+                            });
+                          }
+                          return opts;
+                        })()}
+                      />
                     </div>
                   )}
 

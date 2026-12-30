@@ -1,5 +1,6 @@
 @import "tailwindcss" source(none);
 @source "./";
+@source "../shared";
 
 /*
  * ============================================================================
@@ -732,7 +733,9 @@ button:focus-visible .link-slide-underline::after {
   .success-badge-enter,
   .success-glow-pulse,
   .animate-like-jump,
-  .card-fade-in {
+  .card-fade-in,
+  .dropdown-panel-enter,
+  .dropdown-sheet-enter {
     animation: none !important;
   }
 
@@ -4196,6 +4199,41 @@ button:focus-visible .link-slide-underline::after {
   [data-theme="dark"] .app-modal-backdrop {
     background-color: rgba(0, 0, 0, 0.68);
   }
+}
+
+@keyframes dropdownPanelIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes dropdownSheetUp {
+  from {
+    transform: translateY(100%);
+    opacity: 0.9;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.dropdown-panel-enter {
+  animation: dropdownPanelIn 140ms cubic-bezier(0.2, 0, 0, 1);
+  transform-origin: top center;
+}
+
+.dropdown-panel-enter[data-placement="top"] {
+  transform-origin: bottom center;
+}
+
+.dropdown-sheet-enter {
+  animation: dropdownSheetUp 180ms cubic-bezier(0.2, 0, 0, 1);
 }
 
 

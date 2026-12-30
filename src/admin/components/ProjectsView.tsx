@@ -1,5 +1,6 @@
 import { PageHeader } from './PageHeader';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Dropdown } from '../../shared/components/Dropdown';
 import { STAGES } from '../data/seedData';
 import {
   fetchProjectStages,
@@ -794,33 +795,37 @@ export function ProjectsView({
                   )}
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  <select
-                    aria-label="Filter projects by SLA health"
+                <div className="flex flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto">
+                  <Dropdown
+                    size="sm"
+                    ariaLabel="Filter projects by SLA health"
                     value={slaFilter}
-                    onChange={(e) => setSlaFilter(e.target.value as SlaHealthFilter)}
-                    className="h-9 px-2.5 rounded-lg border border-line bg-surface text-ink font-label text-label-sm focus:border-brand focus:outline-none"
-                  >
-                    <option value="all">All Health</option>
-                    <option value="On Track">On Track</option>
-                    <option value="At Risk">At Risk</option>
-                    <option value="Late">Late (SLA Breached)</option>
-                    <option value="Paused">Paused (On Hold)</option>
-                    <option value="Completed">Completed</option>
-                  </select>
+                    onChange={(next) => setSlaFilter(next as SlaHealthFilter)}
+                    className="flex-1 sm:flex-none sm:min-w-[11rem]"
+                    options={[
+                      { value: 'all', label: 'All Health' },
+                      { value: 'On Track', label: 'On Track' },
+                      { value: 'At Risk', label: 'At Risk' },
+                      { value: 'Late', label: 'Late (SLA Breached)' },
+                      { value: 'Paused', label: 'Paused (On Hold)' },
+                      { value: 'Completed', label: 'Completed' },
+                    ]}
+                  />
 
-                  <select
-                    aria-label="Sort projects"
+                  <Dropdown
+                    size="sm"
+                    ariaLabel="Sort projects"
                     value={sortBy}
-                    onChange={(e) => setSortBy(e.target.value as ProjectSortOption)}
-                    className="h-9 px-2.5 rounded-lg border border-line bg-surface text-ink font-label text-label-sm focus:border-brand focus:outline-none"
-                  >
-                    <option value="sla-urgency">Sort: SLA Urgency</option>
-                    <option value="stage-order">Sort: Stage Order</option>
-                    <option value="name">Sort: Name (A–Z)</option>
-                    <option value="progress">Sort: Substage Progress</option>
-                    <option value="likes">Sort: Most Liked</option>
-                  </select>
+                    onChange={(next) => setSortBy(next as ProjectSortOption)}
+                    className="flex-1 sm:flex-none sm:min-w-[12.5rem]"
+                    options={[
+                      { value: 'sla-urgency', label: 'Sort: SLA Urgency' },
+                      { value: 'stage-order', label: 'Sort: Stage Order' },
+                      { value: 'name', label: 'Sort: Name (A–Z)' },
+                      { value: 'progress', label: 'Sort: Substage Progress' },
+                      { value: 'likes', label: 'Sort: Most Liked' },
+                    ]}
+                  />
 
                   <div
                     role="group"

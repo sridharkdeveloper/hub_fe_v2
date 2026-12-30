@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Dropdown, findDuplicateDropdownNames } from '../../shared/components/Dropdown';
 import { isDevRoleSwitcherEnabled } from '../../shared/auth/permissions';
 import { navigateAcrossPortal, ROUTES } from '../../shared/routing/routes';
 import { AI_HUB_LOGO_URL } from '../data/seedData';
@@ -79,7 +80,13 @@ export function AppHeader({
   useEffect(() => {
     if (!accountOpen) return;
     const close = (e: Event) => {
-      if (e instanceof KeyboardEvent ? e.key === 'Escape' : !accountRef.current?.contains(e.target as Node)) {
+      if (e instanceof KeyboardEvent) {
+        if (e.key === 'Escape') setAccountOpen(false);
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-dropdown-portal="true"]')) return;
+      if (!accountRef.current?.contains(target)) {
         setAccountOpen(false);
       }
     };
@@ -201,23 +208,33 @@ export function AppHeader({
                           ))}
                         </div>
                         {session.role !== 'Admin' && (
-                          <select
-                            aria-label="Select active employee persona"
+                          <Dropdown
+                            size="sm"
+                            searchable
+                            searchPlaceholder="Search employees..."
+                            ariaLabel="Select active employee persona"
                             value={session.userEmail}
-                            onChange={(e) => {
-                              const emp = employees.find((x) => x.email === e.target.value);
+                            onChange={(nextEmail) => {
+                              const emp = employees.find((x) => x.email === nextEmail);
                               if (emp) onSelectPersona(emp);
                             }}
-                            className="w-full px-2 py-2 rounded-lg bg-surface border border-line text-ink text-[0.8125rem]"
-                          >
-                            {employees
-                              .filter((e) => !e.isArchived)
-                              .map((emp) => (
-                                <option key={emp.id} value={emp.email}>
-                                  {emp.name} ({emp.functionalTeam})
-                                </option>
-                              ))}
-                          </select>
+                            options={(() => {
+                              const activeEmps = employees.filter((e) => !e.isArchived);
+                              const dupNames = findDuplicateDropdownNames(
+                                activeEmps.map((e) => e.name),
+                              );
+                              return activeEmps.map((emp) => ({
+                                value: emp.email,
+                                label: emp.name,
+                                secondaryText: emp.functionalTeam,
+                                tertiaryText: dupNames.has(emp.name.trim().toLowerCase())
+                                  ? emp.email
+                                  : undefined,
+                                avatarName: emp.name,
+                                keywords: `${emp.email} ${emp.functionalTeam}`,
+                              }));
+                            })()}
+                          />
                         )}
                       </div>
                     )}

@@ -1,10 +1,13 @@
 import { ArrowDown, ArrowUp, ArrowUpToLine, GripVertical, Archive } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Dropdown,
+  findDuplicateDropdownNames,
+  type DropdownOption,
+} from '../../shared/components/Dropdown';
+import {
   AdminProjectsApiError,
   fetchProjectCaptainOptions,
-  formatCaptainOptionLabel,
-  formatCreateStageOptionLabel,
   isAbortError as isAdminProjectsAbortError,
   PROJECT_DESCRIPTION_MAX_LENGTH,
   PROJECT_NAME_MAX_LENGTH,
@@ -15,6 +18,7 @@ import {
 import {
   AdminStagesApiError,
   fetchAdminStages,
+  normalizeAdminStageOwnerTeam,
   parseSubstageTemplatesInput,
   validateSlaWorkingDays,
   type AdminWorkflowStage,
@@ -477,58 +481,85 @@ export function ProjectModal({
               <label htmlFor="projectStageSelect" className="block font-label text-label-md text-ink mb-1.5">
                 Initial Lifecycle Stage
               </label>
-              <select
+              <Dropdown
                 id="projectStageSelect"
+                size="md"
                 required
+                loading={optionsLoading}
+                loadingText="Loading workflow stages..."
+                emptyText="No workflow stages available"
+                error={Boolean(optionsError && stageOptions.length === 0)}
                 disabled={optionsLoading || isSubmitting || stageOptions.length === 0}
                 value={selectedStageId}
-                onChange={(e) => {
-                  setSelectedStageId(e.target.value);
+                onChange={(next) => {
+                  setSelectedStageId(next);
                   setSubmitError(null);
                 }}
-                className="w-full min-h-[48px] lg:min-h-0 px-3.5 py-2.5 rounded-lg border border-line bg-surface text-[16px] lg:text-body-md text-ink focus:border-brand focus:ring-2 focus:ring-brand/30 focus:outline-none disabled:opacity-60"
-              >
-                {optionsLoading ? (
-                  <option value="">Loading workflow stages...</option>
-                ) : stageOptions.length === 0 ? (
-                  <option value="">No workflow stages available</option>
-                ) : (
-                  stageOptions.map((s, idx) => (
-                    <option key={String(s.id)} value={String(s.id)}>
-                      {formatCreateStageOptionLabel(s, idx)}
-                    </option>
-                  ))
-                )}
-              </select>
+                options={stageOptions.map((s, idx) => {
+                  const ownerLabel =
+                    s.defaultOwnerLabel ||
+                    normalizeAdminStageOwnerTeam(s.defaultOwnerTeam).label;
+                  return {
+                    value: String(s.id),
+                    label: `${idx + 1}. ${s.name}`,
+                    secondaryText: `${s.slaWorkingDays}d SLA · ${ownerLabel}`,
+                    keywords: `${s.name} ${ownerLabel}`,
+                  };
+                })}
+              />
             </div>
 
             <div>
               <label htmlFor="projectCaptainSelect" className="block font-label text-label-md text-ink mb-1.5">
                 Project Captain (Optional)
               </label>
-              <select
+              <Dropdown
                 id="projectCaptainSelect"
-                disabled={optionsLoading || isSubmitting || Boolean(optionsError && captainOptions.length === 0)}
+                size="md"
+                searchable
+                searchPlaceholder="Search captains by name or team..."
+                loading={optionsLoading}
+                loadingText="Loading captain options..."
+                error={Boolean(optionsError && captainOptions.length === 0)}
+                disabled={
+                  optionsLoading ||
+                  isSubmitting ||
+                  Boolean(optionsError && captainOptions.length === 0)
+                }
                 value={captainUserId}
-                onChange={(e) => {
-                  setCaptainUserId(e.target.value);
+                onChange={(next) => {
+                  setCaptainUserId(next);
                   setSubmitError(null);
                 }}
-                className="w-full min-h-[48px] lg:min-h-0 px-3.5 py-2.5 rounded-lg border border-line bg-surface text-[16px] lg:text-body-md text-ink focus:border-brand focus:ring-2 focus:ring-brand/30 focus:outline-none disabled:opacity-60"
-              >
-                {optionsLoading ? (
-                  <option value="">Loading captain options...</option>
-                ) : (
-                  <>
-                    <option value="">Assign later...</option>
-                    {captainOptions.map((opt) => (
-                      <option key={String(opt.userId)} value={String(opt.userId)}>
-                        {formatCaptainOptionLabel(opt)}
-                      </option>
-                    ))}
-                  </>
-                )}
-              </select>
+                options={(() => {
+                  const dupNames = findDuplicateDropdownNames(
+                    captainOptions.map((opt) => opt.name),
+                  );
+                  const opts: DropdownOption[] = [
+                    {
+                      value: '',
+                      label: 'Assign later...',
+                      secondaryText: 'Leave project captain unassigned',
+                      avatarName: '?',
+                      avatarMuted: true,
+                      isPlaceholder: true,
+                    },
+                  ];
+                  for (const opt of captainOptions) {
+                    opts.push({
+                      value: String(opt.userId),
+                      label: opt.name,
+                      secondaryText: `${opt.teamLabel} · ${opt.activeProjectCount} active`,
+                      tertiaryText: dupNames.has(opt.name.trim().toLowerCase())
+                        ? opt.email
+                        : undefined,
+                      avatarName: opt.name,
+                      keywords: `${opt.name} ${opt.teamLabel} ${opt.email ?? ''}`,
+                    });
+                  }
+                  return opts;
+                })()}
+              />
 
               {captainOverloadWarning && selectedCaptain && (
                 <div
@@ -702,18 +733,18 @@ export function ProjectMemberModal({
           <label htmlFor="memberProjSelect" className="block font-label text-label-md text-ink mb-1.5">
             Target Project
           </label>
-          <select
+          <Dropdown
             id="memberProjSelect"
+            size="md"
             value={selectedProjectId}
-            onChange={(e) => setSelectedProjectId(e.target.value)}
-            className="w-full min-h-[48px] lg:min-h-0 px-3.5 py-2.5 rounded-lg border border-line bg-surface text-[16px] lg:text-body-md text-ink focus:border-brand focus:outline-none"
-          >
-            {activeProjects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name} ({p.currentStage} · {p.status})
-              </option>
-            ))}
-          </select>
+            onChange={setSelectedProjectId}
+            emptyText="No active projects available"
+            options={activeProjects.map((p) => ({
+              value: p.id,
+              label: p.name,
+              secondaryText: `${p.currentStage} · ${p.status}`,
+            }))}
+          />
         </div>
       )}
 
@@ -721,21 +752,33 @@ export function ProjectMemberModal({
         <label htmlFor="empAssignSelect" className="block font-label text-label-md text-ink mb-1.5">
           Employee (Directory · Single Functional Team)
         </label>
-        <select
+        <Dropdown
           id="empAssignSelect"
+          size="md"
+          searchable
+          searchPlaceholder="Search directory by name or team..."
           value={selectedEmpId}
-          onChange={(e) => setSelectedEmpId(e.target.value)}
-          className="w-full min-h-[48px] lg:min-h-0 px-3.5 py-2.5 rounded-lg border border-line bg-surface text-[16px] lg:text-body-md text-ink focus:border-brand focus:outline-none"
-        >
-          {activeEmployees.map((emp) => {
-            const count = activeCountMap.get(emp.email.toLowerCase())?.length ?? 0;
-            return (
-              <option key={emp.id} value={emp.id}>
-                {emp.name} — {emp.functionalTeam} ({count} active)
-              </option>
+          onChange={setSelectedEmpId}
+          emptyText="No active employees available"
+          options={(() => {
+            const dupNames = findDuplicateDropdownNames(
+              activeEmployees.map((emp) => emp.name),
             );
-          })}
-        </select>
+            return activeEmployees.map((emp) => {
+              const count = activeCountMap.get(emp.email.toLowerCase())?.length ?? 0;
+              return {
+                value: emp.id,
+                label: emp.name,
+                secondaryText: `${emp.functionalTeam} · ${count} active`,
+                tertiaryText: dupNames.has(emp.name.trim().toLowerCase())
+                  ? emp.email
+                  : undefined,
+                avatarName: emp.name,
+                keywords: `${emp.email} ${emp.functionalTeam} ${emp.role}`,
+              };
+            });
+          })()}
+        />
       </div>
 
       {selectedEmployee && (
@@ -911,18 +954,17 @@ export function ReasonModal({
           <label htmlFor="overrideTargetStage" className="block font-label text-label-md text-ink mb-1.5">
             Target Stage
           </label>
-          <select
+          <Dropdown
             id="overrideTargetStage"
+            size="md"
             value={targetStage}
-            onChange={(e) => setTargetStage(e.target.value)}
-            className="w-full min-h-[48px] lg:min-h-0 px-3.5 py-2.5 rounded-lg border border-line bg-surface text-[16px] lg:text-body-md text-ink focus:border-brand focus:outline-none"
-          >
-            {stages.map((s, idx) => (
-              <option key={s.id} value={s.id}>
-                {idx + 1}. {s.id} ({s.slaWorkingDays}d SLA · Gate: {s.gate})
-              </option>
-            ))}
-          </select>
+            onChange={setTargetStage}
+            options={stages.map((s, idx) => ({
+              value: s.id,
+              label: `${idx + 1}. ${s.id}`,
+              secondaryText: `${s.slaWorkingDays}d SLA · Gate: ${s.gate}`,
+            }))}
+          />
         </div>
       )}
 
@@ -1229,7 +1271,8 @@ export function ApproveIdeaModal({
           </div>
         </label>
 
-        <label
+        <div
+          onClick={() => setMode('other')}
           className={`flex items-start gap-3 p-3.5 rounded-xl border cursor-pointer transition-colors ${
             mode === 'other'
               ? 'border-brand bg-brand-tint/35'
@@ -1237,6 +1280,7 @@ export function ApproveIdeaModal({
           }`}
         >
           <input
+            id="approveCaptainOtherRadio"
             type="radio"
             name="captainMode"
             checked={mode === 'other'}
@@ -1244,33 +1288,47 @@ export function ApproveIdeaModal({
             className="mt-1 accent-brand focus:ring-brand"
           />
           <div className="min-w-0 flex-1 space-y-2">
-            <div>
+            <label htmlFor="approveCaptainOtherRadio" className="block cursor-pointer">
               <p className="font-label text-label-lg text-ink">
                 Choose a different person
               </p>
               <p className="font-body text-body-sm text-ink-muted">
                 Select any verified team member from liminalityglobal.com or powersonic.net.
               </p>
-            </div>
+            </label>
             {mode === 'other' && (
-              <select
-                aria-label="Choose captain from directory"
-                value={chosenEmpId}
-                onChange={(e) => setChosenEmpId(e.target.value)}
-                className="w-full min-h-[44px] lg:min-h-0 px-3 py-2 rounded-lg border border-line bg-surface text-body-sm text-ink focus:border-brand focus:outline-none"
-              >
-                {activeEmployees.map((emp) => {
-                  const count = activeCountMap.get(emp.email.toLowerCase())?.length ?? 0;
-                  return (
-                    <option key={emp.id} value={emp.id}>
-                      {emp.name} · {emp.functionalTeam} ({count} active)
-                    </option>
-                  );
-                })}
-              </select>
+              <div onClick={(e) => e.stopPropagation()}>
+                <Dropdown
+                  size="sm"
+                  searchable
+                  searchPlaceholder="Search verified team members..."
+                  ariaLabel="Choose captain from directory"
+                  value={chosenEmpId}
+                  onChange={setChosenEmpId}
+                  emptyText="No active employees available"
+                  options={(() => {
+                    const dupNames = findDuplicateDropdownNames(
+                      activeEmployees.map((emp) => emp.name),
+                    );
+                    return activeEmployees.map((emp) => {
+                      const count = activeCountMap.get(emp.email.toLowerCase())?.length ?? 0;
+                      return {
+                        value: emp.id,
+                        label: emp.name,
+                        secondaryText: `${emp.functionalTeam} · ${count} active`,
+                        tertiaryText: dupNames.has(emp.name.trim().toLowerCase())
+                          ? emp.email
+                          : undefined,
+                        avatarName: emp.name,
+                        keywords: `${emp.email} ${emp.functionalTeam} ${emp.role}`,
+                      };
+                    });
+                  })()}
+                />
+              </div>
             )}
           </div>
-        </label>
+        </div>
       </div>
 
       {chosenEmployee && captainActiveCount >= 2 && (
@@ -1513,43 +1571,39 @@ export function AddStageModal({
             <label htmlFor="stageOwnerSelect" className="block font-label text-label-sm text-ink mb-1">
               Default Owner
             </label>
-            <select
+            <Dropdown
               id="stageOwnerSelect"
+              size="md"
               disabled={isSaving}
               value={defaultOwner}
-              onChange={(e) => {
-                setDefaultOwner(e.target.value as StageOwner);
+              onChange={(next) => {
+                setDefaultOwner(next as StageOwner);
                 setErrorMessage(null);
               }}
-              className="w-full min-h-[44px] lg:min-h-0 px-3 py-2 rounded-lg border border-line bg-surface text-body-md text-ink focus:border-brand focus:outline-none disabled:opacity-60"
-            >
-              {STAGE_OWNERS.map((owner) => (
-                <option key={owner} value={owner}>
-                  {owner}
-                </option>
-              ))}
-            </select>
+              options={STAGE_OWNERS.map((owner) => ({
+                value: owner,
+                label: owner,
+              }))}
+            />
           </div>
           <div>
             <label htmlFor="stageGateSelect" className="block font-label text-label-sm text-ink mb-1">
               Stage Gate Approver
             </label>
-            <select
+            <Dropdown
               id="stageGateSelect"
+              size="md"
               disabled={isSaving}
               value={gate}
-              onChange={(e) => {
-                setGate(e.target.value as GateApprover);
+              onChange={(next) => {
+                setGate(next as GateApprover);
                 setErrorMessage(null);
               }}
-              className="w-full min-h-[44px] lg:min-h-0 px-3 py-2 rounded-lg border border-line bg-surface text-body-md text-ink focus:border-brand focus:outline-none disabled:opacity-60"
-            >
-              {GATE_APPROVERS.map((g) => (
-                <option key={g} value={g}>
-                  {g}
-                </option>
-              ))}
-            </select>
+              options={GATE_APPROVERS.map((g) => ({
+                value: g,
+                label: g,
+              }))}
+            />
           </div>
         </div>
 
@@ -1557,17 +1611,16 @@ export function AddStageModal({
           <label htmlFor="stageOrderInput" className="block font-label text-label-md text-ink mb-1.5">
             Stage Order / Position
           </label>
-          <select
+          <Dropdown
             id="stageOrderInput"
+            size="md"
             disabled={isSaving}
-            value={clampedPosition}
-            onChange={(e) => {
-              setPositionIndex(Number(e.target.value));
+            value={String(clampedPosition)}
+            onChange={(next) => {
+              setPositionIndex(Number(next));
               setErrorMessage(null);
             }}
-            className="w-full min-h-[48px] lg:min-h-0 px-3.5 py-2.5 rounded-lg border border-line bg-surface text-[16px] lg:text-body-md text-ink focus:border-brand focus:outline-none disabled:opacity-60"
-          >
-            {Array.from({ length: stages.length + 1 }, (_, idx) => {
+            options={Array.from({ length: stages.length + 1 }, (_, idx) => {
               const label =
                 stages.length === 0
                   ? 'Stage 1 (First stage)'
@@ -1576,13 +1629,12 @@ export function AddStageModal({
                     : idx === stages.length
                       ? `Stage ${idx + 1} (After "${stages[idx - 1]?.name}" — End)`
                       : `Stage ${idx + 1} (Between "${stages[idx - 1]?.name}" and "${stages[idx]?.name}")`;
-              return (
-                <option key={idx} value={idx}>
-                  {label}
-                </option>
-              );
+              return {
+                value: String(idx),
+                label,
+              };
             })}
-          </select>
+          />
         </div>
 
         <div>
@@ -2100,7 +2152,10 @@ export function EditStageModal({
     if (e.pointerType === 'touch') return;
     if (e.button !== 0) return;
     const target = e.target as HTMLElement;
-    if (target.closest('input, textarea, select, button, a') && !target.closest('[data-drag-handle]')) {
+    if (
+      target.closest('input, textarea, select, button, a, label, [role="combobox"]') &&
+      !target.closest('[data-drag-handle]')
+    ) {
       return;
     }
     pendingDragRef.current = { idx, startX: e.clientX, startY: e.clientY };
@@ -2343,19 +2398,18 @@ export function EditStageModal({
                       </div>
 
                       <div className="flex sm:hidden flex-wrap items-center justify-end gap-1 ml-auto">
-                        <select
-                          aria-label={`Jump Stage ${idx + 1} to position`}
+                        <Dropdown
+                          size="xs"
+                          ariaLabel={`Jump Stage ${idx + 1} to position`}
                           disabled={isSaving}
-                          value={idx}
-                          onChange={(e) => moveItem(idx, Number(e.target.value))}
-                          className="min-h-[40px] px-1.5 rounded-lg border border-line bg-surface text-[14px] font-label text-ink tabular-nums disabled:opacity-45"
-                        >
-                          {draftStages.map((_, posIdx) => (
-                            <option key={posIdx} value={posIdx}>
-                              #{posIdx + 1}
-                            </option>
-                          ))}
-                        </select>
+                          value={String(idx)}
+                          onChange={(next) => moveItem(idx, Number(next))}
+                          className="w-[4.5rem]"
+                          options={draftStages.map((_, posIdx) => ({
+                            value: String(posIdx),
+                            label: `#${posIdx + 1}`,
+                          }))}
+                        />
                         <button
                           type="button"
                           onClick={() => moveItem(idx, 0)}
@@ -2440,61 +2494,64 @@ export function EditStageModal({
                             className="mt-0.5 w-full px-2.5 py-1 rounded-lg border border-line bg-surface text-body-sm text-ink tabular-nums focus:border-brand focus:outline-none disabled:opacity-60"
                           />
                         </label>
-                        <label className="block">
-                          <span className="font-label text-[11px] text-ink-muted">Owner</span>
-                          <select
+                        <div>
+                          <label
+                            htmlFor={`editStageOwner-${stage.key}`}
+                            className="font-label text-[11px] text-ink-muted block mb-0.5"
+                          >
+                            Owner
+                          </label>
+                          <Dropdown
+                            id={`editStageOwner-${stage.key}`}
+                            size="xs"
                             disabled={isSaving}
                             value={stage.defaultOwner}
-                            onChange={(e) =>
-                              updateRowField(
-                                stage.key,
-                                'defaultOwner',
-                                e.target.value as StageOwner,
-                              )
+                            onChange={(next) =>
+                              updateRowField(stage.key, 'defaultOwner', next as StageOwner)
                             }
-                            className="mt-0.5 w-full px-2 py-1 rounded-lg border border-line bg-surface text-body-sm text-ink focus:border-brand focus:outline-none disabled:opacity-60"
+                            options={STAGE_OWNERS.map((o) => ({
+                              value: o,
+                              label: o,
+                            }))}
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor={`editStageGate-${stage.key}`}
+                            className="font-label text-[11px] text-ink-muted block mb-0.5"
                           >
-                            {STAGE_OWNERS.map((o) => (
-                              <option key={o} value={o}>
-                                {o}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                        <label className="block">
-                          <span className="font-label text-[11px] text-ink-muted">Gate</span>
-                          <select
+                            Gate
+                          </label>
+                          <Dropdown
+                            id={`editStageGate-${stage.key}`}
+                            size="xs"
                             disabled={isSaving}
                             value={stage.gate}
-                            onChange={(e) =>
-                              updateRowField(stage.key, 'gate', e.target.value as GateApprover)
+                            onChange={(next) =>
+                              updateRowField(stage.key, 'gate', next as GateApprover)
                             }
-                            className="mt-0.5 w-full px-2 py-1 rounded-lg border border-line bg-surface text-body-sm text-ink focus:border-brand focus:outline-none disabled:opacity-60"
-                          >
-                            {GATE_APPROVERS.map((g) => (
-                              <option key={g} value={g}>
-                                {g}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
+                            options={GATE_APPROVERS.map((g) => ({
+                              value: g,
+                              label: g,
+                            }))}
+                          />
+                        </div>
                       </div>
                     </div>
 
                     <div className="hidden sm:flex items-center gap-1 shrink-0 pt-0.5">
-                      <select
-                        aria-label={`Set position for Stage ${idx + 1}`}
+                      <Dropdown
+                        size="xs"
+                        ariaLabel={`Set position for Stage ${idx + 1}`}
                         disabled={isSaving}
-                        value={idx}
-                        onChange={(e) => moveItem(idx, Number(e.target.value))}
-                        className="h-8 px-1.5 rounded-lg border border-line bg-surface hover:border-line-strong font-label text-label-sm text-ink tabular-nums focus:border-brand focus:outline-none disabled:opacity-45"
-                      >
-                        {draftStages.map((_, posIdx) => (
-                          <option key={posIdx} value={posIdx}>
-                            #{posIdx + 1}
-                          </option>
-                        ))}
-                      </select>
+                        value={String(idx)}
+                        onChange={(next) => moveItem(idx, Number(next))}
+                        className="w-[4.5rem]"
+                        options={draftStages.map((_, posIdx) => ({
+                          value: String(posIdx),
+                          label: `#${posIdx + 1}`,
+                        }))}
+                      />
                       <button
                         type="button"
                         onClick={() => moveItem(idx, 0)}

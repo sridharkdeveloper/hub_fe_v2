@@ -1,5 +1,6 @@
 @import "tailwindcss" source(none);
 @source "./";
+@source "../shared";
 @custom-variant dark (&:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *));
 
 :root {
@@ -443,6 +444,30 @@
   animation: sheetSlideUp 180ms cubic-bezier(0.2, 0, 0, 1);
 }
 
+@keyframes dropdownPanelIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.dropdown-panel-enter {
+  animation: dropdownPanelIn 140ms cubic-bezier(0.2, 0, 0, 1);
+  transform-origin: top center;
+}
+
+.dropdown-panel-enter[data-placement="top"] {
+  transform-origin: bottom center;
+}
+
+.dropdown-sheet-enter {
+  animation: sheetSlideUp 180ms cubic-bezier(0.2, 0, 0, 1);
+}
+
 @media (max-width: 639px) {
   @keyframes stageDragPillIn {
     from {
@@ -542,7 +567,9 @@
   .stage-drop-line-mobile,
   .stage-card-landed-mobile,
   .animate-like-jump,
-  .card-fade-in {
+  .card-fade-in,
+  .dropdown-panel-enter,
+  .dropdown-sheet-enter {
     animation: none !important;
   }
 
@@ -731,7 +758,11 @@
   .segmented-tabs > [role="tab"] {
     min-height: 2.75rem;
   }
-  .app-main button, [role="dialog"] button { min-width: 2.75rem; }
+  .app-main button:not(.dropdown-search-clear), [role="dialog"] button:not(.dropdown-search-clear) { min-width: 2.75rem; }
+  .app-main button.dropdown-search-clear, [role="dialog"] button.dropdown-search-clear {
+    min-height: 1.75rem;
+    min-width: 1.75rem;
+  }
   .app-main input, .app-main select, .app-main textarea,
   [role="dialog"] input, [role="dialog"] select, [role="dialog"] textarea {
     font-size: 16px;

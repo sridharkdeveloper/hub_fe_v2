@@ -1,12 +1,18 @@
 import {
+  Children,
   forwardRef,
+  isValidElement,
   useId,
+  useMemo,
   useState,
+  type ChangeEvent,
   type InputHTMLAttributes,
+  type ReactElement,
   type ReactNode,
   type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
 } from 'react';
+import { Dropdown, type DropdownOption } from '../../../shared/components/Dropdown';
 
 const CONTROL_BASE_CLASSES =
   'w-full min-h-[2.75rem] sm:min-h-[3.125rem] py-2.5 rounded-md sm:rounded-[0.75rem] border bg-light-surface text-light-on-surface placeholder:text-light-on-surface-variant/65 font-body text-[1rem] sm:text-[1rem] transition-[border-color,box-shadow] duration-state-change ease-[var(--ease-state-change)] sm:hover:border-light-outline focus:outline-none focus:border-cyan-primary focus:ring-4 focus:ring-cyan-primary/20';
@@ -218,12 +224,89 @@ export const PasswordInput = forwardRef<HTMLInputElement, PasswordInputProps>(fu
   );
 });
 
-interface SelectProps extends SharedFieldProps, SelectHTMLAttributes<HTMLSelectElement> {
-  children: ReactNode;
+function extractTextContent(node: ReactNode): string {
+  if (node === null || node === undefined || typeof node === 'boolean') return '';
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(extractTextContent).join('');
+  if (isValidElement<{ children?: ReactNode }>(node)) {
+    return extractTextContent(node.props.children);
+  }
+  return '';
 }
 
-export const Select = forwardRef<HTMLSelectElement, SelectProps>(function Select(
-  { id, label, hint, error, rightLabelAction, wrapperClassName = '', className = '', children, ...props },
+function extractOptionsFromChildren(children: ReactNode): DropdownOption[] {
+  const extracted: DropdownOption[] = [];
+  const walk = (node: ReactNode) => {
+    Children.forEach(node, (child) => {
+      if (!isValidElement(child)) return;
+      if (child.type === 'option') {
+        const optionEl = child as ReactElement<{
+          value?: string | number;
+          disabled?: boolean;
+          children?: ReactNode;
+        }>;
+        const label = extractTextContent(optionEl.props.children).trim();
+        const rawValue = optionEl.props.value;
+        const optionValue = rawValue !== undefined ? String(rawValue) : label;
+        extracted.push({
+          value: optionValue,
+          label,
+          disabled: Boolean(optionEl.props.disabled),
+          isPlaceholder: optionValue === '' || label.startsWith('--'),
+        });
+        return;
+      }
+      const nested = (child.props as { children?: ReactNode } | null)?.children;
+      if (nested !== undefined) {
+        walk(nested);
+      }
+    });
+  };
+  walk(children);
+  return extracted;
+}
+
+interface SelectProps
+  extends SharedFieldProps,
+    Omit<SelectHTMLAttributes<HTMLSelectElement>, 'children'> {
+  children?: ReactNode;
+  options?: readonly DropdownOption[];
+  searchable?: boolean | 'auto';
+  searchPlaceholder?: string;
+  loading?: boolean;
+  loadingText?: string;
+  emptyText?: string;
+  placeholder?: string;
+  mobileSheetTitle?: string;
+}
+
+export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select(
+  {
+    id,
+    name,
+    label,
+    hint,
+    error,
+    rightLabelAction,
+    wrapperClassName = '',
+    className = '',
+    children,
+    options: structuredOptions,
+    value,
+    defaultValue,
+    disabled,
+    required,
+    searchable = 'auto',
+    searchPlaceholder,
+    loading = false,
+    loadingText,
+    emptyText,
+    placeholder,
+    mobileSheetTitle,
+    onChange,
+    'aria-label': ariaLabel,
+    'aria-required': ariaRequired,
+  },
   ref,
 ) {
   const generatedId = useId();
@@ -231,6 +314,18 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(function Select
   const hintId = hint ? `${selectId}-hint` : undefined;
   const errorId = error ? `${selectId}-error` : undefined;
   const describedBy = [hintId, errorId].filter(Boolean).join(' ') || undefined;
+
+  const resolvedOptions = useMemo(
+    () => (structuredOptions ? [...structuredOptions] : extractOptionsFromChildren(children)),
+    [children, structuredOptions],
+  );
+
+  const currentValue =
+    value !== undefined
+      ? String(value)
+      : defaultValue !== undefined
+        ? String(defaultValue)
+        : (resolvedOptions[0]?.value ?? '');
 
   return (
     <div className={`auth-field-group flex flex-col gap-1.5 sm:gap-2 min-w-0 ${wrapperClassName}`.trim()}>
@@ -245,18 +340,38 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(function Select
         </div>
       )}
 
-      <select
+      <Dropdown
         ref={ref}
         id={selectId}
-        aria-describedby={describedBy}
-        aria-invalid={Boolean(error)}
-        className={`auth-control ${CONTROL_BASE_CLASSES} px-3.5 sm:px-4 ${
-          error ? 'border-light-error' : 'border-light-outline-variant'
-        } ${className}`.trim()}
-        {...props}
-      >
-        {children}
-      </select>
+        name={name}
+        size="user"
+        value={currentValue}
+        options={resolvedOptions}
+        onChange={(nextValue) => {
+          if (onChange) {
+            onChange({
+              target: { value: nextValue, name: name ?? '' },
+              currentTarget: { value: nextValue, name: name ?? '' },
+            } as unknown as ChangeEvent<HTMLSelectElement>);
+          }
+        }}
+        placeholder={placeholder}
+        disabled={disabled}
+        loading={loading}
+        loadingText={loadingText}
+        error={Boolean(error)}
+        emptyText={emptyText}
+        searchable={searchable}
+        searchPlaceholder={searchPlaceholder}
+        required={required}
+        triggerClassName={className}
+        ariaLabel={ariaLabel}
+        ariaDescribedBy={describedBy}
+        ariaRequired={Boolean(
+          ariaRequired === true || ariaRequired === 'true' || required,
+        )}
+        mobileSheetTitle={mobileSheetTitle || label || ariaLabel}
+      />
 
       {hint && (
         <span id={hintId} className={`auth-field-hint ${HINT_CLASSES}`}>

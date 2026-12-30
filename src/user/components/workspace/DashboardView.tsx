@@ -408,14 +408,19 @@ export function DashboardView({
                   : (Number(e.target.value) as ProjectStageNumber),
               )
             }
-          >
-            <option value="all">All stages (1–8)</option>
-            {PROJECT_STAGES.map((s) => (
-              <option key={s.stage} value={s.stage}>
-                Stage {s.stage}: {s.label}
-              </option>
-            ))}
-          </Select>
+            options={[
+              {
+                value: 'all',
+                label: 'All stages (1–8)',
+                secondaryText: 'Show projects in every lifecycle stage',
+              },
+              ...PROJECT_STAGES.map((s) => ({
+                value: String(s.stage),
+                label: `${s.stage}. ${s.label}`,
+                secondaryText: `Stage ${s.stage} · ${s.shortLabel}`,
+              })),
+            ]}
+          />
         </div>
 
         {filteredActiveProjects.length === 0 ? (

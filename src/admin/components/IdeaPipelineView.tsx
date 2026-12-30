@@ -1,5 +1,6 @@
 import { PageHeader } from './PageHeader';
 import React, { useCallback, useRef, useEffect, useState } from 'react';
+import { Dropdown } from '../../shared/components/Dropdown';
 import {
   DirectoryEmployee,
   FunctionalTeamId,
@@ -677,20 +678,20 @@ export function IdeaPipelineView({
                   />
                 </div>
                 <div>
-                  <label className="block font-label text-label-md text-ink mb-1.5">
+                  <label htmlFor="ideaTeamSelect" className="block font-label text-label-md text-ink mb-1.5">
                     Functional Team
                   </label>
-                  <select
+                  <Dropdown
+                    id="ideaTeamSelect"
+                    size="md"
                     value={proposerTeam}
-                    onChange={(e) => setProposerTeam(e.target.value as FunctionalTeamId)}
-                    className="w-full px-3.5 py-2 rounded-lg border border-line bg-surface text-body-md text-ink focus:border-brand focus:outline-none"
-                  >
-                    {FUNCTIONAL_TEAMS.map((ft) => (
-                      <option key={ft.id} value={ft.id}>
-                        {ft.id} — {ft.responsibility}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(next) => setProposerTeam(next as FunctionalTeamId)}
+                    options={FUNCTIONAL_TEAMS.map((ft) => ({
+                      value: ft.id,
+                      label: ft.id,
+                      secondaryText: ft.responsibility,
+                    }))}
+                  />
                 </div>
               </div>
 

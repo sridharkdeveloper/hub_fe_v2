@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { Dropdown, findDuplicateDropdownNames } from '../../shared/components/Dropdown';
 import { isDevRoleSwitcherEnabled } from '../../shared/auth/permissions';
 import { navigateAcrossPortal, ROUTES } from '../../shared/routing/routes';
 import { DirectoryEmployee, HubSettings, NavSection, RoleSession, UserRole } from '../types';
@@ -209,23 +210,33 @@ export function Drawer({
                 ))}
               </div>
               {session.role !== 'Admin' && (
-                <select
-                  aria-label="Act as employee"
+                <Dropdown
+                  size="sm"
+                  searchable
+                  searchPlaceholder="Search employees..."
+                  ariaLabel="Act as employee"
                   value={session.userEmail}
-                  onChange={(e) => {
-                    const emp = employees.find((x) => x.email === e.target.value);
+                  onChange={(nextEmail) => {
+                    const emp = employees.find((x) => x.email === nextEmail);
                     if (emp) onSelectPersona(emp);
                   }}
-                  className="w-full px-2.5 py-1.5 rounded-lg bg-surface border border-line text-ink font-body text-[12px]"
-                >
-                  {employees
-                    .filter((e) => !e.isArchived)
-                    .map((emp) => (
-                      <option key={emp.id} value={emp.email}>
-                        {emp.name} ({emp.functionalTeam})
-                      </option>
-                    ))}
-                </select>
+                  options={(() => {
+                    const activeEmps = employees.filter((e) => !e.isArchived);
+                    const dupNames = findDuplicateDropdownNames(
+                      activeEmps.map((e) => e.name),
+                    );
+                    return activeEmps.map((emp) => ({
+                      value: emp.email,
+                      label: emp.name,
+                      secondaryText: emp.functionalTeam,
+                      tertiaryText: dupNames.has(emp.name.trim().toLowerCase())
+                        ? emp.email
+                        : undefined,
+                      avatarName: emp.name,
+                      keywords: `${emp.email} ${emp.functionalTeam}`,
+                    }));
+                  })()}
+                />
               )}
             </div>
           )}

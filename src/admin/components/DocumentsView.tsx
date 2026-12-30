@@ -1,5 +1,6 @@
 import { PageHeader } from './PageHeader';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Dropdown } from '../../shared/components/Dropdown';
 import {
   DocumentValidationStatus,
   Project,
@@ -389,79 +390,89 @@ export function DocumentsView({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-label text-label-sm text-ink mb-1">Project</label>
-                  <select
+                  <label htmlFor="docProjectSelect" className="block font-label text-label-sm text-ink mb-1">
+                    Project
+                  </label>
+                  <Dropdown
+                    id="docProjectSelect"
+                    size="sm"
                     value={projectId}
-                    onChange={(e) => {
-                      const nextId = e.target.value;
+                    onChange={(nextId) => {
                       setProjectId(nextId);
                       const proj = activeProjects.find((p) => p.id === nextId);
                       if (proj) setStageId(proj.currentStage);
                       setSubstageId('');
                     }}
-                    className="w-full px-3 py-2 rounded-lg border border-line bg-surface text-body-sm text-ink focus:border-brand focus:outline-none"
-                  >
-                    {activeProjects.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
+                    emptyText="No active projects"
+                    options={activeProjects.map((p) => ({
+                      value: p.id,
+                      label: p.name,
+                      secondaryText: `${p.currentStage} · ${p.status}`,
+                    }))}
+                  />
                 </div>
 
                 <div>
-                  <label className="block font-label text-label-sm text-ink mb-1">
+                  <label htmlFor="docTypeSelect" className="block font-label text-label-sm text-ink mb-1">
                     Document Type
                   </label>
-                  <select
+                  <Dropdown
+                    id="docTypeSelect"
+                    size="sm"
                     value={docType}
-                    onChange={(e) => setDocType(e.target.value as ProjectDocument['docType'])}
-                    className="w-full px-3 py-2 rounded-lg border border-line bg-surface text-body-sm text-ink focus:border-brand focus:outline-none"
-                  >
-                    {DOC_TYPES.map((t) => (
-                      <option key={t} value={t}>
-                        {t}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(next) => setDocType(next as ProjectDocument['docType'])}
+                    options={DOC_TYPES.map((t) => ({
+                      value: t,
+                      label: t,
+                    }))}
+                  />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-label text-label-sm text-ink mb-1">Stage</label>
-                  <select
+                  <label htmlFor="docStageSelect" className="block font-label text-label-sm text-ink mb-1">
+                    Stage
+                  </label>
+                  <Dropdown
+                    id="docStageSelect"
+                    size="sm"
                     value={stageId}
-                    onChange={(e) => {
-                      setStageId(e.target.value);
+                    onChange={(next) => {
+                      setStageId(next);
                       setSubstageId('');
                     }}
-                    className="w-full px-3 py-2 rounded-lg border border-line bg-surface text-body-sm text-ink focus:border-brand focus:outline-none"
-                  >
-                    {stages.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.id}
-                      </option>
-                    ))}
-                  </select>
+                    options={stages.map((s, idx) => ({
+                      value: s.id,
+                      label: `${idx + 1}. ${s.id}`,
+                      secondaryText: `${s.slaWorkingDays}d SLA · ${s.defaultOwner}`,
+                    }))}
+                  />
                 </div>
 
                 <div>
-                  <label className="block font-label text-label-sm text-ink mb-1">
+                  <label htmlFor="docSubstageSelect" className="block font-label text-label-sm text-ink mb-1">
                     Link to Substage (Triggers Bug Me Validation)
                   </label>
-                  <select
+                  <Dropdown
+                    id="docSubstageSelect"
+                    size="sm"
                     value={substageId}
-                    onChange={(e) => setSubstageId(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-line bg-surface text-body-sm text-ink focus:border-brand focus:outline-none"
-                  >
-                    <option value="">General stage doc</option>
-                    {stageSubstages.map((sub) => (
-                      <option key={sub.id} value={sub.id}>
-                        {sub.title}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={setSubstageId}
+                    options={[
+                      {
+                        value: '',
+                        label: 'General stage doc',
+                        secondaryText: 'Not linked to a specific substage',
+                        isPlaceholder: true,
+                      },
+                      ...stageSubstages.map((sub) => ({
+                        value: sub.id,
+                        label: sub.title,
+                        secondaryText: `${sub.ownerTeam} · ${sub.status}`,
+                      })),
+                    ]}
+                  />
                 </div>
               </div>
 

@@ -1,4 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
+import {
+  Dropdown,
+  findDuplicateDropdownNames,
+  type DropdownOption,
+} from '../../shared/components/Dropdown';
 import { STAGES } from '../data/seedData';
 import {
   Project,
@@ -792,28 +797,51 @@ export function ProjectInspector({
 
                     <div className="flex flex-wrap items-center gap-3 text-[14px] leading-[1.45] md:text-label-sm font-body text-ink-muted">
                       <span>Owner team: {sub.ownerTeam}</span>
-                      <label className="inline-flex items-center gap-1.5">
+                      <div className="inline-flex flex-wrap items-center gap-1.5 min-w-0">
                         <span>Assignee:</span>
-                        <select
-                          aria-label={`Assignee for ${sub.title}`}
+                        <Dropdown
+                          size="xs"
+                          searchable
+                          searchPlaceholder="Search project members..."
+                          ariaLabel={`Assignee for ${sub.title}`}
                           disabled={!canControlLifecycle}
                           value={sub.assignedToEmail || ''}
-                          onChange={(e) => {
+                          onChange={(nextEmail) => {
                             const member =
-                              project.members.find((m) => m.email === e.target.value) || null;
+                              project.members.find((m) => m.email === nextEmail) || null;
                             onAssignSubstageMember(project.currentStage, sub.id, member);
                           }}
-                          className="px-2 py-1 md:py-0.5 rounded-lg border border-line bg-surface text-[14px] md:text-label-sm text-ink focus:border-brand focus:outline-none disabled:opacity-60 disabled:cursor-not-allowed"
-                        >
-                          <option value="">Unassigned</option>
-                          {project.members.map((m) => (
-                            <option key={m.id} value={m.email}>
-                              {m.name} ({m.functionalTeam}
-                              {m.isCaptain ? ' · Captain' : ''})
-                            </option>
-                          ))}
-                        </select>
-                      </label>
+                          className="min-w-[12.5rem] sm:min-w-[14rem]"
+                          options={(() => {
+                            const dupNames = findDuplicateDropdownNames(
+                              project.members.map((m) => m.name),
+                            );
+                            const opts: DropdownOption[] = [
+                              {
+                                value: '',
+                                label: 'Unassigned',
+                                secondaryText: 'Leave substage unassigned',
+                                avatarName: '?',
+                                avatarMuted: true,
+                                isPlaceholder: true,
+                              },
+                            ];
+                            for (const m of project.members) {
+                              opts.push({
+                                value: m.email,
+                                label: m.name,
+                                secondaryText: `${m.functionalTeam}${m.isCaptain ? ' · Captain' : ''}`,
+                                tertiaryText: dupNames.has(m.name.trim().toLowerCase())
+                                  ? m.email
+                                  : undefined,
+                                avatarName: m.name,
+                                keywords: `${m.email} ${m.functionalTeam} ${m.isCaptain ? 'captain' : ''}`,
+                              });
+                            }
+                            return opts;
+                          })()}
+                        />
+                      </div>
                     </div>
                   </div>
 

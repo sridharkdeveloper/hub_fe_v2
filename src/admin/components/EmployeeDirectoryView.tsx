@@ -1,5 +1,6 @@
 import { PageHeader } from './PageHeader';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Dropdown } from '../../shared/components/Dropdown';
 import { DEFAULT_HUB_SETTINGS } from '../data/seedData';
 import {
   DirectoryEmployee,
@@ -465,20 +466,20 @@ export function EmployeeDirectoryView({
                         </button>
                       ))}
 
-                      <select
-                        aria-label={`Functional team for ${emp.name}`}
+                      <Dropdown
+                        size="sm"
+                        ariaLabel={`Functional team for ${emp.name}`}
                         value={emp.functionalTeam}
-                        onChange={(e) =>
-                          onSwitchFunctionalTeam(emp.id, e.target.value as FunctionalTeamId)
+                        onChange={(next) =>
+                          onSwitchFunctionalTeam(emp.id, next as FunctionalTeamId)
                         }
-                        className="px-2.5 py-1.5 rounded-lg border border-line bg-surface font-label text-[12px] text-ink focus:border-brand focus:outline-none"
-                      >
-                        {FUNCTIONAL_TEAMS.map((ft) => (
-                          <option key={ft.id} value={ft.id}>
-                            {ft.id}
-                          </option>
-                        ))}
-                      </select>
+                        className="min-w-[8.75rem]"
+                        options={FUNCTIONAL_TEAMS.map((ft) => ({
+                          value: ft.id,
+                          label: ft.id,
+                          secondaryText: ft.responsibility,
+                        }))}
+                      />
 
                       <button
                         type="button"
@@ -566,20 +567,20 @@ export function EmployeeDirectoryView({
                   />
                 </div>
                 <div>
-                  <label className="block font-label text-label-sm text-ink mb-1">
+                  <label htmlFor="addEmpTeamSelect" className="block font-label text-label-sm text-ink mb-1">
                     Functional Team (1 per person)
                   </label>
-                  <select
+                  <Dropdown
+                    id="addEmpTeamSelect"
+                    size="sm"
                     value={newTeam}
-                    onChange={(e) => setNewTeam(e.target.value as FunctionalTeamId)}
-                    className="w-full px-3 py-2 rounded-lg border border-line bg-surface text-body-sm text-ink focus:border-brand focus:outline-none"
-                  >
-                    {FUNCTIONAL_TEAMS.map((ft) => (
-                      <option key={ft.id} value={ft.id}>
-                        {ft.id}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(next) => setNewTeam(next as FunctionalTeamId)}
+                    options={FUNCTIONAL_TEAMS.map((ft) => ({
+                      value: ft.id,
+                      label: ft.id,
+                      secondaryText: ft.responsibility,
+                    }))}
+                  />
                 </div>
               </div>
 
@@ -672,20 +673,21 @@ export function EmployeeDirectoryView({
 
             <form onSubmit={handleConfirmAssign} className="space-y-4">
               <div>
-                <label className="block font-label text-label-md text-ink mb-1">
+                <label htmlFor="assignTargetProjectSelect" className="block font-label text-label-md text-ink mb-1">
                   Target Project
                 </label>
-                <select
+                <Dropdown
+                  id="assignTargetProjectSelect"
+                  size="md"
                   value={targetProjectId}
-                  onChange={(e) => setTargetProjectId(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-lg border border-line bg-surface text-body-md text-ink focus:border-brand focus:outline-none"
-                >
-                  {activeProjects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} ({p.currentStage} · {p.status})
-                    </option>
-                  ))}
-                </select>
+                  onChange={setTargetProjectId}
+                  emptyText="No active projects available"
+                  options={activeProjects.map((p) => ({
+                    value: p.id,
+                    label: p.name,
+                    secondaryText: `${p.currentStage} · ${p.status}`,
+                  }))}
+                />
               </div>
 
               {assignWillExceed && (

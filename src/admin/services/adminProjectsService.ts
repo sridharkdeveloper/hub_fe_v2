@@ -20,6 +20,7 @@ export const PROJECT_DESCRIPTION_MAX_LENGTH = 5000;
 export interface ProjectCaptainOption {
   userId: string | number;
   name: string;
+  email?: string;
   team: string;
   teamLabel: string;
   activeProjectCount: number;
@@ -136,9 +137,13 @@ export function normalizeCaptainOptionsResponse(
       const activeProjectCount =
         Number.isFinite(rawCount) && rawCount >= 0 ? Math.trunc(rawCount) : 0;
 
+      const rawEmail = entry.email ?? entry.userEmail ?? entry.user_email;
+      const email = typeof rawEmail === 'string' ? rawEmail.trim() : '';
+
       return {
         userId,
         name,
+        ...(email ? { email } : {}),
         team,
         teamLabel,
         activeProjectCount,

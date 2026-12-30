@@ -1,5 +1,6 @@
 import { PageHeader } from './PageHeader';
 import React, { useEffect, useRef, useState } from 'react';
+import { Dropdown } from '../../shared/components/Dropdown';
 import { AI_HUB_LOGO_URL, STAGES } from '../data/seedData';
 import { HubSettings, Project, StageDefinition, StageId } from '../types';
 import { ALLOWED_EMAIL_DOMAINS, getAllowedDomainError } from '../utils/workflow';
@@ -216,20 +217,20 @@ export function HubSettingsView({
             </div>
 
             <div>
-              <label className="block font-label text-label-md text-ink mb-1.5">
+              <label htmlFor="defaultStageSelect" className="block font-label text-label-md text-ink mb-1.5">
                 Default Stage for New Projects
               </label>
-              <select
+              <Dropdown
+                id="defaultStageSelect"
+                size="md"
                 value={form.defaultStage}
-                onChange={(e) => setForm({ ...form, defaultStage: e.target.value as StageId })}
-                className="w-full px-3.5 py-2.5 rounded-lg border border-line bg-surface text-body-md text-ink focus:border-brand focus:outline-none"
-              >
-                {stages.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.id}
-                  </option>
-                ))}
-              </select>
+                onChange={(next) => setForm({ ...form, defaultStage: next as StageId })}
+                options={stages.map((s, idx) => ({
+                  value: s.id,
+                  label: `${idx + 1}. ${s.id}`,
+                  secondaryText: `${s.slaWorkingDays}d SLA · ${s.defaultOwner}`,
+                }))}
+              />
             </div>
 
             <div>

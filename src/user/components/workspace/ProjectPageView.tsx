@@ -14,6 +14,7 @@ import { PROJECT_STAGES } from '../../types/workspace';
 import { Button } from '../ui/Button';
 import { Input, Select, Textarea } from '../ui/FormControls';
 import { Modal } from '../ui/Modal';
+import { findDuplicateDropdownNames, type DropdownOption } from '../../../shared/components/Dropdown';
 import { EmptyStateView, ErrorStateView, LoadingStateView } from './ScreenStateView';
 import {
   classifyScreenError,
@@ -561,14 +562,13 @@ export function ProjectPageView({
                   onChange={(e) =>
                     setSelectedStage(Number(e.target.value) as ProjectStageNumber)
                   }
-                  wrapperClassName="sm:w-[14.5rem]"
-                >
-                  {PROJECT_STAGES.map((s) => (
-                    <option key={s.stage} value={s.stage}>
-                      {s.stage}. {s.label}
-                    </option>
-                  ))}
-                </Select>
+                  wrapperClassName="sm:w-[15.5rem]"
+                  options={PROJECT_STAGES.map((s) => ({
+                    value: String(s.stage),
+                    label: `${s.stage}. ${s.label}`,
+                    secondaryText: `Stage ${s.stage} · ${s.shortLabel}`,
+                  }))}
+                />
                 <Button
                   variant="outline"
                   disabled={isSaving || selectedStage === project.stage}
@@ -1055,15 +1055,38 @@ export function ProjectPageView({
                 <Select
                   label="Select from company directory"
                   value={selectedDirEmail}
+                  searchable
+                  searchPlaceholder="Search teammates by name or role..."
                   onChange={(e) => setSelectedDirEmail(e.target.value)}
-                >
-                  <option value="">-- Choose teammate or enter custom --</option>
-                  {availableDirectory.map((d) => (
-                    <option key={d.id} value={d.email}>
-                      {d.name} ({d.roleTitle})
-                    </option>
-                  ))}
-                </Select>
+                  options={(() => {
+                    const dupNames = findDuplicateDropdownNames(
+                      availableDirectory.map((d) => d.name),
+                    );
+                    const opts: DropdownOption[] = [
+                      {
+                        value: '',
+                        label: 'Choose teammate or enter custom...',
+                        secondaryText: 'Enter custom teammate details below',
+                        avatarName: '?',
+                        avatarMuted: true,
+                        isPlaceholder: true,
+                      },
+                    ];
+                    for (const d of availableDirectory) {
+                      opts.push({
+                        value: d.email,
+                        label: d.name,
+                        secondaryText: d.roleTitle,
+                        tertiaryText: dupNames.has(d.name.trim().toLowerCase())
+                          ? d.email
+                          : undefined,
+                        avatarName: d.name,
+                        keywords: `${d.email} ${d.roleTitle}`,
+                      });
+                    }
+                    return opts;
+                  })()}
+                />
 
                 <Select
                   label="Role"
@@ -1270,13 +1293,12 @@ export function ProjectPageView({
             onChange={(e) =>
               setSubStageNum(Number(e.target.value) as ProjectStageNumber)
             }
-          >
-            {PROJECT_STAGES.map((s) => (
-              <option key={s.stage} value={s.stage}>
-                Stage {s.stage}: {s.label}
-              </option>
-            ))}
-          </Select>
+            options={PROJECT_STAGES.map((s) => ({
+              value: String(s.stage),
+              label: `${s.stage}. ${s.label}`,
+              secondaryText: `Stage ${s.stage} · ${s.shortLabel}`,
+            }))}
+          />
 
           <Input
             label="Substage title"
@@ -1297,14 +1319,25 @@ export function ProjectPageView({
             <Select
               label="Assignee"
               value={subAssigneeEmail}
+              searchable
+              searchPlaceholder="Search project members..."
               onChange={(e) => setSubAssigneeEmail(e.target.value)}
-            >
-              {project.team.map((member) => (
-                <option key={member.email} value={member.email}>
-                  {member.name} ({member.role})
-                </option>
-              ))}
-            </Select>
+              options={(() => {
+                const dupNames = findDuplicateDropdownNames(
+                  project.team.map((m) => m.name),
+                );
+                return project.team.map((member) => ({
+                  value: member.email,
+                  label: member.name,
+                  secondaryText: member.role,
+                  tertiaryText: dupNames.has(member.name.trim().toLowerCase())
+                    ? member.email
+                    : undefined,
+                  avatarName: member.name,
+                  keywords: `${member.email} ${member.role}`,
+                }));
+              })()}
+            />
 
             <Input
               label="ETA date"
