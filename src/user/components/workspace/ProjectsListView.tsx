@@ -6,6 +6,7 @@ import type { ProjectHealth, ProjectItem, ProjectRole, ProjectStatus } from '../
 import { PROJECT_STAGES } from '../../types/workspace';
 import { CardGrid } from '../ui/CardGrid';
 import { Input, Select } from '../ui/FormControls';
+import { PageHeader } from './shared/PageHeader';
 import { EmptyStateView, ErrorStateView, LoadingStateView } from './ScreenStateView';
 import {
   getHealthTone,
@@ -92,17 +93,17 @@ export function ProjectsListView({
   }
 
   return (
-    <div className="flex flex-col gap-5 sm:gap-6 min-w-0">
-      <section className="projects-header-banner rounded-md sm:rounded-[1rem] bg-[linear-gradient(135deg,#8d8d8d_0%,#4b7873_48%,#00C8B3_100%)] text-light-on-primary px-5 py-4 sm:px-6 sm:py-5 shadow-[0_8px_24px_-6px_rgba(0,200,179,0.28)] flex flex-col gap-1 min-w-0">
-        <h1 className="font-display text-[clamp(1.25rem,1.6vw+0.7rem,1.625rem)] leading-[1.2] font-extrabold text-light-on-primary drop-shadow-[0_1px_2px_rgba(0,0,0,0.35)] text-balance">
-          {mode === 'launched' ? 'Launched Projects' : 'My Projects'}
-        </h1>
-        <p className="font-body text-body-sm sm:text-body-md text-ash-text drop-shadow-[0_1px_2px_rgba(0,0,0,0.35)] text-pretty">
-          {mode === 'launched'
+    <div className="w-full max-w-[1280px] mx-auto flex flex-col gap-4 sm:gap-6 min-w-0">
+      <PageHeader
+        icon={mode === 'launched' ? 'rocket_launch' : 'folder_open'}
+        title={mode === 'launched' ? 'Launched Projects' : 'My Projects'}
+        subtitle={
+          mode === 'launched'
             ? 'Completed AI Hub innovations deployed into production at Stage 8.'
-            : 'Projects where you serve as Captain, Assignee, or Contributor.'}
-        </p>
-      </section>
+            : 'Projects where you serve as Captain, Assignee, or Contributor.'
+        }
+        actions={[]}
+      />
 
       {isUsingMock('getProjects') && (
         <div

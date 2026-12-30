@@ -3210,27 +3210,27 @@ export function ArticlesView({
   return (
     <div className="w-full max-w-[1280px] mx-auto flex flex-col gap-4 sm:gap-6 min-w-0">
       {/* PageHeader — 1:1 replica of User Dashboard PageHeader */}
-      <section className="page-header-panel relative overflow-hidden rounded-[1.125rem] sm:rounded-[1.25rem] border border-line shadow-[var(--token-shadow-card)] p-4 sm:p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3.5 sm:gap-4 min-w-0">
+      <section className="page-header-panel relative overflow-hidden rounded-[0.875rem] sm:rounded-[1rem] border border-line shadow-[var(--token-shadow-card)] px-3.5 py-3 sm:px-4 sm:py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3 min-w-0">
         <div
           aria-hidden="true"
-          className="page-header-dots hidden sm:block pointer-events-none absolute inset-y-0 right-0 w-[32%] max-w-[20rem]"
+          className="page-header-dots hidden sm:block pointer-events-none absolute inset-y-0 right-0 w-[30%] max-w-[18rem]"
         />
 
-        <div className="relative z-10 flex items-start sm:items-center gap-3 sm:gap-4 min-w-0 max-w-2xl">
+        <div className="relative z-10 flex items-start sm:items-center gap-2.5 sm:gap-3 min-w-0 max-w-2xl">
           <span
             aria-hidden="true"
-            className="page-header-icon-tile w-11 h-11 sm:w-12 sm:h-12 rounded-[0.875rem] inline-flex items-center justify-center shrink-0"
+            className="page-header-icon-tile w-9 h-9 sm:w-10 sm:h-10 rounded-[0.6875rem] inline-flex items-center justify-center shrink-0"
           >
-            <span className="material-symbols-outlined text-[1.375rem] sm:text-[1.5rem]">
+            <span className="material-symbols-outlined text-[1.1875rem] sm:text-[1.25rem]">
               article
             </span>
           </span>
 
-          <div className="flex flex-col gap-0.5 sm:gap-1 min-w-0">
-            <h1 className="font-display text-[1.375rem] sm:text-[1.75rem] leading-[1.2] font-extrabold tracking-[-0.02em] text-ink text-balance">
+          <div className="flex flex-col gap-0.5 min-w-0">
+            <h1 className="font-display text-[1.1875rem] sm:text-[1.375rem] leading-[1.2] font-extrabold tracking-[-0.02em] text-ink text-balance">
               Articles
             </h1>
-            <p className="font-body text-[0.84375rem] sm:text-[0.9375rem] leading-[1.4] sm:leading-[1.45] text-ink-muted text-pretty">
+            <p className="font-body text-[0.8125rem] sm:text-[0.875rem] leading-[1.35] sm:leading-[1.4] text-ink-muted text-pretty">
               Read published team articles and share notes or links. Articles stay separate from
               ideas and never become projects.
             </p>
@@ -3248,11 +3248,11 @@ export function ArticlesView({
             <button
               type="button"
               onClick={onShareIdea}
-              className="!h-11 !min-h-[2.75rem] !min-w-0 px-3 sm:px-4 rounded-[0.75rem] text-[0.875rem] sm:text-[0.9375rem] whitespace-nowrap bg-surface text-ink border border-line shadow-[var(--token-shadow-card)] hover:bg-surface-hover hover:border-line-strong inline-flex items-center justify-center gap-2 font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-surface cursor-pointer"
+              className="!h-10 !min-h-[2.5rem] !min-w-0 px-3 sm:px-3.5 rounded-[0.625rem] text-[0.8125rem] sm:text-[0.875rem] whitespace-nowrap bg-surface text-ink border border-line shadow-[var(--token-shadow-card)] hover:bg-surface-hover hover:border-line-strong inline-flex items-center justify-center gap-2 font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-surface cursor-pointer"
             >
               <span
                 aria-hidden="true"
-                className="material-symbols-outlined text-[1.0625rem] sm:text-[1.125rem] shrink-0 text-ink-muted"
+                className="material-symbols-outlined text-[1rem] sm:text-[1.0625rem] shrink-0 text-ink-muted"
               >
                 add
               </span>
@@ -3263,11 +3263,11 @@ export function ArticlesView({
           <button
             type="button"
             onClick={handleOpenCreateModal}
-            className="!h-11 !min-h-[2.75rem] !min-w-0 px-3 sm:px-4 rounded-[0.75rem] text-[0.875rem] sm:text-[0.9375rem] whitespace-nowrap bg-brand hover:bg-brand-hover text-brand-on font-semibold shadow-[var(--token-shadow-card)] inline-flex items-center justify-center gap-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-surface cursor-pointer"
+            className="!h-10 !min-h-[2.5rem] !min-w-0 px-3 sm:px-3.5 rounded-[0.625rem] text-[0.8125rem] sm:text-[0.875rem] whitespace-nowrap bg-brand hover:bg-brand-hover text-brand-on font-semibold shadow-[var(--token-shadow-card)] inline-flex items-center justify-center gap-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-surface cursor-pointer"
           >
             <span
               aria-hidden="true"
-              className="material-symbols-outlined text-[1.0625rem] sm:text-[1.125rem] shrink-0"
+              className="material-symbols-outlined text-[1rem] sm:text-[1.0625rem] shrink-0"
             >
               edit_square
             </span>
