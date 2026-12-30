@@ -4,6 +4,8 @@ import { Project, StageDefinition, StageId } from '../types';
 interface StageChipsProps {
   projects: Project[];
   stages?: StageDefinition[];
+  stageCounts?: Record<string, number>;
+  stageDisplayNames?: Record<string, string>;
   statusFilter: 'all' | StageId;
   resultCount: number;
   onSelectStage: (stage: 'all' | StageId) => void;
@@ -25,6 +27,8 @@ const MOBILE_STAGE_SHORT_LABELS: Record<string, string> = {
 export function StageChips({
   projects,
   stages = STAGES,
+  stageCounts,
+  stageDisplayNames,
   statusFilter,
   resultCount,
   onSelectStage,
@@ -75,15 +79,19 @@ export function StageChips({
 
         {stages.map((stage, idx) => {
           const isSelected = statusFilter === stage.id;
-          const count = projects.filter((p) => p.currentStage === stage.id).length;
-          const shortLabel = MOBILE_STAGE_SHORT_LABELS[stage.id] ?? stage.id;
+          const count =
+            stageCounts && typeof stageCounts[stage.id] === 'number'
+              ? stageCounts[stage.id]
+              : projects.filter((p) => p.currentStage === stage.id).length;
+          const displayName = stageDisplayNames?.[stage.id] ?? stage.id;
+          const shortLabel = MOBILE_STAGE_SHORT_LABELS[stage.id] ?? displayName;
 
           return (
             <button
               key={stage.id}
               type="button"
               role="tab"
-              aria-label={`${idx + 1}. ${stage.id} (${count})`}
+              aria-label={`${idx + 1}. ${displayName} (${count})`}
               aria-selected={isSelected}
               aria-current={isSelected ? 'true' : undefined}
               onClick={() => onSelectStage(isSelected ? 'all' : stage.id)}
@@ -136,7 +144,7 @@ export function StageChips({
 
       <p className="font-body text-[13px] leading-[19px] text-ink-muted break-words">
         {activeStageDef
-          ? `${activeStageIndex + 1}. ${activeStageDef.id} · ${activeStageDef.slaWorkingDays}d SLA · Owner: ${activeStageDef.defaultOwner} · Gate: ${activeStageDef.gate}`
+          ? `${activeStageIndex + 1}. ${stageDisplayNames?.[activeStageDef.id] ?? activeStageDef.id} · ${activeStageDef.slaWorkingDays}d SLA · Owner: ${activeStageDef.defaultOwner} · Gate: ${activeStageDef.gate}`
           : 'Tap any stage above to inspect its projects.'}
       </p>
     </section>

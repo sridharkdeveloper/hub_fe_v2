@@ -1,6 +1,11 @@
 import { PageHeader } from './PageHeader';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { STAGES } from '../data/seedData';
+import {
+  fetchProjectStages,
+  isAbortError,
+  type ProjectStageCardItem,
+} from '../services/projectStagesService';
 import {
   Project,
   ProjectDocument,
@@ -140,11 +145,52 @@ export function ProjectsView({
   const [slaFilter, setSlaFilter] = useState<SlaHealthFilter>('all');
   const [sortBy, setSortBy] = useState<ProjectSortOption>('sla-urgency');
 
+  const [apiStages, setApiStages] = useState<ProjectStageCardItem[] | null>(null);
+  const [stagesLoading, setStagesLoading] = useState(true);
+  const [stagesError, setStagesError] = useState<string | null>(null);
+  const [stagesRefreshToken, setStagesRefreshToken] = useState(0);
+
+  const stagesRef = useRef(stages);
+  stagesRef.current = stages;
+
   const kpiCardRef = useRef<HTMLDivElement>(null);
   const projectsWorkspaceRef = useRef<HTMLElement>(null);
   const stagesHeadingRef = useRef<HTMLHeadingElement>(null);
   const shouldScrollToStagesRef = useRef(false);
   const prevSelectedProjectIdRef = useRef<string | null>(selectedProjectId);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+
+    setStagesLoading(true);
+    setStagesError(null);
+
+    fetchProjectStages({
+      signal: controller.signal,
+      localStages: stagesRef.current,
+    })
+      .then((items) => {
+        if (!active) return;
+        setApiStages(items);
+      })
+      .catch((err) => {
+        if (!active || isAbortError(err)) return;
+        setStagesError(
+          err instanceof Error && err.message
+            ? err.message
+            : 'Unable to load project stages.',
+        );
+      })
+      .finally(() => {
+        if (active) setStagesLoading(false);
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [resetSignal, stagesRefreshToken]);
 
   useEffect(() => {
     if (!resetSignal) return;
@@ -182,12 +228,65 @@ export function ProjectsView({
 
   const visiblePool = projects.filter((p) => (showArchived ? Boolean(p.isArchived) : !p.isArchived));
   const archivedCount = projects.filter((p) => Boolean(p.isArchived)).length;
-  const stageOrderMap = new Map(stages.map((s, idx) => [s.id, idx]));
+
+  const effectiveStageDefs = useMemo<StageDefinition[]>(() => {
+    if (!apiStages || apiStages.length === 0) {
+      return stages;
+    }
+    return apiStages.map((item) => {
+      const localMatch = stages.find((s) => s.id === item.filterStageId);
+      return {
+        id: item.filterStageId,
+        description: item.description,
+        slaWorkingDays: item.slaDays,
+        defaultOwner: item.defaultOwner ?? localMatch?.defaultOwner ?? 'Captain',
+        gate: item.gate,
+        substageTemplates: localMatch?.substageTemplates ?? [],
+      };
+    });
+  }, [apiStages, stages]);
+
+  const apiStageCounts = useMemo<Record<string, number> | undefined>(() => {
+    if (!apiStages || apiStages.length === 0 || showArchived) {
+      return undefined;
+    }
+    const counts: Record<string, number> = {};
+    for (const item of apiStages) {
+      counts[item.filterStageId] = item.projectCount;
+    }
+    return counts;
+  }, [apiStages, showArchived]);
+
+  const apiStageDisplayNames = useMemo<Record<string, string> | undefined>(() => {
+    if (!apiStages || apiStages.length === 0) {
+      return undefined;
+    }
+    const names: Record<string, string> = {};
+    for (const item of apiStages) {
+      names[item.filterStageId] = item.stageName;
+    }
+    return names;
+  }, [apiStages]);
+
+  const selectedApiStage = useMemo(
+    () =>
+      statusFilter !== 'all'
+        ? apiStages?.find(
+            (item) =>
+              item.filterStageId === statusFilter ||
+              item.stageName === statusFilter ||
+              item.stageCode === statusFilter,
+          )
+        : undefined,
+    [apiStages, statusFilter],
+  );
+
+  const stageOrderMap = new Map(effectiveStageDefs.map((s, idx) => [s.id, idx]));
 
   const q = searchQuery.trim().toLowerCase();
   const filteredProjects = visiblePool
     .map((project) => {
-      const sla = getProjectSlaMetrics(project, stages);
+      const sla = getProjectSlaMetrics(project, effectiveStageDefs);
       const subs = getCurrentStageSubstages(project);
       const approvedSubs = subs.filter((s) => s.status === 'Approved').length;
       const progressRatio = subs.length > 0 ? approvedSubs / subs.length : 0;
@@ -195,7 +294,14 @@ export function ProjectsView({
       return { project, sla, subs, approvedSubs, progressRatio, likesCount };
     })
     .filter(({ project, sla }) => {
-      const matchesStage = statusFilter === 'all' || project.currentStage === statusFilter;
+      const matchesStage =
+        statusFilter === 'all' ||
+        project.currentStage === statusFilter ||
+        Boolean(
+          selectedApiStage &&
+            (project.currentStage === selectedApiStage.stageName ||
+              project.currentStage === selectedApiStage.stageCode),
+        );
       const matchesSla = slaFilter === 'all' || sla.health === slaFilter;
       const captain = getCaptain(project);
       const matchesQuery =
@@ -242,7 +348,7 @@ export function ProjectsView({
 
   const nonArchived = projects.filter((p) => !p.isArchived);
   const lateOrRiskCount = nonArchived.filter((p) => {
-    const sla = getProjectSlaMetrics(p, stages);
+    const sla = getProjectSlaMetrics(p, effectiveStageDefs);
     return sla.isLate || sla.health === 'At Risk';
   }).length;
   const awaitingApprovalCount = nonArchived.filter((p) => {
@@ -382,7 +488,9 @@ export function ProjectsView({
         <>
           <StageChips
             projects={visiblePool}
-            stages={stages}
+            stages={effectiveStageDefs}
+            stageCounts={apiStageCounts}
+            stageDisplayNames={apiStageDisplayNames}
             statusFilter={statusFilter}
             resultCount={filteredProjects.length}
             onSelectStage={(nextStage) => {
@@ -440,55 +548,160 @@ export function ProjectsView({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3" role="tablist">
-              {stages.map((stage, idx) => {
-                const isSelected = statusFilter === stage.id;
-                const count = visiblePool.filter((p) => p.currentStage === stage.id).length;
-                return (
-                  <button
-                    key={stage.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={isSelected}
-                    onClick={() => {
-                      onStatusFilterChange(isSelected ? 'all' : stage.id);
-                      onSelectProject(null);
-                    }}
-                    className={`pm-card pm-card-interactive text-left p-3.5 flex flex-col justify-between gap-2 ${
-                      isSelected ? 'bg-nav-active-bg border-brand ring-2 ring-brand/30' : ''
-                    }`}
-                  >
-                    <div className="space-y-1.5 w-full">
-                      <div className="flex items-start justify-between gap-2">
-                        <span
-                          className={`font-label text-label-lg font-semibold ${
-                            isSelected ? 'text-nav-active-ink' : 'text-ink'
-                          }`}
-                        >
-                          {idx + 1}. {stage.id}
-                        </span>
-                        <span
-                          className={`px-2 py-0.5 rounded-md font-label text-label-sm font-semibold tabular-nums shrink-0 ${
-                            isSelected
-                              ? 'bg-brand text-brand-on'
-                              : 'bg-surface-subtle text-ink-muted'
-                          }`}
-                        >
-                          {count}
-                        </span>
-                      </div>
-                      <p className="font-body text-[12px] leading-[17px] text-ink-muted">
-                        {stage.description}
-                      </p>
-                    </div>
+            {stagesError && (
+              <div
+                role="alert"
+                className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border border-risk-border bg-risk-bg text-risk-ink font-body text-body-sm"
+              >
+                <span className="min-w-0 truncate">{stagesError}</span>
+                <button
+                  type="button"
+                  onClick={() => setStagesRefreshToken((prev) => prev + 1)}
+                  className="px-2.5 py-1 rounded-lg border border-risk-border bg-surface text-ink font-label text-label-sm font-semibold hover:bg-surface-hover shrink-0"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
 
-                    <p className="font-label text-[11px] tabular-nums pt-1.5 border-t border-line w-full text-ink-muted">
-                      {stage.slaWorkingDays}d SLA · {stage.defaultOwner} · Gate: {stage.gate}
-                    </p>
-                  </button>
-                );
-              })}
-            </div>
+            {stagesLoading && apiStages === null ? (
+              <div
+                role="status"
+                aria-label="Loading project stages"
+                className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"
+              >
+                {Array.from({ length: 8 }).map((_, idx) => (
+                  <div
+                    key={idx}
+                    className="pm-card p-3.5 flex flex-col justify-between gap-3 animate-pulse min-h-[124px]"
+                  >
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="h-4 w-32 rounded bg-surface-subtle" />
+                        <div className="h-5 w-6 rounded-md bg-surface-subtle" />
+                      </div>
+                      <div className="h-3 w-full rounded bg-surface-subtle" />
+                      <div className="h-3 w-4/5 rounded bg-surface-subtle" />
+                    </div>
+                    <div className="pt-2 border-t border-line">
+                      <div className="h-3 w-36 rounded bg-surface-subtle" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : apiStages && apiStages.length > 0 ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3" role="tablist">
+                {apiStages.map((stage) => {
+                  const isSelected =
+                    statusFilter === stage.filterStageId ||
+                    statusFilter === stage.stageName ||
+                    statusFilter === stage.stageCode;
+                  const count = showArchived
+                    ? visiblePool.filter(
+                        (p) =>
+                          p.currentStage === stage.filterStageId ||
+                          p.currentStage === stage.stageName ||
+                          p.currentStage === stage.stageCode,
+                      ).length
+                    : stage.projectCount;
+                  return (
+                    <button
+                      key={stage.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={isSelected}
+                      onClick={() => {
+                        onStatusFilterChange(isSelected ? 'all' : stage.filterStageId);
+                        onSelectProject(null);
+                      }}
+                      className={`pm-card pm-card-interactive text-left p-3.5 flex flex-col justify-between gap-2 ${
+                        isSelected ? 'bg-nav-active-bg border-brand ring-2 ring-brand/30' : ''
+                      }`}
+                    >
+                      <div className="space-y-1.5 w-full">
+                        <div className="flex items-start justify-between gap-2">
+                          <span
+                            className={`font-label text-label-lg font-semibold ${
+                              isSelected ? 'text-nav-active-ink' : 'text-ink'
+                            }`}
+                          >
+                            {stage.stageOrder}. {stage.stageName}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-md font-label text-label-sm font-semibold tabular-nums shrink-0 ${
+                              isSelected
+                                ? 'bg-brand text-brand-on'
+                                : 'bg-surface-subtle text-ink-muted'
+                            }`}
+                          >
+                            {count}
+                          </span>
+                        </div>
+                        <p className="font-body text-[12px] leading-[17px] text-ink-muted">
+                          {stage.description}
+                        </p>
+                      </div>
+
+                      <p className="font-label text-[11px] tabular-nums pt-1.5 border-t border-line w-full text-ink-muted">
+                        {stage.slaDays}d SLA
+                        {stage.defaultOwner ? ` · ${stage.defaultOwner}` : ''} · Gate:{' '}
+                        {stage.gateDisplay}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3" role="tablist">
+                {stages.map((stage, idx) => {
+                  const isSelected = statusFilter === stage.id;
+                  const count = visiblePool.filter((p) => p.currentStage === stage.id).length;
+                  return (
+                    <button
+                      key={stage.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={isSelected}
+                      onClick={() => {
+                        onStatusFilterChange(isSelected ? 'all' : stage.id);
+                        onSelectProject(null);
+                      }}
+                      className={`pm-card pm-card-interactive text-left p-3.5 flex flex-col justify-between gap-2 ${
+                        isSelected ? 'bg-nav-active-bg border-brand ring-2 ring-brand/30' : ''
+                      }`}
+                    >
+                      <div className="space-y-1.5 w-full">
+                        <div className="flex items-start justify-between gap-2">
+                          <span
+                            className={`font-label text-label-lg font-semibold ${
+                              isSelected ? 'text-nav-active-ink' : 'text-ink'
+                            }`}
+                          >
+                            {idx + 1}. {stage.id}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-md font-label text-label-sm font-semibold tabular-nums shrink-0 ${
+                              isSelected
+                                ? 'bg-brand text-brand-on'
+                                : 'bg-surface-subtle text-ink-muted'
+                            }`}
+                          >
+                            {count}
+                          </span>
+                        </div>
+                        <p className="font-body text-[12px] leading-[17px] text-ink-muted">
+                          {stage.description}
+                        </p>
+                      </div>
+
+                      <p className="font-label text-[11px] tabular-nums pt-1.5 border-t border-line w-full text-ink-muted">
+                        {stage.slaWorkingDays}d SLA · {stage.defaultOwner} · Gate: {stage.gate}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
             {canAdminAct && (
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-1">
@@ -535,7 +748,7 @@ export function ProjectsView({
                   </span>
                   {statusFilter !== 'all' && (
                     <span className="px-2 py-0.5 rounded-md bg-brand-tint text-brand-tint-ink font-label text-label-sm font-medium border border-brand/25">
-                      Stage: {statusFilter}
+                      Stage: {selectedApiStage ? selectedApiStage.stageName : statusFilter}
                     </span>
                   )}
                   {slaFilter !== 'all' && (
