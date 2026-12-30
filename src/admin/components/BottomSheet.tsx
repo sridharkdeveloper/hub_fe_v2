@@ -11,6 +11,7 @@ interface BottomSheetProps {
   children: React.ReactNode;
   footer: React.ReactNode;
   disableEscape?: boolean;
+  noValidate?: boolean;
 }
 
 export function BottomSheet({
@@ -24,6 +25,7 @@ export function BottomSheet({
   children,
   footer,
   disableEscape = false,
+  noValidate = false,
 }: BottomSheetProps) {
   useEffect(() => {
     if (!isOpen || disableEscape) return;
@@ -68,7 +70,11 @@ export function BottomSheet({
           </button>
         </div>
 
-        <form onSubmit={onSubmit} className="flex-1 min-h-0 flex flex-col lg:block lg:space-y-4">
+        <form
+          onSubmit={onSubmit}
+          noValidate={noValidate}
+          className="flex-1 min-h-0 flex flex-col lg:block lg:space-y-4"
+        >
           <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4 lg:overflow-visible lg:p-0">
             {children}
           </div>

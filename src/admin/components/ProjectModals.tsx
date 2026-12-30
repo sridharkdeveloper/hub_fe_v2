@@ -1,6 +1,20 @@
 import { ArrowDown, ArrowUp, ArrowUpToLine, GripVertical, Archive } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AdminProjectsApiError,
+  fetchProjectCaptainOptions,
+  formatCaptainOptionLabel,
+  formatCreateStageOptionLabel,
+  isAbortError as isAdminProjectsAbortError,
+  PROJECT_DESCRIPTION_MAX_LENGTH,
+  PROJECT_NAME_MAX_LENGTH,
+  validateCreateAdminProjectInput,
+  type CreateAdminProjectInput,
+  type ProjectCaptainOption,
+} from '../services/adminProjectsService';
+import {
+  AdminStagesApiError,
+  fetchAdminStages,
   parseSubstageTemplatesInput,
   validateSlaWorkingDays,
   type AdminWorkflowStage,
@@ -52,226 +66,502 @@ const GATE_APPROVERS: GateApprover[] = ['Admin', 'Captain'];
 /*                                ProjectModal                                */
 /* -------------------------------------------------------------------------- */
 
+export interface CreateProjectResult {
+  ok: boolean;
+  error?: string;
+  errorCode?: string;
+  shouldReloadOptions?: boolean;
+}
+
 interface ProjectModalProps {
   isOpen: boolean;
   editingProject: Project | null;
-  defaultStage: StageId;
-  stages: StageDefinition[];
-  employees: DirectoryEmployee[];
-  allProjects: Project[];
+  defaultStage?: StageId;
+  canManageProjects?: boolean;
   onClose: () => void;
-  onSave: (payload: {
-    editingId: string | null;
-    name: string;
-    description: string;
-    stage: StageId;
-    captain?: DirectoryEmployee;
-  }) => void;
+  onCreateProject: (payload: CreateAdminProjectInput) => Promise<CreateProjectResult>;
+  onSaveEdit: (payload: { editingId: string; name: string; description: string }) => void;
 }
 
 export function ProjectModal({
   isOpen,
   editingProject,
   defaultStage,
-  stages,
-  employees,
-  allProjects,
+  canManageProjects = true,
   onClose,
-  onSave,
+  onCreateProject,
+  onSaveEdit,
 }: ProjectModalProps) {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [stage, setStage] = useState<StageId>(defaultStage);
-  const [captainId, setCaptainId] = useState('');
+  const [selectedStageId, setSelectedStageId] = useState('');
+  const [captainUserId, setCaptainUserId] = useState('');
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
 
-  const activeEmployees = useMemo(
-    () => employees.filter((e) => !e.isArchived).sort((a, b) => a.name.localeCompare(b.name)),
-    [employees],
-  );
-  const activeCountMap = useMemo(() => getActiveProjectCountsByEmail(allProjects), [allProjects]);
+  const [stageOptions, setStageOptions] = useState<AdminWorkflowStage[]>([]);
+  const [captainOptions, setCaptainOptions] = useState<ProjectCaptainOption[]>([]);
+  const [optionsLoading, setOptionsLoading] = useState(false);
+  const [optionsError, setOptionsError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
-  const initialStage: StageId = defaultStage || stages[0]?.id || 'Initiation';
+  const optionsAbortRef = useRef<AbortController | null>(null);
+  const initialStageIdRef = useRef('');
+  const defaultStageHintRef = useRef(defaultStage);
+  defaultStageHintRef.current = defaultStage;
+
+  const pickDefaultStageId = useCallback(
+    (stagesList: AdminWorkflowStage[]): string => {
+      if (stagesList.length === 0) return '';
+      const hint = defaultStageHintRef.current?.trim().toLowerCase();
+      if (hint) {
+        const matched = stagesList.find(
+          (s) =>
+            String(s.id).toLowerCase() === hint || s.name.trim().toLowerCase() === hint,
+        );
+        if (matched) return String(matched.id);
+      }
+      return String(stagesList[0].id);
+    },
+    [],
+  );
+
+  const loadCreateOptions = useCallback(
+    async (opts?: {
+      preserveSelection?: boolean;
+      invalidStageId?: string;
+      invalidCaptainUserId?: string;
+    }) => {
+      optionsAbortRef.current?.abort();
+      const controller = new AbortController();
+      optionsAbortRef.current = controller;
+
+      setOptionsLoading(true);
+      setOptionsError(null);
+
+      try {
+        const [stagesResult, captainsResult] = await Promise.allSettled([
+          fetchAdminStages({ signal: controller.signal }),
+          fetchProjectCaptainOptions({ signal: controller.signal }),
+        ]);
+
+        if (optionsAbortRef.current !== controller) return;
+
+        const errors: string[] = [];
+
+        if (stagesResult.status === 'fulfilled') {
+          const loadedStages = stagesResult.value;
+          setStageOptions(loadedStages);
+          setSelectedStageId((prev) => {
+            if (
+              opts?.preserveSelection &&
+              prev &&
+              prev !== opts.invalidStageId &&
+              loadedStages.some((s) => String(s.id) === prev)
+            ) {
+              return prev;
+            }
+            const nextDefault = pickDefaultStageId(loadedStages);
+            if (!opts?.preserveSelection) {
+              initialStageIdRef.current = nextDefault;
+            }
+            return nextDefault;
+          });
+        } else if (!isAdminProjectsAbortError(stagesResult.reason)) {
+          const reason = stagesResult.reason;
+          if (reason instanceof AdminStagesApiError && reason.isRouteNotFound) {
+            errors.push(reason.message);
+          } else {
+            errors.push(
+              reason instanceof Error && reason.message
+                ? `Failed to load stages: ${reason.message}`
+                : 'Failed to load workflow stages.',
+            );
+          }
+          setStageOptions([]);
+          setSelectedStageId('');
+        }
+
+        if (captainsResult.status === 'fulfilled') {
+          const loadedCaptains = captainsResult.value;
+          setCaptainOptions(loadedCaptains);
+          setCaptainUserId((prev) => {
+            if (
+              opts?.preserveSelection &&
+              prev &&
+              prev !== opts.invalidCaptainUserId &&
+              loadedCaptains.some((c) => String(c.userId) === prev)
+            ) {
+              return prev;
+            }
+            return opts?.preserveSelection && prev !== opts.invalidCaptainUserId ? prev : '';
+          });
+        } else if (!isAdminProjectsAbortError(captainsResult.reason)) {
+          const reason = captainsResult.reason;
+          if (reason instanceof AdminProjectsApiError && reason.isRouteNotFound) {
+            errors.push(reason.message);
+          } else {
+            errors.push(
+              reason instanceof Error && reason.message
+                ? `Failed to load captain options: ${reason.message}`
+                : 'Failed to load project captain options.',
+            );
+          }
+          setCaptainOptions([]);
+          setCaptainUserId('');
+        }
+
+        if (errors.length > 0) {
+          setOptionsError(errors.join(' '));
+        }
+      } finally {
+        if (optionsAbortRef.current === controller) {
+          setOptionsLoading(false);
+        }
+      }
+    },
+    [pickDefaultStageId],
+  );
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      optionsAbortRef.current?.abort();
+      return;
+    }
+
+    setSubmitError(null);
+    setOptionsError(null);
+    setIsSubmitting(false);
+    setConfirmDiscardOpen(false);
+
     if (editingProject) {
       setName(editingProject.name);
       setDescription(editingProject.description);
-      setStage(editingProject.currentStage);
-      setCaptainId('');
+      setSelectedStageId('');
+      setCaptainUserId('');
+      setStageOptions([]);
+      setCaptainOptions([]);
+      setOptionsLoading(false);
     } else {
       setName('');
       setDescription('');
-      setStage(initialStage);
-      setCaptainId('');
+      setSelectedStageId('');
+      setCaptainUserId('');
+      initialStageIdRef.current = '';
+      void loadCreateOptions();
     }
-    setConfirmDiscardOpen(false);
-  }, [isOpen, editingProject, initialStage]);
+
+    return () => {
+      optionsAbortRef.current?.abort();
+    };
+  }, [isOpen, editingProject, loadCreateOptions]);
 
   const isDirty = editingProject
     ? name !== editingProject.name || description !== editingProject.description
-    : Boolean(name.trim() || description.trim() || captainId || stage !== initialStage);
+    : Boolean(
+        name.trim() ||
+          description.trim() ||
+          captainUserId ||
+          (initialStageIdRef.current && selectedStageId !== initialStageIdRef.current),
+      );
 
-  useBeforeUnloadGuard(isOpen && isDirty);
+  useBeforeUnloadGuard(isOpen && (isDirty || isSubmitting));
 
   const requestClose = useCallback(() => {
+    if (isSubmitting) return;
     if (isDirty) setConfirmDiscardOpen(true);
     else onClose();
-  }, [isDirty, onClose]);
+  }, [isDirty, isSubmitting, onClose]);
 
-  const selectedCaptain = activeEmployees.find((e) => e.id === captainId);
-  const selectedCaptainActiveCount = selectedCaptain
-    ? (activeCountMap.get(selectedCaptain.email.toLowerCase())?.length ?? 0)
-    : 0;
+  const selectedCaptain = useMemo(
+    () => captainOptions.find((c) => String(c.userId) === captainUserId),
+    [captainOptions, captainUserId],
+  );
+  const selectedCaptainActiveCount = selectedCaptain?.activeProjectCount ?? 0;
   const captainOverloadWarning =
-    !editingProject && selectedCaptain && selectedCaptainActiveCount >= 2;
+    !editingProject && Boolean(selectedCaptain) && selectedCaptainActiveCount >= 2;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const selectedStage = useMemo(
+    () => stageOptions.find((s) => String(s.id) === selectedStageId),
+    [stageOptions, selectedStageId],
+  );
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !description.trim()) return;
-    setConfirmDiscardOpen(false);
-    onSave({
-      editingId: editingProject ? editingProject.id : null,
-      name: name.trim(),
-      description: description.trim(),
-      stage,
-      captain: selectedCaptain,
+    if (isSubmitting) return;
+
+    if (editingProject) {
+      if (!name.trim() || !description.trim()) {
+        setSubmitError('Project name and description are required.');
+        return;
+      }
+      setConfirmDiscardOpen(false);
+      onSaveEdit({
+        editingId: editingProject.id,
+        name: name.trim(),
+        description: description.trim(),
+      });
+      return;
+    }
+
+    if (!canManageProjects) {
+      setSubmitError('Only Admins can create projects.');
+      return;
+    }
+
+    if (optionsLoading || optionsError) {
+      return;
+    }
+
+    const validationError = validateCreateAdminProjectInput({
+      name,
+      description,
+      stageId: selectedStage ? selectedStage.id : '',
     });
+    if (validationError || !selectedStage) {
+      setSubmitError(validationError || 'Initial lifecycle stage is required.');
+      return;
+    }
+
+    setSubmitError(null);
+    setIsSubmitting(true);
+
+    try {
+      const result = await onCreateProject({
+        name: name.trim(),
+        description: description.trim(),
+        stageId: selectedStage.id,
+        ...(selectedCaptain ? { captainUserId: selectedCaptain.userId } : {}),
+      });
+
+      if (result.ok) {
+        setConfirmDiscardOpen(false);
+        onClose();
+        return;
+      }
+
+      setSubmitError(result.error || 'Unable to create project. Please try again.');
+
+      if (result.shouldReloadOptions) {
+        await loadCreateOptions({
+          preserveSelection: true,
+          invalidStageId:
+            result.errorCode === 'STAGE_NOT_FOUND' ? selectedStageId : undefined,
+          invalidCaptainUserId:
+            result.errorCode === 'USER_NOT_ELIGIBLE' ? captainUserId : undefined,
+        });
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
   };
+
+  const createSubmitDisabled =
+    !editingProject &&
+    (isSubmitting || optionsLoading || Boolean(optionsError) || !selectedStageId);
 
   return (
     <>
-    <BottomSheet
-      isOpen={isOpen}
-      titleId="projectModalTitle"
-      title={editingProject ? 'Edit Project Details' : 'Create New Project'}
-      maxWidthClass="lg:max-w-lg"
-      onClose={requestClose}
-      disableEscape={confirmDiscardOpen}
-      onSubmit={handleSubmit}
-      footer={
-        <>
-          <button
-            type="button"
-            onClick={requestClose}
-            className="min-h-[44px] flex-1 sm:flex-none lg:min-h-0 px-4 py-2.5 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-label-lg transition-colors"
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            className="min-h-[44px] flex-1 sm:flex-none lg:min-h-0 px-5 py-2.5 rounded-lg bg-brand hover:bg-brand-hover text-brand-on font-label text-label-lg transition-colors"
-          >
-            {editingProject ? 'Save Changes' : 'Create Project'}
-          </button>
-        </>
-      }
-    >
-      <div>
-        <label htmlFor="projectNameInput" className="block font-label text-label-md text-ink mb-1.5">
-          Project Name
-        </label>
-        <input
-          id="projectNameInput"
-          type="text"
-          required
-          autoFocus
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="e.g., Automated Vendor Compliance Reviewer"
-          className="w-full min-h-[48px] lg:min-h-0 px-3.5 py-2.5 rounded-lg border border-line bg-surface text-[16px] lg:text-body-md text-ink placeholder:text-ink-subtle focus:border-brand focus:ring-2 focus:ring-brand/30 focus:outline-none"
-        />
-      </div>
-
-      <div>
-        <label htmlFor="projectDescInput" className="block font-label text-label-md text-ink mb-1.5">
-          Scope & Description
-        </label>
-        <textarea
-          id="projectDescInput"
-          rows={3}
-          required
-          value={description}
-          onChange={(e) => setDescription(e.target.value)}
-          placeholder="Describe goals, problem statement, and deliverables..."
-          className="w-full min-h-[96px] lg:min-h-0 px-3.5 py-2.5 rounded-lg border border-line bg-surface text-[16px] lg:text-body-md text-ink placeholder:text-ink-subtle focus:border-brand focus:ring-2 focus:ring-brand/30 focus:outline-none"
-        />
-      </div>
-
-      {!editingProject && (
-        <>
-          <div>
-            <label htmlFor="projectStageSelect" className="block font-label text-label-md text-ink mb-1.5">
-              Initial Lifecycle Stage
-            </label>
-            <select
-              id="projectStageSelect"
-              value={stage}
-              onChange={(e) => setStage(e.target.value as StageId)}
-              className="w-full min-h-[48px] lg:min-h-0 px-3.5 py-2.5 rounded-lg border border-line bg-surface text-[16px] lg:text-body-md text-ink focus:border-brand focus:ring-2 focus:ring-brand/30 focus:outline-none"
+      <BottomSheet
+        isOpen={isOpen}
+        titleId="projectModalTitle"
+        title={editingProject ? 'Edit Project Details' : 'Create New Project'}
+        maxWidthClass="lg:max-w-lg"
+        onClose={requestClose}
+        disableEscape={confirmDiscardOpen || isSubmitting}
+        noValidate={!editingProject}
+        onSubmit={handleSubmit}
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={requestClose}
+              disabled={isSubmitting}
+              className="min-h-[44px] flex-1 sm:flex-none lg:min-h-0 px-4 py-2.5 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-label-lg transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
             >
-              {stages.map((s, idx) => (
-                <option key={s.id} value={s.id}>
-                  {idx + 1}. {s.id} ({s.slaWorkingDays}d SLA · {s.defaultOwner})
-                </option>
-              ))}
-            </select>
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={editingProject ? isSubmitting : createSubmitDisabled}
+              className="min-h-[44px] flex-1 sm:flex-none lg:min-h-0 px-5 py-2.5 rounded-lg bg-brand hover:bg-brand-hover text-brand-on disabled:bg-surface-subtle disabled:text-ink-muted disabled:cursor-not-allowed font-label text-label-lg transition-colors"
+            >
+              {editingProject
+                ? 'Save Changes'
+                : isSubmitting
+                  ? 'Creating Project...'
+                  : 'Create Project'}
+            </button>
+          </>
+        }
+      >
+        {submitError && (
+          <div
+            role="alert"
+            className="rounded-xl border border-breached-border bg-breached-bg px-3.5 py-2.5 text-body-sm text-breached-ink flex items-start gap-2"
+          >
+            <span className="material-symbols-outlined text-body-lg shrink-0 mt-0.5">
+              error
+            </span>
+            <span>{submitError}</span>
           </div>
+        )}
 
-          <div>
-            <label htmlFor="projectCaptainSelect" className="block font-label text-label-md text-ink mb-1.5">
-              Project Captain (Optional)
-            </label>
-            <select
-              id="projectCaptainSelect"
-              value={captainId}
-              onChange={(e) => setCaptainId(e.target.value)}
-              className="w-full min-h-[48px] lg:min-h-0 px-3.5 py-2.5 rounded-lg border border-line bg-surface text-[16px] lg:text-body-md text-ink focus:border-brand focus:ring-2 focus:ring-brand/30 focus:outline-none"
+        {!editingProject && optionsError && (
+          <div
+            role="alert"
+            className="rounded-xl border border-breached-border bg-breached-bg px-3.5 py-3 text-body-sm text-breached-ink flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          >
+            <div className="flex items-start gap-2 min-w-0">
+              <span className="material-symbols-outlined text-body-lg shrink-0 mt-0.5">
+                error
+              </span>
+              <span>{optionsError}</span>
+            </div>
+            <button
+              type="button"
+              disabled={optionsLoading || isSubmitting}
+              onClick={() => void loadCreateOptions({ preserveSelection: true })}
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-label-sm shrink-0 transition-colors disabled:opacity-50"
             >
-              <option value="">Assign later...</option>
-              {activeEmployees.map((emp) => {
-                const count = activeCountMap.get(emp.email.toLowerCase())?.length ?? 0;
-                return (
-                  <option key={emp.id} value={emp.id}>
-                    {emp.name} · {emp.functionalTeam} ({count} active)
-                  </option>
-                );
-              })}
-            </select>
+              <span className="material-symbols-outlined text-[16px]">refresh</span>
+              <span>Retry</span>
+            </button>
+          </div>
+        )}
 
-            {captainOverloadWarning && selectedCaptain && (
-              <div
-                role="alert"
-                className="mt-2 rounded-xl border border-risk-border bg-risk-bg p-3 flex items-start gap-2.5 text-body-sm text-risk-ink"
+        <div>
+          <label htmlFor="projectNameInput" className="block font-label text-label-md text-ink mb-1.5">
+            Project Name
+          </label>
+          <input
+            id="projectNameInput"
+            type="text"
+            required
+            maxLength={PROJECT_NAME_MAX_LENGTH}
+            autoFocus
+            disabled={isSubmitting}
+            value={name}
+            onChange={(e) => {
+              setName(e.target.value);
+              setSubmitError(null);
+            }}
+            placeholder="e.g., Automated Vendor Compliance Reviewer"
+            className="w-full min-h-[48px] lg:min-h-0 px-3.5 py-2.5 rounded-lg border border-line bg-surface text-[16px] lg:text-body-md text-ink placeholder:text-ink-subtle focus:border-brand focus:ring-2 focus:ring-brand/30 focus:outline-none disabled:opacity-60"
+          />
+        </div>
+
+        <div>
+          <label htmlFor="projectDescInput" className="block font-label text-label-md text-ink mb-1.5">
+            Scope & Description
+          </label>
+          <textarea
+            id="projectDescInput"
+            rows={3}
+            required
+            maxLength={PROJECT_DESCRIPTION_MAX_LENGTH}
+            disabled={isSubmitting}
+            value={description}
+            onChange={(e) => {
+              setDescription(e.target.value);
+              setSubmitError(null);
+            }}
+            placeholder="Describe goals, problem statement, and deliverables..."
+            className="w-full min-h-[96px] lg:min-h-0 px-3.5 py-2.5 rounded-lg border border-line bg-surface text-[16px] lg:text-body-md text-ink placeholder:text-ink-subtle focus:border-brand focus:ring-2 focus:ring-brand/30 focus:outline-none disabled:opacity-60"
+          />
+        </div>
+
+        {!editingProject && (
+          <>
+            <div>
+              <label htmlFor="projectStageSelect" className="block font-label text-label-md text-ink mb-1.5">
+                Initial Lifecycle Stage
+              </label>
+              <select
+                id="projectStageSelect"
+                required
+                disabled={optionsLoading || isSubmitting || stageOptions.length === 0}
+                value={selectedStageId}
+                onChange={(e) => {
+                  setSelectedStageId(e.target.value);
+                  setSubmitError(null);
+                }}
+                className="w-full min-h-[48px] lg:min-h-0 px-3.5 py-2.5 rounded-lg border border-line bg-surface text-[16px] lg:text-body-md text-ink focus:border-brand focus:ring-2 focus:ring-brand/30 focus:outline-none disabled:opacity-60"
               >
-                <span className="material-symbols-outlined text-risk-ink text-[18px] shrink-0">
-                  warning
-                </span>
-                <span>
-                  Workload alert: <strong>{selectedCaptain.name}</strong> is already on{' '}
-                  <strong className="tabular-nums">{selectedCaptainActiveCount}</strong> active
-                  projects. Assigning another will put them over the 2-project threshold (
-                  <strong className="tabular-nums">{selectedCaptainActiveCount + 1}</strong> active).
-                </span>
-              </div>
-            )}
-          </div>
-        </>
-      )}
-    </BottomSheet>
-    <ConfirmDialogModal
-      isOpen={confirmDiscardOpen}
-      title={editingProject ? 'Discard project edits?' : 'Discard new project?'}
-      message="You have unsaved changes. Closing now will discard them."
-      confirmLabel="Discard"
-      cancelLabel="Keep Editing"
-      onConfirm={() => {
-        setConfirmDiscardOpen(false);
-        onClose();
-      }}
-      onCancel={() => setConfirmDiscardOpen(false)}
-    />
+                {optionsLoading ? (
+                  <option value="">Loading workflow stages...</option>
+                ) : stageOptions.length === 0 ? (
+                  <option value="">No workflow stages available</option>
+                ) : (
+                  stageOptions.map((s, idx) => (
+                    <option key={String(s.id)} value={String(s.id)}>
+                      {formatCreateStageOptionLabel(s, idx)}
+                    </option>
+                  ))
+                )}
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="projectCaptainSelect" className="block font-label text-label-md text-ink mb-1.5">
+                Project Captain (Optional)
+              </label>
+              <select
+                id="projectCaptainSelect"
+                disabled={optionsLoading || isSubmitting || Boolean(optionsError && captainOptions.length === 0)}
+                value={captainUserId}
+                onChange={(e) => {
+                  setCaptainUserId(e.target.value);
+                  setSubmitError(null);
+                }}
+                className="w-full min-h-[48px] lg:min-h-0 px-3.5 py-2.5 rounded-lg border border-line bg-surface text-[16px] lg:text-body-md text-ink focus:border-brand focus:ring-2 focus:ring-brand/30 focus:outline-none disabled:opacity-60"
+              >
+                {optionsLoading ? (
+                  <option value="">Loading captain options...</option>
+                ) : (
+                  <>
+                    <option value="">Assign later...</option>
+                    {captainOptions.map((opt) => (
+                      <option key={String(opt.userId)} value={String(opt.userId)}>
+                        {formatCaptainOptionLabel(opt)}
+                      </option>
+                    ))}
+                  </>
+                )}
+              </select>
+
+              {captainOverloadWarning && selectedCaptain && (
+                <div
+                  role="alert"
+                  className="mt-2 rounded-xl border border-risk-border bg-risk-bg p-3 flex items-start gap-2.5 text-body-sm text-risk-ink"
+                >
+                  <span className="material-symbols-outlined text-risk-ink text-[18px] shrink-0">
+                    warning
+                  </span>
+                  <span>
+                    Workload alert: <strong>{selectedCaptain.name}</strong> is already on{' '}
+                    <strong className="tabular-nums">{selectedCaptainActiveCount}</strong> active
+                    projects. Assigning another will put them over the 2-project threshold (
+                    <strong className="tabular-nums">{selectedCaptainActiveCount + 1}</strong> active).
+                  </span>
+                </div>
+              )}
+            </div>
+          </>
+        )}
+      </BottomSheet>
+      <ConfirmDialogModal
+        isOpen={confirmDiscardOpen}
+        title={editingProject ? 'Discard project edits?' : 'Discard new project?'}
+        message="You have unsaved changes. Closing now will discard them."
+        confirmLabel="Discard"
+        cancelLabel="Keep Editing"
+        onConfirm={() => {
+          setConfirmDiscardOpen(false);
+          onClose();
+        }}
+        onCancel={() => setConfirmDiscardOpen(false)}
+      />
     </>
   );
 }

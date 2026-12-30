@@ -15,6 +15,7 @@ import {
 } from './components/OverviewView';
 import {
   AddStageModal,
+  CreateProjectResult,
   EditStageModal,
   ProjectMemberModal,
   ProjectModal,
@@ -25,6 +26,14 @@ import { ScrollToTopButton } from './components/ScrollToTopButton';
 import { AppHeader } from './components/AppHeader';
 import { WorkflowSettingsView } from './components/WorkflowSettingsView';
 import { ROLE_PRESETS, STAGES } from './data/seedData';
+import {
+  ADMIN_PROJECTS_ENDPOINT,
+  AdminProjectsApiError,
+  createAdminProject,
+  fetchAdminProjects,
+  isAbortError as isAdminProjectsAbortError,
+  type CreateAdminProjectInput,
+} from './services/adminProjectsService';
 import {
   AdminStagesApiError,
   createAdminStage,
@@ -236,6 +245,13 @@ function AdminConsoleWorkspace({ theme, onToggleTheme }: AdminConsoleWorkspacePr
   const [adminStagesRouteNotFound, setAdminStagesRouteNotFound] = useState(false);
   const [projectStagesRefreshKey, setProjectStagesRefreshKey] = useState(0);
   const adminStagesAbortRef = useRef<AbortController | null>(null);
+  const adminStagesRef = useRef<AdminWorkflowStage[]>([]);
+  adminStagesRef.current = adminStages;
+
+  const [adminProjects, setAdminProjects] = useState<Project[] | null>(null);
+  const [adminProjectsLoading, setAdminProjectsLoading] = useState(true);
+  const [adminProjectsError, setAdminProjectsError] = useState<string | null>(null);
+  const adminProjectsAbortRef = useRef<AbortController | null>(null);
 
   const canManageAdminStages = canActAsAdmin && session.role === 'Admin';
   const activeStages = appState.stages?.length ? appState.stages : STAGES;
@@ -280,12 +296,52 @@ function AdminConsoleWorkspace({ theme, onToggleTheme }: AdminConsoleWorkspacePr
     }
   }, []);
 
+  const loadAdminProjects = useCallback(async (): Promise<{
+    projects: Project[] | null;
+    error?: string;
+    isRouteNotFound?: boolean;
+  }> => {
+    adminProjectsAbortRef.current?.abort();
+    const controller = new AbortController();
+    adminProjectsAbortRef.current = controller;
+
+    setAdminProjectsLoading(true);
+    setAdminProjectsError(null);
+
+    try {
+      const projectsList = await fetchAdminProjects({
+        signal: controller.signal,
+        knownStages: adminStagesRef.current,
+      });
+      if (adminProjectsAbortRef.current !== controller) {
+        return { projects: null };
+      }
+      setAdminProjects(projectsList);
+      return { projects: projectsList };
+    } catch (err) {
+      if (adminProjectsAbortRef.current !== controller || isAdminProjectsAbortError(err)) {
+        return { projects: null };
+      }
+      const message =
+        err instanceof Error && err.message ? err.message : 'Unable to load projects.';
+      const isRouteNotFound = err instanceof AdminProjectsApiError && err.isRouteNotFound;
+      setAdminProjectsError(message);
+      return { projects: null, error: message, isRouteNotFound };
+    } finally {
+      if (adminProjectsAbortRef.current === controller) {
+        setAdminProjectsLoading(false);
+      }
+    }
+  }, []);
+
   useEffect(() => {
     void loadAdminStages();
+    void loadAdminProjects();
     return () => {
       adminStagesAbortRef.current?.abort();
+      adminProjectsAbortRef.current?.abort();
     };
-  }, [loadAdminStages]);
+  }, [loadAdminStages, loadAdminProjects]);
 
   useEffect(() => {
     let active = true;
@@ -421,9 +477,11 @@ function AdminConsoleWorkspace({ theme, onToggleTheme }: AdminConsoleWorkspacePr
     return false;
   };
 
+  const apiProjectsList = useMemo(() => adminProjects ?? [], [adminProjects]);
+
   // Navigation badges
   const navBadges = useMemo<Partial<Record<NavSection, number>>>(() => {
-    const visibleProjects = appState.projects.filter((p) => !p.isArchived);
+    const visibleProjects = apiProjectsList.filter((p) => !p.isArchived);
     const lateCount = visibleProjects.filter(
       (p) => getProjectSlaMetrics(p, activeStages).isLate,
     ).length;
@@ -439,40 +497,87 @@ function AdminConsoleWorkspace({ theme, onToggleTheme }: AdminConsoleWorkspacePr
       projects: visibleProjects.length,
       documents: pendingBugMeDocs,
     };
-  }, [appState, activeStages]);
+  }, [apiProjectsList, appState.ideas, appState.documents, activeStages]);
 
   const editingProject = useMemo(
-    () => appState.projects.find((p) => p.id === editingProjectId) || null,
-    [appState.projects, editingProjectId],
+    () =>
+      apiProjectsList.find((p) => p.id === editingProjectId) ||
+      appState.projects.find((p) => p.id === editingProjectId) ||
+      null,
+    [apiProjectsList, appState.projects, editingProjectId],
   );
 
   // Project CRUD + Archive
-  const handleSaveProject = (payload: {
-    editingId: string | null;
+  const handleCreateProject = async (
+    payload: CreateAdminProjectInput,
+  ): Promise<CreateProjectResult> => {
+    if (!assertCanExecuteAdminAction()) {
+      return { ok: false, error: 'Only Admins can create projects.' };
+    }
+
+    try {
+      await createAdminProject(payload);
+    } catch (err) {
+      const apiErr =
+        err instanceof AdminProjectsApiError
+          ? err
+          : new AdminProjectsApiError({
+              status: 0,
+              code: 'UNKNOWN_ERROR',
+              endpointPath: ADMIN_PROJECTS_ENDPOINT,
+              message:
+                err instanceof Error && err.message
+                  ? err.message
+                  : 'Unable to create project. Please try again.',
+            });
+      return {
+        ok: false,
+        error: apiErr.message,
+        errorCode: apiErr.code,
+        shouldReloadOptions: apiErr.shouldReloadOptions,
+      };
+    }
+
+    showToast(`Created project "${payload.name}"`);
+    setProjectModalOpen(false);
+    setEditingProjectId(null);
+
+    const reloadResult = await loadAdminProjects();
+    setProjectStagesRefreshKey((k) => k + 1);
+
+    if (reloadResult.error) {
+      setErrorDialog({
+        title: reloadResult.isRouteNotFound
+          ? 'Projects API Route Not Found (404)'
+          : 'Failed to Reload Projects',
+        message: reloadResult.error,
+      });
+    }
+
+    return { ok: true };
+  };
+
+  const handleEditProjectMeta = (payload: {
+    editingId: string;
     name: string;
     description: string;
-    stage: StageId;
-    captain?: DirectoryEmployee;
   }) => {
     if (!assertCanExecuteAdminAction()) return;
-    if (payload.editingId) {
-      const next = dataService.updateProjectMeta(appState, payload.editingId, {
-        name: payload.name,
-        description: payload.description,
-      });
-      setAppState(next);
-      showToast(`Updated "${payload.name}"`);
-    } else {
-      const { state, project } = dataService.createProject(appState, {
-        name: payload.name,
-        description: payload.description,
-        stage: payload.stage,
-        captain: payload.captain,
-      });
-      setAppState(state);
-      setSelectedProjectId(project.id);
-      showToast(`Created project "${project.name}"`);
-    }
+    const next = dataService.updateProjectMeta(appState, payload.editingId, {
+      name: payload.name,
+      description: payload.description,
+    });
+    setAppState(next);
+    setAdminProjects((prev) =>
+      prev
+        ? prev.map((p) =>
+            p.id === payload.editingId
+              ? { ...p, name: payload.name, description: payload.description }
+              : p,
+          )
+        : prev,
+    );
+    showToast(`Updated "${payload.name}"`);
     setProjectModalOpen(false);
     setEditingProjectId(null);
   };
@@ -1258,10 +1363,13 @@ function AdminConsoleWorkspace({ theme, onToggleTheme }: AdminConsoleWorkspacePr
 
         {activeNav === 'projects' && (
           <ProjectsView
-            projects={appState.projects}
+            projects={apiProjectsList}
             stages={activeStages}
             documents={appState.documents}
             session={session}
+            isLoading={adminProjectsLoading}
+            projectsError={adminProjectsError}
+            onRetryProjects={() => void loadAdminProjects()}
             canExecuteAdminActions={canActAsAdmin}
             stagesRefreshSignal={projectStagesRefreshKey}
             resetSignal={navResetCounter}
@@ -1295,6 +1403,7 @@ function AdminConsoleWorkspace({ theme, onToggleTheme }: AdminConsoleWorkspacePr
             }
             onToggleProjectLike={handleToggleProjectLike}
             onOpenCreateProject={() => {
+              if (!assertCanExecuteAdminAction()) return;
               setEditingProjectId(null);
               setProjectModalOpen(true);
             }}
@@ -1393,14 +1502,13 @@ function AdminConsoleWorkspace({ theme, onToggleTheme }: AdminConsoleWorkspacePr
         isOpen={projectModalOpen}
         editingProject={editingProject}
         defaultStage={statusFilter !== 'all' ? statusFilter : appState.settings.defaultStage}
-        stages={activeStages}
-        employees={appState.employees}
-        allProjects={appState.projects}
+        canManageProjects={canActAsAdmin}
         onClose={() => {
           setProjectModalOpen(false);
           setEditingProjectId(null);
         }}
-        onSave={handleSaveProject}
+        onCreateProject={handleCreateProject}
+        onSaveEdit={handleEditProjectMeta}
       />
 
       <ProjectMemberModal

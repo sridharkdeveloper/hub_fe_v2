@@ -100,6 +100,8 @@ interface ProjectsViewProps {
   onAdminOverrideStage: (projectId: string, targetStage: StageId, reason: string) => void;
   onOpenDocumentsTab: () => void;
   isLoading?: boolean;
+  projectsError?: string | null;
+  onRetryProjects?: () => void;
   canExecuteAdminActions?: boolean;
   stagesRefreshSignal?: number;
 }
@@ -138,6 +140,8 @@ export function ProjectsView({
   onAdminOverrideStage,
   onOpenDocumentsTab,
   isLoading = false,
+  projectsError = null,
+  onRetryProjects,
   canExecuteAdminActions = session.role === 'Admin',
   stagesRefreshSignal = 0,
 }: ProjectsViewProps) {
@@ -857,9 +861,33 @@ export function ProjectsView({
                 </div>
               </div>
 
-              <div className="min-w-0">
+              <div className="min-w-0 space-y-3.5">
+                {projectsError && (
+                  <div
+                    role="alert"
+                    className="rounded-xl border border-breached-border bg-breached-bg px-4 py-3 text-body-sm text-breached-ink flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <span className="material-symbols-outlined text-body-lg shrink-0 mt-0.5">
+                        error
+                      </span>
+                      <span>{projectsError}</span>
+                    </div>
+                    {onRetryProjects && (
+                      <button
+                        type="button"
+                        onClick={onRetryProjects}
+                        className="px-3 py-1.5 rounded-lg border border-breached-border bg-surface hover:bg-surface-subtle text-ink font-label text-label-sm font-semibold shrink-0 self-start sm:self-center transition-colors"
+                      >
+                        Retry
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 {filteredProjects.length === 0 ? (
-                  <EmptyState
+                  projectsError ? null : (
+                    <EmptyState
                     icon="folder_open"
                     title="No projects match this filter"
                     description={
@@ -888,6 +916,7 @@ export function ProjectsView({
                           : undefined
                     }
                   />
+                  )
                 ) : viewMode === 'cards' ? (
                   <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
                     {filteredProjects.map(({ project }) => (
