@@ -10,57 +10,42 @@ import {
   type DragEvent,
   type FormEvent,
 } from 'react';
-import {
-  ArticleAttachmentItem,
-  ArticleCommentItem,
+import type { AuthUser } from '../../user/api/authApi';
+import { ACCEPTED, MAX_FILES, validateFile } from '../../user/services/attachmentService';
+import { workspaceService } from '../../user/services/workspaceService';
+import type {
+  ArticleComment,
   ArticleItem,
+  ArticlesListCounts,
   ArticleStatus,
+  ArticleTab,
   ArticleTopic,
-  Project,
-  RoleSession,
-} from '../types';
-import { getInitials } from '../utils/workflow';
+} from '../../user/types/workspace';
+import {
+  classifyScreenError,
+  formatAuthorShort,
+  formatBytes,
+  getInitials,
+  isValidHttpUrl,
+  type ScreenErrorInfo,
+} from '../../user/components/workspace/workspaceUtils';
+import {
+  AdminAttachmentPreviewModal,
+  type AdminPreviewTarget,
+} from './AdminAttachmentPreviewModal';
+import { AdminAttachmentsPanel } from './AdminAttachmentsPanel';
+import {
+  AdminErrorStateView,
+  handleAdminSessionReauth,
+} from './AdminErrorStateView';
 
 interface ArticlesViewProps {
-  articles: ArticleItem[];
-  projects: Project[];
-  session: RoleSession;
+  user: AuthUser;
+  isRestoringAuth?: boolean;
   resetSignal?: number;
   onShareIdea: () => void;
-  onCreateArticle: (
-    article: Omit<ArticleItem, 'id' | 'publishedAt' | 'category'> & {
-      category?: ArticleItem['category'];
-      topic: ArticleTopic;
-    },
-  ) => ArticleItem;
-  onUpdateArticle: (
-    articleId: string,
-    updates: {
-      title: string;
-      topic: ArticleTopic;
-      summary: string;
-      content: string;
-      referenceUrl?: string;
-      coverImageUrl?: string;
-      attachments?: ArticleAttachmentItem[];
-    },
-  ) => void;
-  onReviewArticle: (
-    articleId: string,
-    status: Extract<ArticleStatus, 'Published' | 'Rejected'>,
-    reason?: string,
-  ) => void;
-  onDeleteArticle: (articleId: string) => void;
-  onArchiveArticle: (articleId: string) => void;
-  onToggleLike: (articleId: string) => boolean;
-  onAddComment: (articleId: string, body: string) => void;
-  onEditComment: (articleId: string, commentId: string, body: string) => void;
-  onDeleteComment: (articleId: string, commentId: string) => void;
-  onOpenProject: (projectId: string) => void;
   onNotify?: (message: string, tone?: 'success' | 'error' | 'warning' | 'info') => void;
 }
-
-type ArticleTab = 'published' | 'mine';
 
 const ARTICLE_TOPICS: readonly ArticleTopic[] = [
   'Engineering',
@@ -69,49 +54,37 @@ const ARTICLE_TOPICS: readonly ArticleTopic[] = [
   'Architecture',
 ];
 
+const ARTICLES_PAGE_LIMIT = 12;
+const SEARCH_DEBOUNCE_MS = 300;
 const TITLE_MAX_LENGTH = 120;
 const EXCERPT_MAX_LENGTH = 160;
-const MAX_FILES = 5;
-const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
-const ACCEPTED_EXTENSIONS = ['.pdf', '.png', '.jpg', '.jpeg', '.txt', '.csv', '.docx', '.xlsx'];
-const ACCEPTED_MIME_STRING =
-  '.pdf,.png,.jpg,.jpeg,.txt,.csv,.docx,.xlsx,application/pdf,image/png,image/jpeg,text/plain,text/csv,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
-const AUTHOR_AVATAR_TONES = [
-  'var(--tone-teal)',
-  'var(--tone-violet)',
-  'var(--tone-blue)',
-  'var(--tone-cyan)',
-  'var(--tone-amber)',
-  'var(--tone-green)',
-] as const;
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled]):not([type="hidden"])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(', ');
 
-function resolveArticleTopic(article: ArticleItem): ArticleTopic {
-  if (article.topic && ARTICLE_TOPICS.includes(article.topic)) {
-    return article.topic;
-  }
-  switch (article.category) {
-    case 'AI Evolution':
-      return 'AI Workflows';
-    case 'Release Update':
-      return 'Product';
-    case 'Architecture Note':
-      return 'Architecture';
-    case 'Retrospective':
-    default:
-      return 'Engineering';
-  }
+function parseArticleTopicParam(value: string | null): ArticleTopic | '' {
+  return value && ARTICLE_TOPICS.includes(value as ArticleTopic) ? (value as ArticleTopic) : '';
 }
 
-function resolveArticleStatus(article: ArticleItem): ArticleStatus {
-  if (
-    article.status === 'Pending Approval' ||
-    article.status === 'Published' ||
-    article.status === 'Rejected'
-  ) {
-    return article.status;
-  }
-  return 'Published';
+function isAbortError(err: unknown): boolean {
+  return err instanceof DOMException
+    ? err.name === 'AbortError'
+    : err instanceof Error && err.name === 'AbortError';
+}
+
+function isAuthorOf(article: ArticleItem, user: AuthUser): boolean {
+  if (typeof article.isMine === 'boolean') return article.isMine;
+  return (
+    (article.authorId !== undefined && String(article.authorId) === String(user.id)) ||
+    (Boolean(article.authorEmail) &&
+      article.authorEmail.trim().toLowerCase() === user.email.trim().toLowerCase())
+  );
 }
 
 function getTopicAccentColor(topic: ArticleTopic): string {
@@ -137,7 +110,7 @@ function getTopicBadgeStyle(topic: ArticleTopic): CSSProperties {
   };
 }
 
-function getArticleStatusBadgeStyle(status: ArticleStatus): {
+function getLocalArticleStatusBadgeStyle(status: ArticleStatus): {
   badgeStyle: CSSProperties;
   dotColor: string;
 } {
@@ -157,7 +130,7 @@ function getArticleStatusBadgeStyle(status: ArticleStatus): {
   };
 }
 
-function getArticleStatusTextClass(status: ArticleStatus): string {
+function getAdminArticleStatusBadgeClass(status: ArticleStatus): string {
   switch (status) {
     case 'Published':
       return 'bg-done-bg text-done-ink border border-done-border';
@@ -169,6 +142,15 @@ function getArticleStatusTextClass(status: ArticleStatus): string {
   }
 }
 
+const AUTHOR_AVATAR_TONES = [
+  'var(--tone-teal)',
+  'var(--tone-violet)',
+  'var(--tone-blue)',
+  'var(--tone-cyan)',
+  'var(--tone-amber)',
+  'var(--tone-green)',
+] as const;
+
 function getAuthorAvatarTone(name: string): string {
   const normalized = name.trim().toLowerCase();
   let hash = 0;
@@ -176,28 +158,6 @@ function getAuthorAvatarTone(name: string): string {
     hash = (hash * 31 + normalized.charCodeAt(i)) >>> 0;
   }
   return AUTHOR_AVATAR_TONES[hash % AUTHOR_AVATAR_TONES.length];
-}
-
-function isValidHttpUrl(value: string): boolean {
-  try {
-    const parsed = new URL(value);
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
-  } catch {
-    return false;
-  }
-}
-
-function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 KB';
-  if (bytes < 1024) return `${bytes} B`;
-  const kb = bytes / 1024;
-  if (kb < 1024) return `${Math.round(kb)} KB`;
-  return `${(kb / 1024).toFixed(1)} MB`;
-}
-
-function estimateReadMinutes(content: string, summary: string): number {
-  const words = `${summary} ${content}`.trim().split(/\s+/).filter(Boolean).length;
-  return Math.max(1, Math.ceil(words / 200));
 }
 
 function getFileIcon(name: string, type: string): { icon: string; color: string } {
@@ -223,19 +183,7 @@ function getFileIcon(name: string, type: string): { icon: string; color: string 
   return { icon: 'insert_drive_file', color: 'var(--tone-grey)' };
 }
 
-function validateAttachmentFile(file: File): string | null {
-  const dot = file.name.lastIndexOf('.');
-  const ext = dot >= 0 ? file.name.slice(dot).toLowerCase() : '';
-  if (!ACCEPTED_EXTENSIONS.includes(ext)) {
-    return `"${file.name}" is not a supported format (PDF, PNG, JPG, JPEG, TXT, CSV, DOCX, XLSX).`;
-  }
-  if (file.size > MAX_FILE_SIZE_BYTES) {
-    return `"${file.name}" exceeds the 10 MB limit.`;
-  }
-  return null;
-}
-
-function AuthorAvatar({ name }: { name: string }) {
+function CommentAvatar({ name }: { name: string }) {
   const tone = getAuthorAvatarTone(name);
   return (
     <span
@@ -250,6 +198,46 @@ function AuthorAvatar({ name }: { name: string }) {
       {getInitials(name)}
     </span>
   );
+}
+
+function useAdminQueryParams() {
+  const [searchParams, setSearchParamsState] = useState<URLSearchParams>(
+    () => new URLSearchParams(typeof window !== 'undefined' ? window.location.search : ''),
+  );
+
+  useEffect(() => {
+    const handlePopState = () => {
+      setSearchParamsState(new URLSearchParams(window.location.search));
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  const setSearchParams = useCallback(
+    (
+      updater: URLSearchParams | ((prev: URLSearchParams) => URLSearchParams),
+      options?: { replace?: boolean },
+    ) => {
+      setSearchParamsState((prev) => {
+        const next =
+          typeof updater === 'function' ? updater(new URLSearchParams(prev)) : updater;
+        const query = next.toString();
+        const nextUrl = `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`;
+        const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+        if (nextUrl !== currentUrl) {
+          if (options?.replace) {
+            window.history.replaceState(null, '', nextUrl);
+          } else {
+            window.history.pushState(null, '', nextUrl);
+          }
+        }
+        return next;
+      });
+    },
+    [],
+  );
+
+  return [searchParams, setSearchParams] as const;
 }
 
 interface FilterTabItem {
@@ -448,45 +436,78 @@ function ArticleFilterTabs({
   );
 }
 
-interface ArticleComposerModalProps {
-  open: boolean;
-  session: RoleSession;
-  editingArticle: ArticleItem | null;
-  onClose: () => void;
-  onSaveCreate: (
-    article: Omit<ArticleItem, 'id' | 'publishedAt' | 'category'> & {
-      category?: ArticleItem['category'];
-      topic: ArticleTopic;
-    },
-  ) => ArticleItem;
-  onSaveEdit: (
-    articleId: string,
-    updates: {
-      title: string;
-      topic: ArticleTopic;
-      summary: string;
-      content: string;
-      referenceUrl?: string;
-      coverImageUrl?: string;
-      attachments?: ArticleAttachmentItem[];
-    },
-  ) => void;
+function ArticleCardSkeletonGrid({ count }: { count: number }) {
+  return (
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[repeat(3,minmax(0,1fr))] gap-3.5 sm:gap-6 min-w-0">
+      {Array.from({ length: count }).map((_, idx) => (
+        <div
+          key={`skeleton-${idx}`}
+          aria-hidden="true"
+          className="rounded-[1rem] bg-surface border border-line shadow-[var(--token-shadow-card)] overflow-hidden flex flex-col animate-pulse min-w-0 h-full"
+        >
+          <div className="h-[3px] w-full bg-line" />
+          <div className="p-4 sm:p-5 flex flex-col flex-1 gap-4">
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center gap-2">
+                <div className="h-5 w-24 bg-surface-subtle rounded-full" />
+                <div className="h-3.5 w-16 bg-surface-subtle rounded" />
+              </div>
+              <div className="h-5 w-4/5 bg-surface-subtle rounded" />
+              <div className="h-4 w-full bg-surface-subtle rounded" />
+              <div className="h-4 w-full bg-surface-subtle rounded" />
+              <div className="h-4 w-2/3 bg-surface-subtle rounded" />
+            </div>
+            <div className="mt-auto pt-3 border-t border-line flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="w-7 h-7 rounded-full bg-surface-subtle" />
+                <div className="h-3.5 w-24 bg-surface-subtle rounded" />
+              </div>
+              <div className="h-7 w-20 bg-surface-subtle rounded-[0.5rem]" />
+            </div>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
 }
 
-function ArticleComposerModal({
+interface AddArticleModalProps {
+  open: boolean;
+  user: AuthUser;
+  topics: readonly ArticleTopic[];
+  editingArticle?: ArticleItem | null;
+  onClose: () => void;
+  onSubmitted: (saved: ArticleItem, mode: 'create' | 'edit') => void;
+}
+
+interface FieldErrors {
+  title?: string;
+  topic?: string;
+  referenceUrl?: string;
+  coverImageUrl?: string;
+  content?: string;
+  summary?: string;
+  files?: string;
+}
+
+function AddArticleModal({
   open,
-  session,
-  editingArticle,
+  user,
+  topics,
+  editingArticle = null,
   onClose,
-  onSaveCreate,
-  onSaveEdit,
-}: ArticleComposerModalProps) {
+  onSubmitted,
+}: AddArticleModalProps) {
   const isEditMode = Boolean(editingArticle);
+
   const titleId = useId();
   const subtitleId = useId();
   const confirmTitleId = useId();
   const fileInputId = useId();
 
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const confirmDialogRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLElement | null>(null);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
   const linkInputRef = useRef<HTMLInputElement | null>(null);
   const coverUrlInputRef = useRef<HTMLInputElement | null>(null);
@@ -495,7 +516,7 @@ function ArticleComposerModal({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const keepEditingBtnRef = useRef<HTMLButtonElement | null>(null);
 
-  const defaultTopic: ArticleTopic = ARTICLE_TOPICS[0];
+  const defaultTopic = topics[0] ?? 'Engineering';
 
   const [title, setTitle] = useState('');
   const [topic, setTopic] = useState<ArticleTopic>(defaultTopic);
@@ -506,14 +527,9 @@ function ArticleComposerModal({
   const [summary, setSummary] = useState('');
   const [files, setFiles] = useState<File[]>([]);
   const [isDragging, setIsDragging] = useState(false);
-  const [fieldErrors, setFieldErrors] = useState<{
-    title?: string;
-    referenceUrl?: string;
-    coverImageUrl?: string;
-    content?: string;
-    summary?: string;
-    files?: string;
-  }>({});
+  const [previewTarget, setPreviewTarget] = useState<AdminPreviewTarget | null>(null);
+
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [touched, setTouched] = useState<{
     title?: boolean;
     referenceUrl?: boolean;
@@ -521,13 +537,16 @@ function ArticleComposerModal({
     content?: boolean;
     summary?: boolean;
   }>({});
+  const [submitError, setSubmitError] = useState('');
+  const [needsReauth, setNeedsReauth] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
 
   const hydrateFromEditing = useCallback(
     (article: ArticleItem | null) => {
       if (article) {
         setTitle(article.title ?? '');
-        setTopic(resolveArticleTopic(article));
+        setTopic(article.topic ?? defaultTopic);
         setReferenceUrl(article.referenceUrl ?? '');
         setCoverImageUrl(article.coverImageUrl ?? '');
         setContent(article.content ?? '');
@@ -543,8 +562,11 @@ function ArticleComposerModal({
       setCoverPreviewFailed(false);
       setFiles([]);
       setIsDragging(false);
+      setPreviewTarget(null);
       setFieldErrors({});
       setTouched({});
+      setSubmitError('');
+      setNeedsReauth(false);
       setConfirmDiscardOpen(false);
       if (bodyTextareaRef.current) {
         bodyTextareaRef.current.style.height = '';
@@ -562,10 +584,9 @@ function ArticleComposerModal({
     setCoverPreviewFailed(false);
   }, [coverImageUrl]);
 
-  const initialEditTopic = editingArticle ? resolveArticleTopic(editingArticle) : defaultTopic;
   const isDirty = editingArticle
     ? title !== (editingArticle.title ?? '') ||
-      topic !== initialEditTopic ||
+      topic !== (editingArticle.topic ?? defaultTopic) ||
       referenceUrl !== (editingArticle.referenceUrl ?? '') ||
       coverImageUrl !== (editingArticle.coverImageUrl ?? '') ||
       content !== (editingArticle.content ?? '') ||
@@ -582,15 +603,24 @@ function ArticleComposerModal({
     Boolean(title.trim()) &&
     Boolean(topic) &&
     Boolean(content.trim()) &&
-    summary.length <= EXCERPT_MAX_LENGTH;
+    summary.length <= EXCERPT_MAX_LENGTH &&
+    !isSubmitting;
 
   const requestClose = useCallback(() => {
+    if (isSubmitting) return;
     if (isDirty) {
       setConfirmDiscardOpen(true);
       return;
     }
+    setPreviewTarget(null);
     onClose();
-  }, [isDirty, onClose]);
+  }, [isDirty, isSubmitting, onClose]);
+
+  const handleConfirmDiscard = () => {
+    setConfirmDiscardOpen(false);
+    setPreviewTarget(null);
+    onClose();
+  };
 
   useEffect(() => {
     if (!open || !isDirty) return;
@@ -612,57 +642,123 @@ function ArticleComposerModal({
 
   useEffect(() => {
     if (!open) return;
+
+    triggerRef.current = document.activeElement as HTMLElement | null;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
+
     const focusTimer = window.setTimeout(() => {
       titleInputRef.current?.focus();
     }, 0);
+
     return () => {
       window.clearTimeout(focusTimer);
       document.body.style.overflow = prevOverflow;
+      const trigger = triggerRef.current;
+      if (trigger && typeof trigger.focus === 'function') {
+        window.setTimeout(() => {
+          trigger.focus();
+        }, 0);
+      }
     };
   }, [open]);
 
   useEffect(() => {
-    if (!confirmDiscardOpen) return;
-    const timer = window.setTimeout(() => keepEditingBtnRef.current?.focus(), 0);
-    return () => window.clearTimeout(timer);
+    if (confirmDiscardOpen) {
+      const timer = window.setTimeout(() => {
+        keepEditingBtnRef.current?.focus();
+      }, 0);
+      return () => window.clearTimeout(timer);
+    }
   }, [confirmDiscardOpen]);
 
   useEffect(() => {
     if (!open) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      if (confirmDiscardOpen) {
-        setConfirmDiscardOpen(false);
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (previewTarget) return;
+
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        if (confirmDiscardOpen) {
+          setConfirmDiscardOpen(false);
+          return;
+        }
+        requestClose();
         return;
       }
-      requestClose();
+
+      if (event.key !== 'Tab') return;
+
+      const container = confirmDiscardOpen ? confirmDialogRef.current : panelRef.current;
+      if (!container) return;
+
+      const focusables = Array.from(
+        container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+      ).filter((el) => el.offsetParent !== null || el === document.activeElement);
+
+      if (focusables.length === 0) return;
+
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = document.activeElement as HTMLElement | null;
+
+      if (event.shiftKey) {
+        if (!active || !container.contains(active) || active === first) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (!active || !container.contains(active) || active === last) {
+        event.preventDefault();
+        first.focus();
+      }
     };
-    document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
-  }, [open, confirmDiscardOpen, requestClose]);
+
+    document.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown, true);
+    };
+  }, [open, confirmDiscardOpen, previewTarget, requestClose]);
 
   const validateFields = (next: {
     title: string;
+    topic: ArticleTopic;
     referenceUrl: string;
     coverImageUrl: string;
     content: string;
     summary: string;
-  }) => {
-    const errors: typeof fieldErrors = {};
-    if (!next.title.trim()) errors.title = 'Please enter an article title.';
-    if (!next.content.trim()) errors.content = 'Please write the article content.';
+  }): FieldErrors => {
+    const errors: FieldErrors = {};
+    const cleanTitle = next.title.trim();
+    const cleanUrl = next.referenceUrl.trim();
+    const cleanCoverUrl = next.coverImageUrl.trim();
+    const cleanContent = next.content.trim();
+
+    if (!cleanTitle) {
+      errors.title = 'Please enter an article title.';
+    }
+
+    if (!next.topic || !topics.includes(next.topic)) {
+      errors.topic = 'Please choose a topic.';
+    }
+
+    if (!cleanContent) {
+      errors.content = 'Please write the article content.';
+    }
+
     if (next.summary.length > EXCERPT_MAX_LENGTH) {
       errors.summary = `Excerpt must be ${EXCERPT_MAX_LENGTH} characters or fewer.`;
     }
-    if (next.referenceUrl.trim() && !isValidHttpUrl(next.referenceUrl.trim())) {
+
+    if (cleanUrl && !isValidHttpUrl(cleanUrl)) {
       errors.referenceUrl = 'Please enter a valid http:// or https:// URL.';
     }
-    if (next.coverImageUrl.trim() && !isValidHttpUrl(next.coverImageUrl.trim())) {
+
+    if (cleanCoverUrl && !isValidHttpUrl(cleanCoverUrl)) {
       errors.coverImageUrl = 'Please enter a valid http:// or https:// URL.';
     }
+
     return errors;
   };
 
@@ -672,12 +768,16 @@ function ArticleComposerModal({
     setTouched((prev) => ({ ...prev, [field]: true }));
     const nextErrors = validateFields({
       title,
+      topic,
       referenceUrl,
       coverImageUrl,
       content,
       summary,
     });
-    setFieldErrors((prev) => ({ ...prev, [field]: nextErrors[field] }));
+    setFieldErrors((prev) => ({
+      ...prev,
+      [field]: nextErrors[field],
+    }));
   };
 
   const addAttachmentFiles = (incoming: FileList | File[] | null) => {
@@ -692,9 +792,9 @@ function ArticleComposerModal({
           messages.push(`Maximum ${MAX_FILES} files allowed.`);
           break;
         }
-        const err = validateAttachmentFile(file);
-        if (err) {
-          messages.push(err);
+        const validationError = validateFile(file);
+        if (validationError) {
+          messages.push(validationError);
           continue;
         }
         next.push(file);
@@ -706,6 +806,7 @@ function ArticleComposerModal({
       ...prev,
       files: messages.length > 0 ? messages.join(' ') : undefined,
     }));
+    setSubmitError('');
   };
 
   const handleFileInputChange = (e: ChangeEvent<HTMLInputElement>) => {
@@ -740,8 +841,24 @@ function ArticleComposerModal({
     addAttachmentFiles(e.dataTransfer.files);
   };
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleRemoveFile = (index: number) => {
+    setFiles((prev) => prev.filter((_, i) => i !== index));
+    setFieldErrors((prev) => ({ ...prev, files: undefined }));
+  };
+
+  const handlePreviewLocalFile = (file: File) => {
+    setPreviewTarget({
+      name: file.name,
+      type: file.type || 'application/octet-stream',
+      sizeBytes: file.size,
+      loadBlob: async () => file,
+    });
+  };
+
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
+
     setTouched({
       title: true,
       referenceUrl: true,
@@ -752,6 +869,7 @@ function ArticleComposerModal({
 
     const errors = validateFields({
       title,
+      topic,
       referenceUrl,
       coverImageUrl,
       content,
@@ -759,7 +877,12 @@ function ArticleComposerModal({
     });
     setFieldErrors((prev) => ({
       ...prev,
-      ...errors,
+      title: errors.title,
+      topic: errors.topic,
+      content: errors.content,
+      summary: errors.summary,
+      referenceUrl: errors.referenceUrl,
+      coverImageUrl: errors.coverImageUrl,
     }));
 
     if (errors.title) {
@@ -783,47 +906,39 @@ function ArticleComposerModal({
       return;
     }
 
-    const cleanSummary =
-      summary.trim() ||
-      content.trim().slice(0, EXCERPT_MAX_LENGTH);
-
-    if (editingArticle) {
-      onSaveEdit(editingArticle.id, {
-        title: title.trim(),
-        topic,
-        summary: cleanSummary,
-        content: content.trim(),
-        referenceUrl: referenceUrl.trim() || undefined,
-        coverImageUrl: coverImageUrl.trim() || undefined,
-      });
-      onClose();
-      return;
+    setIsSubmitting(true);
+    setSubmitError('');
+    setNeedsReauth(false);
+    try {
+      if (editingArticle) {
+        const updated = await workspaceService.updateArticle(user, editingArticle.id, {
+          title: title.trim(),
+          topic,
+          body: content.trim(),
+          excerpt: summary.trim(),
+          linkUrl: referenceUrl.trim(),
+          coverImageUrl: coverImageUrl.trim(),
+        });
+        onSubmitted(updated, 'edit');
+      } else {
+        const created = await workspaceService.createArticle(user, {
+          title: title.trim(),
+          topic,
+          summary: summary.trim(),
+          referenceUrl: referenceUrl.trim() || undefined,
+          coverImageUrl: coverImageUrl.trim() || undefined,
+          content: content.trim(),
+          files,
+        });
+        onSubmitted(created, 'create');
+      }
+    } catch (err) {
+      const info = classifyScreenError(err);
+      setSubmitError(info.message);
+      setNeedsReauth(info.kind === 'unauthorized');
+    } finally {
+      setIsSubmitting(false);
     }
-
-    const today = new Date().toISOString().slice(0, 10);
-    const attachmentItems: ArticleAttachmentItem[] = files.map((file, idx) => ({
-      id: `att-${Date.now()}-${idx}`,
-      name: file.name,
-      type: file.type || 'application/octet-stream',
-      sizeBytes: file.size,
-      uploadedAt: today,
-    }));
-
-    onSaveCreate({
-      title: title.trim(),
-      topic,
-      status: session.role === 'Admin' ? 'Published' : 'Pending Approval',
-      summary: cleanSummary,
-      content: content.trim(),
-      referenceUrl: referenceUrl.trim() || undefined,
-      coverImageUrl: coverImageUrl.trim() || undefined,
-      attachments: attachmentItems,
-      authorName: session.userName,
-      authorEmail: session.userEmail,
-      authorTeam: session.functionalTeam,
-      tags: [],
-    });
-    onClose();
   };
 
   if (!open) return null;
@@ -837,6 +952,7 @@ function ArticleComposerModal({
     <div
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-[rgba(15,23,42,0.48)] backdrop-blur-[2px]"
       onClick={(event) => {
+        if (previewTarget) return;
         if (event.target === event.currentTarget) {
           if (confirmDiscardOpen) {
             setConfirmDiscardOpen(false);
@@ -847,12 +963,12 @@ function ArticleComposerModal({
       }}
     >
       <div
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={subtitleId}
         className="relative flex flex-col w-full h-[100dvh] sm:h-auto max-h-[100dvh] sm:max-h-[90dvh] sm:max-w-[720px] rounded-t-[1rem] sm:rounded-[1rem] bg-surface border border-line shadow-[0_24px_60px_-16px_rgba(15,23,42,0.28)] overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
       >
         {/* Sticky Header */}
         <div className="shrink-0 flex items-start justify-between gap-4 px-5 py-4 sm:px-6 border-b border-line bg-surface">
@@ -868,7 +984,7 @@ function ArticleComposerModal({
               className="font-body text-[0.875rem] text-ink-muted truncate"
             >
               {isEditMode
-                ? 'Update your article details'
+                ? 'Update your article details before admin approval'
                 : 'Share knowledge with your colleagues'}
             </p>
           </div>
@@ -876,8 +992,9 @@ function ArticleComposerModal({
           <button
             type="button"
             onClick={requestClose}
+            disabled={isSubmitting}
             aria-label={isEditMode ? 'Close Edit article dialog' : 'Close Add article dialog'}
-            className="min-w-[2.75rem] min-h-[2.75rem] -mr-2 -mt-1 inline-flex items-center justify-center rounded-[0.625rem] text-ink-muted hover:text-ink hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand/25 transition-colors shrink-0 cursor-pointer"
+            className="min-w-[2.75rem] min-h-[2.75rem] -mr-2 -mt-1 inline-flex items-center justify-center rounded-[0.625rem] text-ink-muted hover:text-ink hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand/25 transition-colors shrink-0 disabled:opacity-50 cursor-pointer"
           >
             <span className="material-symbols-outlined text-[1.375rem]">close</span>
           </button>
@@ -901,21 +1018,11 @@ function ArticleComposerModal({
               <span>
                 {isEditMode ? (
                   <>
-                    Changes apply to this{' '}
-                    <strong className="text-ink">
-                      {editingArticle ? resolveArticleStatus(editingArticle) : 'Published'}
-                    </strong>{' '}
-                    article.
-                  </>
-                ) : session.role === 'Admin' ? (
-                  <>
-                    Published directly as <strong className="text-ink">Published</strong> in the
-                    team feed. Articles stay separate from ideas and projects.
+                    Changes apply to this <strong className="text-ink">{editingArticle?.status}</strong> article. Manage attachments on the article detail page.
                   </>
                 ) : (
                   <>
-                    Saved as <strong className="text-ink">Pending Approval</strong>. Visible to
-                    everyone after admin approval.
+                    Saved as <strong className="text-ink">Pending Approval</strong>. Visible to everyone after admin approval.
                   </>
                 )}
               </span>
@@ -927,7 +1034,10 @@ function ArticleComposerModal({
                 <label className="font-body text-[0.875rem] sm:text-[0.9375rem] font-medium sm:font-semibold text-ink">
                   Title *
                 </label>
-                <span className="font-body text-[0.75rem] sm:text-[0.8125rem] text-ink-muted tabular-nums">
+                <span
+                  className="font-body text-[0.75rem] sm:text-[0.8125rem] text-ink-muted tabular-nums"
+                  aria-live="polite"
+                >
                   {title.length}/{TITLE_MAX_LENGTH}
                 </span>
               </div>
@@ -938,9 +1048,11 @@ function ArticleComposerModal({
                 aria-required="true"
                 maxLength={TITLE_MAX_LENGTH}
                 value={title}
+                disabled={isSubmitting}
                 onChange={(e) => {
                   const value = e.target.value;
                   setTitle(value);
+                  setSubmitError('');
                   if (touched.title) {
                     setFieldErrors((prev) => ({
                       ...prev,
@@ -950,7 +1062,7 @@ function ArticleComposerModal({
                 }}
                 onBlur={() => handleFieldBlur('title')}
                 placeholder="e.g., Optimizing RAG Retrieval Latency"
-                className={`w-full h-11 px-3.5 rounded-[0.625rem] border bg-surface text-ink placeholder:text-ink-subtle text-[0.9375rem] focus:outline-none focus:ring-2 ${
+                className={`w-full h-11 px-3.5 rounded-[0.625rem] border bg-surface text-ink placeholder:text-ink-subtle text-[0.9375rem] focus:outline-none focus:ring-2 disabled:opacity-60 ${
                   fieldErrors.title
                     ? 'border-breached-border focus:border-breached-ink focus:ring-breached-ink/25'
                     : 'border-line focus:border-brand focus:ring-brand/25'
@@ -963,7 +1075,7 @@ function ArticleComposerModal({
               )}
             </div>
 
-            {/* Topic and External link */}
+            {/* Topic and Link */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
               <div className="flex flex-col gap-1.5">
                 <label className="font-body text-[0.875rem] sm:text-[0.9375rem] font-medium sm:font-semibold text-ink">
@@ -973,15 +1085,25 @@ function ArticleComposerModal({
                   required
                   aria-required="true"
                   value={topic}
-                  onChange={(e) => setTopic(e.target.value as ArticleTopic)}
-                  className="w-full h-11 px-3 rounded-[0.625rem] border border-line bg-surface text-ink text-[0.9375rem] focus:border-brand focus:ring-2 focus:ring-brand/25 focus:outline-none"
+                  disabled={isSubmitting}
+                  onChange={(e) => {
+                    setTopic(e.target.value as ArticleTopic);
+                    setFieldErrors((prev) => ({ ...prev, topic: undefined }));
+                    setSubmitError('');
+                  }}
+                  className="w-full h-11 px-3 rounded-[0.625rem] border border-line bg-surface text-ink text-[0.9375rem] focus:border-brand focus:ring-2 focus:ring-brand/25 focus:outline-none disabled:opacity-60"
                 >
-                  {ARTICLE_TOPICS.map((item) => (
+                  {topics.map((item) => (
                     <option key={item} value={item}>
                       {item}
                     </option>
                   ))}
                 </select>
+                {fieldErrors.topic && (
+                  <p role="alert" className="text-[0.8125rem] text-breached-ink">
+                    {fieldErrors.topic}
+                  </p>
+                )}
               </div>
 
               <div className="flex flex-col gap-1.5">
@@ -992,9 +1114,11 @@ function ArticleComposerModal({
                   ref={linkInputRef}
                   type="url"
                   value={referenceUrl}
+                  disabled={isSubmitting}
                   onChange={(e) => {
                     const value = e.target.value;
                     setReferenceUrl(value);
+                    setSubmitError('');
                     if (touched.referenceUrl) {
                       setFieldErrors((prev) => ({
                         ...prev,
@@ -1007,7 +1131,7 @@ function ArticleComposerModal({
                   }}
                   onBlur={() => handleFieldBlur('referenceUrl')}
                   placeholder="https://docs.example.com/article"
-                  className={`w-full h-11 px-3.5 rounded-[0.625rem] border bg-surface text-ink placeholder:text-ink-subtle text-[0.9375rem] focus:outline-none focus:ring-2 ${
+                  className={`w-full h-11 px-3.5 rounded-[0.625rem] border bg-surface text-ink placeholder:text-ink-subtle text-[0.9375rem] focus:outline-none focus:ring-2 disabled:opacity-60 ${
                     fieldErrors.referenceUrl
                       ? 'border-breached-border focus:border-breached-ink focus:ring-breached-ink/25'
                       : 'border-line focus:border-brand focus:ring-brand/25'
@@ -1027,7 +1151,10 @@ function ArticleComposerModal({
                 <label className="font-body text-[0.875rem] sm:text-[0.9375rem] font-medium sm:font-semibold text-ink">
                   Content *
                 </label>
-                <span className="font-body text-[0.75rem] sm:text-[0.8125rem] text-ink-muted tabular-nums">
+                <span
+                  className="font-body text-[0.75rem] sm:text-[0.8125rem] text-ink-muted tabular-nums"
+                  aria-live="polite"
+                >
                   {content.length} chars
                 </span>
               </div>
@@ -1037,9 +1164,11 @@ function ArticleComposerModal({
                 aria-required="true"
                 rows={8}
                 value={content}
+                disabled={isSubmitting}
                 onChange={(e) => {
                   const value = e.target.value;
                   setContent(value);
+                  setSubmitError('');
                   if (touched.content) {
                     setFieldErrors((prev) => ({
                       ...prev,
@@ -1049,7 +1178,7 @@ function ArticleComposerModal({
                 }}
                 onBlur={() => handleFieldBlur('content')}
                 placeholder="Write your article, notes, or key takeaways..."
-                className={`w-full min-h-[12rem] px-3.5 py-2.5 rounded-[0.625rem] border bg-surface text-ink placeholder:text-ink-subtle text-[0.9375rem] focus:outline-none focus:ring-2 resize-none overflow-hidden ${
+                className={`w-full min-h-[12rem] px-3.5 py-2.5 rounded-[0.625rem] border bg-surface text-ink placeholder:text-ink-subtle text-[0.9375rem] focus:outline-none focus:ring-2 resize-none overflow-hidden disabled:opacity-60 ${
                   fieldErrors.content
                     ? 'border-breached-border focus:border-breached-ink focus:ring-breached-ink/25'
                     : 'border-line focus:border-brand focus:ring-brand/25'
@@ -1068,7 +1197,10 @@ function ArticleComposerModal({
                 <label className="font-body text-[0.875rem] sm:text-[0.9375rem] font-medium sm:font-semibold text-ink">
                   Short excerpt
                 </label>
-                <span className="font-body text-[0.75rem] sm:text-[0.8125rem] text-ink-muted tabular-nums">
+                <span
+                  className="font-body text-[0.75rem] sm:text-[0.8125rem] text-ink-muted tabular-nums"
+                  aria-live="polite"
+                >
                   {summary.length}/{EXCERPT_MAX_LENGTH}
                 </span>
               </div>
@@ -1077,9 +1209,11 @@ function ArticleComposerModal({
                 type="text"
                 maxLength={EXCERPT_MAX_LENGTH}
                 value={summary}
+                disabled={isSubmitting}
                 onChange={(e) => {
                   const value = e.target.value;
                   setSummary(value);
+                  setSubmitError('');
                   if (touched.summary) {
                     setFieldErrors((prev) => ({
                       ...prev,
@@ -1092,7 +1226,7 @@ function ArticleComposerModal({
                 }}
                 onBlur={() => handleFieldBlur('summary')}
                 placeholder="Brief excerpt shown on the article card (optional)"
-                className={`w-full h-11 px-3.5 rounded-[0.625rem] border bg-surface text-ink placeholder:text-ink-subtle text-[0.9375rem] focus:outline-none focus:ring-2 ${
+                className={`w-full h-11 px-3.5 rounded-[0.625rem] border bg-surface text-ink placeholder:text-ink-subtle text-[0.9375rem] focus:outline-none focus:ring-2 disabled:opacity-60 ${
                   fieldErrors.summary
                     ? 'border-breached-border focus:border-breached-ink focus:ring-breached-ink/25'
                     : 'border-line focus:border-brand focus:ring-brand/25'
@@ -1115,9 +1249,11 @@ function ArticleComposerModal({
                   ref={coverUrlInputRef}
                   type="url"
                   value={coverImageUrl}
+                  disabled={isSubmitting}
                   onChange={(e) => {
                     const value = e.target.value;
                     setCoverImageUrl(value);
+                    setSubmitError('');
                     if (touched.coverImageUrl) {
                       setFieldErrors((prev) => ({
                         ...prev,
@@ -1130,7 +1266,7 @@ function ArticleComposerModal({
                   }}
                   onBlur={() => handleFieldBlur('coverImageUrl')}
                   placeholder="https://images.example.com/cover.png"
-                  className={`w-full h-11 px-3.5 rounded-[0.625rem] border bg-surface text-ink placeholder:text-ink-subtle text-[0.9375rem] focus:outline-none focus:ring-2 ${
+                  className={`w-full h-11 px-3.5 rounded-[0.625rem] border bg-surface text-ink placeholder:text-ink-subtle text-[0.9375rem] focus:outline-none focus:ring-2 disabled:opacity-60 ${
                     fieldErrors.coverImageUrl
                       ? 'border-breached-border focus:border-breached-ink focus:ring-breached-ink/25'
                       : 'border-line focus:border-brand focus:ring-brand/25'
@@ -1167,7 +1303,7 @@ function ArticleComposerModal({
               )}
             </div>
 
-            {/* Optional Attachments (Create mode) */}
+            {/* Optional Attachments (Create mode only) */}
             {!isEditMode && (
               <div className="flex flex-col gap-2.5 min-w-0">
                 <div className="flex items-center justify-between gap-2">
@@ -1187,8 +1323,8 @@ function ArticleComposerModal({
                   id={fileInputId}
                   type="file"
                   multiple
-                  accept={ACCEPTED_MIME_STRING}
-                  disabled={remainingSlots === 0}
+                  accept={ACCEPTED}
+                  disabled={isSubmitting || remainingSlots === 0}
                   onChange={handleFileInputChange}
                   className="sr-only"
                 />
@@ -1222,20 +1358,38 @@ function ArticleComposerModal({
                               {formatBytes(file.size)}
                             </span>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setFiles((prev) => prev.filter((_, i) => i !== idx));
-                              setFieldErrors((prev) => ({ ...prev, files: undefined }));
-                            }}
-                            title="Remove file"
-                            aria-label={`Remove ${file.name}`}
-                            className="!min-h-0 !min-w-0 w-8 h-8 inline-flex items-center justify-center rounded-[0.5rem] border border-breached-border bg-breached-bg text-breached-ink hover:brightness-95 transition-[filter] cursor-pointer shrink-0"
-                          >
-                            <span aria-hidden="true" className="material-symbols-outlined text-[1.0625rem]">
-                              close
-                            </span>
-                          </button>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handlePreviewLocalFile(file)}
+                              disabled={isSubmitting}
+                              title="Preview file"
+                              aria-label={`Preview ${file.name}`}
+                              className="!w-8 !h-8 !min-h-0 !min-w-0 inline-flex items-center justify-center rounded-[0.5rem] border border-line bg-surface text-ink-muted hover:text-[var(--tone-cyan)] hover:border-[var(--tone-cyan)] transition-colors cursor-pointer disabled:opacity-50"
+                            >
+                              <span
+                                aria-hidden="true"
+                                className="material-symbols-outlined text-[1.0625rem]"
+                              >
+                                visibility
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveFile(idx)}
+                              disabled={isSubmitting}
+                              title="Remove file"
+                              aria-label={`Remove ${file.name}`}
+                              className="!w-8 !h-8 !min-h-0 !min-w-0 inline-flex items-center justify-center rounded-[0.5rem] border border-breached-border bg-breached-bg text-breached-ink hover:brightness-95 transition-[filter] cursor-pointer disabled:opacity-50"
+                            >
+                              <span
+                                aria-hidden="true"
+                                className="material-symbols-outlined text-[1.0625rem]"
+                              >
+                                close
+                              </span>
+                            </button>
+                          </div>
                         </li>
                       );
                     })}
@@ -1246,9 +1400,11 @@ function ArticleComposerModal({
                   <div
                     role="button"
                     tabIndex={0}
-                    onClick={() => fileInputRef.current?.click()}
+                    onClick={() => {
+                      if (!isSubmitting) fileInputRef.current?.click();
+                    }}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
+                      if ((e.key === 'Enter' || e.key === ' ') && !isSubmitting) {
                         e.preventDefault();
                         fileInputRef.current?.click();
                       }
@@ -1295,6 +1451,24 @@ function ArticleComposerModal({
                 )}
               </div>
             )}
+
+            {submitError && (
+              <div
+                role="alert"
+                className="rounded-[0.625rem] bg-breached-bg border border-breached-border px-3.5 py-3 flex flex-col gap-2"
+              >
+                <p className="font-body text-[0.875rem] text-breached-ink">{submitError}</p>
+                {needsReauth && (
+                  <button
+                    type="button"
+                    onClick={handleAdminSessionReauth}
+                    className="self-start min-h-[2.75rem] px-4 rounded-[0.625rem] border border-line bg-surface text-ink text-[0.875rem] font-semibold hover:bg-surface-hover cursor-pointer"
+                  >
+                    Log in again
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Sticky Footer */}
@@ -1302,20 +1476,33 @@ function ArticleComposerModal({
             <button
               type="button"
               onClick={requestClose}
-              className="min-h-[2.75rem] px-4 py-2 rounded-[0.75rem] border border-line bg-surface hover:bg-surface-hover text-ink text-[0.9375rem] font-semibold transition-colors cursor-pointer"
+              disabled={isSubmitting}
+              className="min-h-[2.75rem] px-4 py-2 rounded-[0.75rem] border border-line bg-surface hover:bg-surface-hover text-ink text-[0.9375rem] font-semibold transition-colors disabled:opacity-50 cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={!canSubmit}
-              className="min-h-[2.75rem] px-5 py-2 rounded-[0.75rem] bg-brand hover:bg-brand-hover text-brand-on text-[0.9375rem] font-semibold transition-colors disabled:opacity-50 disabled:pointer-events-none cursor-pointer"
+              className="min-h-[2.75rem] px-5 py-2 rounded-[0.75rem] bg-brand hover:bg-brand-hover text-brand-on text-[0.9375rem] font-semibold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-50 disabled:pointer-events-none cursor-pointer"
             >
-              {isEditMode
-                ? 'Save changes'
-                : session.role === 'Admin'
-                  ? 'Add Article'
-                  : 'Submit for approval'}
+              {isSubmitting && (
+                <span
+                  aria-hidden="true"
+                  className="material-symbols-outlined text-[1.125rem] animate-spin"
+                >
+                  progress_activity
+                </span>
+              )}
+              <span>
+                {isSubmitting
+                  ? isEditMode
+                    ? 'Saving...'
+                    : 'Submitting...'
+                  : isEditMode
+                    ? 'Save changes'
+                    : 'Submit for approval'}
+              </span>
             </button>
           </div>
         </form>
@@ -1331,6 +1518,7 @@ function ArticleComposerModal({
             }}
           >
             <div
+              ref={confirmDialogRef}
               role="alertdialog"
               aria-modal="true"
               aria-labelledby={confirmTitleId}
@@ -1358,10 +1546,7 @@ function ArticleComposerModal({
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    setConfirmDiscardOpen(false);
-                    onClose();
-                  }}
+                  onClick={handleConfirmDiscard}
                   className="min-h-[2.75rem] px-4 py-2 rounded-[0.625rem] bg-danger-solid hover:bg-danger-solid-hover text-danger-on text-[0.9375rem] font-semibold cursor-pointer"
                 >
                   Discard
@@ -1371,135 +1556,328 @@ function ArticleComposerModal({
           </div>
         )}
       </div>
+
+      <AdminAttachmentPreviewModal target={previewTarget} onClose={() => setPreviewTarget(null)} />
     </div>
   );
 }
 
 export function ArticlesView({
-  articles,
-  projects,
-  session,
+  user,
+  isRestoringAuth = false,
   resetSignal = 0,
   onShareIdea,
-  onCreateArticle,
-  onUpdateArticle,
-  onReviewArticle,
-  onDeleteArticle,
-  onToggleLike,
-  onAddComment,
-  onEditComment,
-  onDeleteComment,
-  onOpenProject,
   onNotify,
 }: ArticlesViewProps) {
+  const userId = String(user.id);
+  const userEmailLower = user.email.trim().toLowerCase();
   const deleteDialogTitleId = useId();
   const discardDialogTitleId = useId();
-  const rejectDialogTitleId = useId();
-  const searchInputRef = useRef<HTMLInputElement | null>(null);
-  const commentsSectionRef = useRef<HTMLElement | null>(null);
-  const commentMenuRef = useRef<HTMLDivElement | null>(null);
-  const composerTextareaRef = useRef<HTMLTextAreaElement | null>(null);
 
-  const [viewTab, setViewTab] = useState<ArticleTab>('published');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedTopic, setSelectedTopic] = useState<ArticleTopic | ''>('');
-  const [selectedArticleId, setSelectedArticleId] = useState<string | null>(null);
-  const [scrollToCommentsOnOpen, setScrollToCommentsOnOpen] = useState(false);
+  const [searchParams, setSearchParams] = useAdminQueryParams();
+  const viewTab: ArticleTab = searchParams.get('atab') === 'mine' ? 'mine' : 'published';
+  const selectedTopic = parseArticleTopicParam(searchParams.get('topic'));
+  const debouncedQuery = (searchParams.get('q') ?? '').trim();
+  const [searchQuery, setSearchQuery] = useState(debouncedQuery);
+
+  const [articles, setArticles] = useState<ArticleItem[]>([]);
+  const [counts, setCounts] = useState<ArticlesListCounts>({ published: 0, mine: 0 });
+  const [nextCursor, setNextCursor] = useState<string | number | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [listError, setListError] = useState<ScreenErrorInfo | null>(null);
+  const [refreshToken, setRefreshToken] = useState(0);
 
   const [composerOpen, setComposerOpen] = useState(false);
   const [editingArticle, setEditingArticle] = useState<ArticleItem | null>(null);
 
-  const [confirmDeleteArticle, setConfirmDeleteArticle] = useState<ArticleItem | null>(null);
-  const [rejectModalArticle, setRejectModalArticle] = useState<ArticleItem | null>(null);
-  const [rejectReason, setRejectReason] = useState('');
+  const selectedArticleId = searchParams.get('article') || null;
+  const scrollToCommentsOnOpen = searchParams.get('comments') === '1';
+  const [detailArticle, setDetailArticle] = useState<ArticleItem | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState<ScreenErrorInfo | null>(null);
+  const [detailRefreshToken, setDetailRefreshToken] = useState(0);
 
-  const [copiedArticleId, setCopiedArticleId] = useState<string | null>(null);
-  const [jumpingLikes, setJumpingLikes] = useState<Record<string, boolean>>({});
-  const [brokenCovers, setBrokenCovers] = useState<Record<string, boolean>>({});
-
-  // Comments state
+  const [comments, setComments] = useState<ArticleComment[]>([]);
+  const [commentsLoading, setCommentsLoading] = useState(false);
+  const [commentsError, setCommentsError] = useState<ScreenErrorInfo | null>(null);
   const [commentBody, setCommentBody] = useState('');
   const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
   const [editingCommentBody, setEditingCommentBody] = useState('');
   const [deletingCommentId, setDeletingCommentId] = useState<string | null>(null);
+
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const commentsSectionRef = useRef<HTMLElement | null>(null);
+  const topRef = useRef<HTMLDivElement | null>(null);
+  const commentMenuRef = useRef<HTMLDivElement | null>(null);
+  const composerTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const postCommentWrapRef = useRef<HTMLDivElement | null>(null);
+
   const [openCommentMenuId, setOpenCommentMenuId] = useState<string | null>(null);
+  const [isScrolledDown, setIsScrolledDown] = useState(false);
+  const [isPostBtnVisible, setIsPostBtnVisible] = useState(false);
   const [pendingDiscardAction, setPendingDiscardAction] = useState<
     | { kind: 'back' }
     | { kind: 'cancel-edit' }
-    | { kind: 'start-edit'; comment: ArticleCommentItem }
+    | { kind: 'start-edit'; comment: ArticleComment }
     | null
   >(null);
 
-  useEffect(() => {
-    if (!resetSignal) return;
-    setViewTab('published');
-    setSearchQuery('');
-    setSelectedTopic('');
-    setSelectedArticleId(null);
-    setScrollToCommentsOnOpen(false);
-    setComposerOpen(false);
-    setEditingArticle(null);
-    setConfirmDeleteArticle(null);
-    setRejectModalArticle(null);
-    setRejectReason('');
-    setCopiedArticleId(null);
+  const [confirmDeleteArticle, setConfirmDeleteArticle] = useState<ArticleItem | null>(null);
+  const [copiedArticleId, setCopiedArticleId] = useState<string | null>(null);
+
+  const [isMutating, setIsMutating] = useState(false);
+  const [actionError, setActionError] = useState<ScreenErrorInfo | null>(null);
+  const [jumpingLikes, setJumpingLikes] = useState<Record<string, boolean>>({});
+  const [brokenCovers, setBrokenCovers] = useState<Record<string, boolean>>({});
+
+  const resetCommentState = useCallback(() => {
     setCommentBody('');
     setEditingCommentId(null);
     setEditingCommentBody('');
     setDeletingCommentId(null);
     setOpenCommentMenuId(null);
     setPendingDiscardAction(null);
-  }, [resetSignal]);
+    setCommentsError(null);
+  }, []);
 
-  const sessionEmailLower = session.userEmail.trim().toLowerCase();
-  const visibleArticles = articles.filter((a) => !a.isArchived);
-
-  const publishedArticles = visibleArticles.filter(
-    (a) => resolveArticleStatus(a) === 'Published',
-  );
-  const mySubmissionArticles = visibleArticles.filter((a) => {
-    const isMine = a.authorEmail.trim().toLowerCase() === sessionEmailLower;
-    if (session.role === 'Admin') {
-      return isMine || resolveArticleStatus(a) === 'Pending Approval';
-    }
-    return isMine;
-  });
-
+  // Reset to main feed when clicking Articles nav item while already on Articles
+  const prevResetSignalRef = useRef(resetSignal);
   useEffect(() => {
-    if (selectedArticleId && !visibleArticles.some((a) => a.id === selectedArticleId)) {
-      setSelectedArticleId(null);
+    if (resetSignal === prevResetSignalRef.current) return;
+    prevResetSignalRef.current = resetSignal;
+    setSearchQuery('');
+    setSearchParams(new URLSearchParams(), { replace: true });
+    setDetailArticle(null);
+    setDetailError(null);
+    setActionError(null);
+    setComposerOpen(false);
+    setEditingArticle(null);
+    setConfirmDeleteArticle(null);
+    setCopiedArticleId(null);
+    resetCommentState();
+    setRefreshToken((prev) => prev + 1);
+  }, [resetSignal, resetCommentState, setSearchParams]);
+
+  // Sync local search input when URL changes via Back/Forward or reset
+  useEffect(() => {
+    setSearchQuery((prev) => (prev.trim() === debouncedQuery ? prev : debouncedQuery));
+  }, [debouncedQuery]);
+
+  // Debounce search input before updating URL (replace so typing doesn't spam history)
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (trimmed === debouncedQuery) return;
+    const timer = window.setTimeout(() => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (trimmed) {
+            next.set('q', trimmed);
+          } else {
+            next.delete('q');
+          }
+          return next;
+        },
+        { replace: true },
+      );
+    }, SEARCH_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery, debouncedQuery, setSearchParams]);
+
+  // Fetch articles list from real backend whenever tab, topic, search, auth, or refresh changes
+  useEffect(() => {
+    if (isRestoringAuth) {
+      setLoading(true);
+      return;
     }
-  }, [selectedArticleId, visibleArticles]);
 
-  const activeDetail = selectedArticleId
-    ? visibleArticles.find((a) => a.id === selectedArticleId) ?? null
-    : null;
-  const activeDetailStatus = activeDetail ? resolveArticleStatus(activeDetail) : undefined;
-  const activeComments: ArticleCommentItem[] = Array.isArray(activeDetail?.comments)
-    ? activeDetail.comments
-    : [];
+    const controller = new AbortController();
+    let active = true;
 
-  // Scroll to comments when opened from the card comment button
+    setLoading(true);
+    setListError(null);
+
+    workspaceService
+      .listArticles(user, {
+        tab: viewTab,
+        topic: selectedTopic || undefined,
+        q: debouncedQuery || undefined,
+        limit: ARTICLES_PAGE_LIMIT,
+        signal: controller.signal,
+      })
+      .then((res) => {
+        if (!active) return;
+        setArticles(res.items);
+        setNextCursor(res.nextCursor);
+        if (res.counts) {
+          setCounts(res.counts);
+        }
+      })
+      .catch((err) => {
+        if (!active || isAbortError(err)) return;
+        setListError(classifyScreenError(err));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [user, isRestoringAuth, viewTab, selectedTopic, debouncedQuery, refreshToken]);
+
+  const handleLoadMore = async () => {
+    if (!nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    setActionError(null);
+    try {
+      const res = await workspaceService.listArticles(user, {
+        tab: viewTab,
+        topic: selectedTopic || undefined,
+        q: debouncedQuery || undefined,
+        cursor: nextCursor,
+        limit: ARTICLES_PAGE_LIMIT,
+      });
+      setArticles((prev) => {
+        const seen = new Set(prev.map((item) => item.id));
+        const appended = res.items.filter((item) => !seen.has(item.id));
+        return [...prev, ...appended];
+      });
+      setNextCursor(res.nextCursor);
+      if (res.counts) {
+        setCounts(res.counts);
+      }
+    } catch (err) {
+      setActionError(classifyScreenError(err));
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  // Load full article detail (body, isMine, attachments) when opened
+  useEffect(() => {
+    if (isRestoringAuth) return;
+
+    if (!selectedArticleId) {
+      setDetailArticle(null);
+      setDetailError(null);
+      setDetailLoading(false);
+      setComments([]);
+      setCommentsError(null);
+      setCommentsLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    let active = true;
+
+    setDetailLoading(true);
+    setDetailError(null);
+
+    workspaceService
+      .getArticleById(user, selectedArticleId, controller.signal)
+      .then((fresh) => {
+        if (!active) return;
+        setDetailArticle(fresh);
+        setArticles((prev) =>
+          prev.map((item) => (item.id === fresh.id ? { ...item, ...fresh } : item)),
+        );
+      })
+      .catch((err) => {
+        if (!active || isAbortError(err)) return;
+        setDetailError(classifyScreenError(err));
+      })
+      .finally(() => {
+        if (active) setDetailLoading(false);
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [user, isRestoringAuth, selectedArticleId, detailRefreshToken]);
+
+  const activeDetail =
+    selectedArticleId && detailArticle?.id === selectedArticleId
+      ? detailArticle
+      : selectedArticleId
+        ? articles.find((item) => item.id === selectedArticleId) ?? null
+        : null;
+
+  const activeDetailStatus = activeDetail?.status;
+
+  // Load comments only for Published articles
+  useEffect(() => {
+    if (isRestoringAuth || !selectedArticleId || activeDetailStatus !== 'Published') {
+      setComments([]);
+      setCommentsError(null);
+      setCommentsLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    let active = true;
+
+    setCommentsLoading(true);
+    setCommentsError(null);
+
+    workspaceService
+      .getArticleComments(user, selectedArticleId, controller.signal)
+      .then((res) => {
+        if (!active) return;
+        setComments(res.comments);
+        const count = res.commentCount ?? res.comments.length;
+        setDetailArticle((prev) =>
+          prev && prev.id === selectedArticleId ? { ...prev, commentCount: count } : prev,
+        );
+        setArticles((prev) =>
+          prev.map((item) =>
+            item.id === selectedArticleId ? { ...item, commentCount: count } : item,
+          ),
+        );
+      })
+      .catch((err) => {
+        if (!active || isAbortError(err)) return;
+        setCommentsError(classifyScreenError(err));
+      })
+      .finally(() => {
+        if (active) setCommentsLoading(false);
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [user, isRestoringAuth, selectedArticleId, activeDetailStatus, detailRefreshToken]);
+
+  // Scroll to comments section when opened via the card's comment icon
   useEffect(() => {
     if (!selectedArticleId || !scrollToCommentsOnOpen || activeDetailStatus !== 'Published') return;
     const timer = window.setTimeout(() => {
       commentsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      setScrollToCommentsOnOpen(false);
+      setSearchParams(
+        (prev) => {
+          if (!prev.has('comments')) return prev;
+          const next = new URLSearchParams(prev);
+          next.delete('comments');
+          return next;
+        },
+        { replace: true },
+      );
     }, 80);
     return () => window.clearTimeout(timer);
-  }, [selectedArticleId, scrollToCommentsOnOpen, activeDetailStatus]);
+  }, [selectedArticleId, scrollToCommentsOnOpen, activeDetailStatus, commentsLoading, setSearchParams]);
 
-  // Escape closes delete / discard / reject dialogs
+  // Escape key closes delete confirmation and discard confirmation modals
   useEffect(() => {
-    if (!confirmDeleteArticle && !pendingDiscardAction && !rejectModalArticle) return;
+    if (!confirmDeleteArticle && !pendingDiscardAction) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !isMutating) {
         event.preventDefault();
         if (pendingDiscardAction) {
           setPendingDiscardAction(null);
-        } else if (rejectModalArticle) {
-          setRejectModalArticle(null);
-          setRejectReason('');
         } else {
           setConfirmDeleteArticle(null);
         }
@@ -1507,9 +1885,9 @@ export function ArticlesView({
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [confirmDeleteArticle, pendingDiscardAction, rejectModalArticle]);
+  }, [confirmDeleteArticle, pendingDiscardAction, isMutating]);
 
-  // Close mobile comment menu on outside tap / Escape
+  // Close mobile comment "more" menu on outside tap or Escape
   useEffect(() => {
     if (!openCommentMenuId) return;
     const handlePointerDown = (event: MouseEvent | TouchEvent) => {
@@ -1518,7 +1896,9 @@ export function ArticlesView({
       }
     };
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpenCommentMenuId(null);
+      if (event.key === 'Escape') {
+        setOpenCommentMenuId(null);
+      }
     };
     document.addEventListener('mousedown', handlePointerDown);
     document.addEventListener('touchstart', handlePointerDown);
@@ -1530,7 +1910,7 @@ export function ArticlesView({
     };
   }, [openCommentMenuId]);
 
-  // Auto-grow mobile comment composer (< md)
+  // Auto-grow mobile comment composer (< 768px only)
   useEffect(() => {
     const syncTextareaHeight = () => {
       const el = composerTextareaRef.current;
@@ -1540,15 +1920,53 @@ export function ArticlesView({
         return;
       }
       el.style.height = 'auto';
-      el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+      const maxPx = 160;
+      el.style.height = `${Math.min(el.scrollHeight, maxPx)}px`;
     };
     syncTextareaHeight();
     window.addEventListener('resize', syncTextareaHeight);
     return () => window.removeEventListener('resize', syncTextareaHeight);
   }, [commentBody, selectedArticleId]);
 
+  // Track scroll position for mobile floating Back-to-top button
+  useEffect(() => {
+    if (!selectedArticleId) {
+      setIsScrolledDown(false);
+      return;
+    }
+    const mainEl = topRef.current?.closest('main');
+    const handleScroll = () => {
+      const scrollTop = Math.max(window.scrollY, mainEl ? mainEl.scrollTop : 0);
+      setIsScrolledDown(scrollTop > 280);
+    };
+    handleScroll();
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    mainEl?.addEventListener('scroll', handleScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', handleScroll);
+      mainEl?.removeEventListener('scroll', handleScroll);
+    };
+  }, [selectedArticleId, activeDetail?.id]);
+
+  // Hide mobile floating Back-to-top button when Post comment is visible
+  useEffect(() => {
+    const target = postCommentWrapRef.current;
+    if (!target || typeof IntersectionObserver === 'undefined') {
+      setIsPostBtnVisible(false);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        setIsPostBtnVisible(entries.some((entry) => entry.isIntersecting));
+      },
+      { root: null, rootMargin: '0px 0px 80px 0px', threshold: 0 },
+    );
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [selectedArticleId, activeDetail?.id, activeDetailStatus, commentsLoading]);
+
   const editingOriginalComment = editingCommentId
-    ? activeComments.find((item) => item.id === editingCommentId) ?? null
+    ? comments.find((item) => item.id === editingCommentId) ?? null
     : null;
   const isEditingCommentDirty = Boolean(
     editingCommentId &&
@@ -1558,6 +1976,7 @@ export function ArticlesView({
   const hasUnsavedCommentChanges =
     Boolean(selectedArticleId) && (Boolean(commentBody.trim()) || isEditingCommentDirty);
 
+  // Warn before unloading the page when an article comment draft or edit is unsaved
   useEffect(() => {
     if (!hasUnsavedCommentChanges) return;
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
@@ -1568,21 +1987,19 @@ export function ArticlesView({
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, [hasUnsavedCommentChanges]);
 
-  const resetCommentState = useCallback(() => {
-    setCommentBody('');
-    setEditingCommentId(null);
-    setEditingCommentBody('');
-    setDeletingCommentId(null);
-    setOpenCommentMenuId(null);
-    setPendingDiscardAction(null);
-  }, []);
-
   const performBackToArticles = useCallback(() => {
-    setSelectedArticleId(null);
-    setScrollToCommentsOnOpen(false);
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.delete('article');
+      next.delete('comments');
+      return next;
+    });
+    setDetailArticle(null);
+    setDetailError(null);
     setCopiedArticleId(null);
     resetCommentState();
-  }, [resetCommentState]);
+    setActionError(null);
+  }, [resetCommentState, setSearchParams]);
 
   const handleRequestBackToArticles = () => {
     if (hasUnsavedCommentChanges) {
@@ -1619,7 +2036,29 @@ export function ArticlesView({
       setOpenCommentMenuId(null);
       setEditingCommentId(action.comment.id);
       setEditingCommentBody(action.comment.body);
+      setCommentsError(null);
     }
+  };
+
+  const handleScrollToTop = () => {
+    const mainEl = topRef.current?.closest('main');
+    if (mainEl && mainEl.scrollTop > 0) {
+      mainEl.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+    if (window.scrollY > 0) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  const syncArticleCommentCount = (articleId: string, nextCount: number) => {
+    setDetailArticle((prev) =>
+      prev && prev.id === articleId ? { ...prev, commentCount: nextCount } : prev,
+    );
+    setArticles((prev) =>
+      prev.map((item) =>
+        item.id === articleId ? { ...item, commentCount: nextCount } : item,
+      ),
+    );
   };
 
   const handleOpenCreateModal = () => {
@@ -1632,13 +2071,95 @@ export function ArticlesView({
     setComposerOpen(true);
   };
 
-  const handleTriggerLike = (articleId: string) => {
-    const liked = onToggleLike(articleId);
-    if (liked) {
-      setJumpingLikes((prev) => ({ ...prev, [articleId]: false }));
-      window.requestAnimationFrame(() => {
-        setJumpingLikes((prev) => ({ ...prev, [articleId]: true }));
+  const handleArticleSaved = (saved: ArticleItem, mode: 'create' | 'edit') => {
+    setComposerOpen(false);
+    setEditingArticle(null);
+
+    if (mode === 'create') {
+      setSearchParams((prev) => {
+        const next = new URLSearchParams(prev);
+        next.set('atab', saved.status === 'Published' ? 'published' : 'mine');
+        if (saved.status === 'Published') next.delete('atab');
+        next.delete('topic');
+        next.delete('article');
+        next.delete('comments');
+        return next;
       });
+      onNotify?.(
+        saved.status === 'Published' ? 'Article published' : 'Article submitted for approval',
+        'success',
+      );
+      setRefreshToken((prev) => prev + 1);
+      return;
+    }
+
+    setDetailArticle((prev) => (prev && prev.id === saved.id ? { ...prev, ...saved } : saved));
+    setArticles((prev) =>
+      prev.map((item) => (item.id === saved.id ? { ...item, ...saved } : item)),
+    );
+    onNotify?.('Article updated', 'success');
+    setRefreshToken((prev) => prev + 1);
+    if (selectedArticleId === saved.id) {
+      setDetailRefreshToken((prev) => prev + 1);
+    }
+  };
+
+  const handleToggleLike = async (articleId: string) => {
+    setActionError(null);
+    try {
+      const result = await workspaceService.toggleArticleLikeState(user, articleId);
+      const applyLike = (item: ArticleItem): ArticleItem =>
+        item.id === articleId
+          ? {
+              ...item,
+              likedByUserIds: result.liked ? [userId] : [],
+              likesCount: result.likesCount,
+            }
+          : item;
+
+      setArticles((prev) => prev.map(applyLike));
+      setDetailArticle((prev) => (prev ? applyLike(prev) : prev));
+
+      if (result.liked) {
+        setJumpingLikes((prev) => ({ ...prev, [articleId]: false }));
+        window.requestAnimationFrame(() => {
+          setJumpingLikes((prev) => ({ ...prev, [articleId]: true }));
+        });
+      }
+    } catch (err) {
+      setActionError(classifyScreenError(err));
+    }
+  };
+
+  const handleConfirmDeleteArticle = async () => {
+    if (!confirmDeleteArticle || isMutating) return;
+    const targetId = confirmDeleteArticle.id;
+    setIsMutating(true);
+    setActionError(null);
+    try {
+      await workspaceService.deleteArticle(user, targetId);
+      setConfirmDeleteArticle(null);
+      setArticles((prev) => prev.filter((item) => item.id !== targetId));
+      if (selectedArticleId === targetId) {
+        setSearchParams(
+          (prev) => {
+            const next = new URLSearchParams(prev);
+            next.delete('article');
+            next.delete('comments');
+            return next;
+          },
+          { replace: true },
+        );
+        setDetailArticle(null);
+        setCopiedArticleId(null);
+        resetCommentState();
+      }
+      onNotify?.('Article deleted', 'success');
+      setRefreshToken((prev) => prev + 1);
+    } catch (err) {
+      setActionError(classifyScreenError(err));
+    } finally {
+      setIsMutating(false);
     }
   };
 
@@ -1658,25 +2179,29 @@ export function ArticlesView({
     }
   };
 
-  const handleConfirmDeleteArticle = () => {
-    if (!confirmDeleteArticle) return;
-    const targetId = confirmDeleteArticle.id;
-    setConfirmDeleteArticle(null);
-    if (selectedArticleId === targetId) {
-      performBackToArticles();
-    }
-    onDeleteArticle(targetId);
-  };
-
-  const handlePostComment = (e: FormEvent, articleId: string) => {
+  const handlePostComment = async (e: FormEvent, articleId: string) => {
     e.preventDefault();
     const trimmed = commentBody.trim();
-    if (!trimmed) return;
-    onAddComment(articleId, trimmed);
-    setCommentBody('');
+    if (!trimmed || isMutating) return;
+    setIsMutating(true);
+    setCommentsError(null);
+    try {
+      const result = await workspaceService.postArticleComment(user, articleId, trimmed);
+      setComments((prev) => {
+        const next = [result.comment, ...prev];
+        syncArticleCommentCount(articleId, result.commentCount ?? next.length);
+        return next;
+      });
+      setCommentBody('');
+      onNotify?.('Comment posted', 'success');
+    } catch (err) {
+      setCommentsError(classifyScreenError(err));
+    } finally {
+      setIsMutating(false);
+    }
   };
 
-  const handleStartEditComment = (comment: ArticleCommentItem) => {
+  const handleStartEditComment = (comment: ArticleComment) => {
     if (editingCommentId && editingCommentId !== comment.id && isEditingCommentDirty) {
       setOpenCommentMenuId(null);
       setPendingDiscardAction({ kind: 'start-edit', comment });
@@ -1686,20 +2211,51 @@ export function ArticlesView({
     setOpenCommentMenuId(null);
     setEditingCommentId(comment.id);
     setEditingCommentBody(comment.body);
+    setCommentsError(null);
   };
 
-  const handleSaveEditComment = (e: FormEvent, articleId: string, commentId: string) => {
+  const handleSaveEditComment = async (e: FormEvent, articleId: string, commentId: string) => {
     e.preventDefault();
     const trimmed = editingCommentBody.trim();
-    if (!trimmed) return;
-    onEditComment(articleId, commentId, trimmed);
-    setEditingCommentId(null);
-    setEditingCommentBody('');
+    if (!trimmed || isMutating) return;
+    setIsMutating(true);
+    setCommentsError(null);
+    try {
+      const result = await workspaceService.editArticleComment(user, articleId, commentId, trimmed);
+      setComments((prev) =>
+        prev.map((item) => (item.id === commentId ? result.comment : item)),
+      );
+      if (result.commentCount !== undefined) {
+        syncArticleCommentCount(articleId, result.commentCount);
+      }
+      setEditingCommentId(null);
+      setEditingCommentBody('');
+      onNotify?.('Comment updated', 'success');
+    } catch (err) {
+      setCommentsError(classifyScreenError(err));
+    } finally {
+      setIsMutating(false);
+    }
   };
 
-  const handleConfirmDeleteComment = (articleId: string, commentId: string) => {
-    onDeleteComment(articleId, commentId);
-    setDeletingCommentId(null);
+  const handleConfirmDeleteComment = async (articleId: string, commentId: string) => {
+    if (isMutating) return;
+    setIsMutating(true);
+    setCommentsError(null);
+    try {
+      const result = await workspaceService.removeArticleComment(user, articleId, commentId);
+      setComments((prev) => {
+        const next = prev.filter((item) => item.id !== commentId);
+        syncArticleCommentCount(articleId, result.commentCount ?? next.length);
+        return next;
+      });
+      setDeletingCommentId(null);
+      onNotify?.('Comment deleted', 'success');
+    } catch (err) {
+      setCommentsError(classifyScreenError(err));
+    } finally {
+      setIsMutating(false);
+    }
   };
 
   const renderDeleteArticleModal = () =>
@@ -1707,7 +2263,7 @@ export function ArticlesView({
       <div
         className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[rgba(15,23,42,0.52)] backdrop-blur-[1px]"
         onClick={(event) => {
-          if (event.target === event.currentTarget) {
+          if (event.target === event.currentTarget && !isMutating) {
             setConfirmDeleteArticle(null);
           }
         }}
@@ -1733,867 +2289,788 @@ export function ArticlesView({
           <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2.5">
             <button
               type="button"
+              disabled={isMutating}
               onClick={() => setConfirmDeleteArticle(null)}
-              className="min-h-[2.75rem] px-4 py-2 rounded-[0.75rem] border border-line bg-surface text-ink text-[0.9375rem] font-semibold hover:bg-surface-hover cursor-pointer"
+              className="min-h-[2.75rem] px-4 py-2 rounded-[0.75rem] border border-line bg-surface text-ink text-[0.9375rem] font-semibold hover:bg-surface-hover cursor-pointer disabled:opacity-50"
             >
               Cancel
             </button>
             <button
               type="button"
+              disabled={isMutating}
               onClick={handleConfirmDeleteArticle}
-              className="min-h-[2.75rem] px-4 py-2 rounded-[0.75rem] bg-danger-solid hover:bg-danger-solid-hover text-danger-on text-[0.9375rem] font-semibold cursor-pointer"
+              className="min-h-[2.75rem] px-4 py-2 rounded-[0.75rem] bg-danger-solid hover:bg-danger-solid-hover text-danger-on text-[0.9375rem] font-semibold cursor-pointer disabled:opacity-50"
             >
-              Delete article
+              {isMutating ? 'Deleting...' : 'Delete article'}
             </button>
           </div>
         </div>
       </div>
     ) : null;
 
-  const renderRejectModal = () =>
-    rejectModalArticle ? (
-      <div
-        className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[rgba(15,23,42,0.52)] backdrop-blur-[1px]"
-        onClick={(event) => {
-          if (event.target === event.currentTarget) {
-            setRejectModalArticle(null);
-            setRejectReason('');
-          }
-        }}
-      >
+  // Dedicated Article Detail Page
+  if (selectedArticleId) {
+    if (!activeDetail && (detailLoading || isRestoringAuth)) {
+      return (
         <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby={rejectDialogTitleId}
-          className="w-full max-w-[26rem] rounded-[1rem] bg-surface border border-line shadow-[0_20px_50px_-12px_rgba(15,23,42,0.35)] p-5 flex flex-col gap-4"
+          role="status"
+          aria-live="polite"
+          aria-label="Loading article..."
+          className="w-full max-w-[1280px] mx-auto flex flex-col gap-5 animate-pulse"
         >
-          <div className="flex flex-col gap-1">
-            <h3
-              id={rejectDialogTitleId}
-              className="font-display text-[1.125rem] font-bold text-ink"
-            >
-              Reject article submission
-            </h3>
-            <p className="font-body text-[0.875rem] text-ink-muted break-words">
-              Provide feedback for &ldquo;{rejectModalArticle.title}&rdquo;.
-            </p>
+          <div className="h-10 w-36 rounded-[0.625rem] bg-surface-subtle" />
+          <div className="rounded-[1rem] bg-surface border border-line p-6 sm:p-8 flex flex-col gap-4">
+            <div className="h-5 w-48 rounded bg-surface-subtle" />
+            <div className="h-8 w-2/3 rounded bg-surface-subtle" />
+            <div className="h-4 w-full rounded bg-surface-subtle" />
+            <div className="h-4 w-5/6 rounded bg-surface-subtle" />
           </div>
-          <textarea
-            rows={3}
-            value={rejectReason}
-            onChange={(e) => setRejectReason(e.target.value)}
-            placeholder="Reason for rejection (shown on the author's card)..."
-            className="w-full px-3 py-2 rounded-[0.625rem] border border-line bg-surface text-ink text-[0.9375rem] placeholder:text-ink-subtle focus:border-brand focus:outline-none"
+        </div>
+      );
+    }
+
+    if (!activeDetail && detailError) {
+      return (
+        <div className="w-full max-w-[1280px] mx-auto flex flex-col gap-5">
+          <div>
+            <button
+              type="button"
+              onClick={performBackToArticles}
+              className="min-h-[2.75rem] !min-w-0 px-3.5 rounded-[0.75rem] border border-line bg-surface text-ink shadow-[var(--token-shadow-card)] inline-flex items-center gap-1.5 text-[0.875rem] font-semibold hover:bg-surface-hover cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-[1rem] text-ink-muted">arrow_back</span>
+              <span>Back to Articles</span>
+            </button>
+          </div>
+          <AdminErrorStateView
+            error={detailError}
+            onRetry={() => setDetailRefreshToken((prev) => prev + 1)}
           />
-          <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2.5">
-            <button
-              type="button"
-              onClick={() => {
-                setRejectModalArticle(null);
-                setRejectReason('');
-              }}
-              className="min-h-[2.75rem] px-4 py-2 rounded-[0.75rem] border border-line bg-surface text-ink text-[0.9375rem] font-semibold hover:bg-surface-hover cursor-pointer"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                onReviewArticle(rejectModalArticle.id, 'Rejected', rejectReason);
-                setRejectModalArticle(null);
-                setRejectReason('');
-              }}
-              className="min-h-[2.75rem] px-4 py-2 rounded-[0.75rem] bg-danger-solid hover:bg-danger-solid-hover text-danger-on text-[0.9375rem] font-semibold cursor-pointer"
-            >
-              Reject article
-            </button>
-          </div>
         </div>
-      </div>
-    ) : null;
+      );
+    }
 
-  const renderComposerModal = () => (
-    <ArticleComposerModal
-      open={composerOpen}
-      session={session}
-      editingArticle={editingArticle}
-      onClose={() => {
-        setComposerOpen(false);
-        setEditingArticle(null);
-      }}
-      onSaveCreate={(payload) => {
-        const created = onCreateArticle(payload);
-        if (resolveArticleStatus(created) === 'Pending Approval') {
-          setViewTab('mine');
-          setSelectedTopic('');
-          setSelectedArticleId(null);
-        } else {
-          setViewTab('published');
-          setSelectedArticleId(null);
-        }
-        return created;
-      }}
-      onSaveEdit={onUpdateArticle}
-    />
-  );
+    if (activeDetail) {
+      const isPublished = activeDetail.status === 'Published';
+      const likedByMe = activeDetail.likedByUserIds.includes(userId);
+      const isOwner = isAuthorOf(activeDetail, user);
+      const canModifyArticle =
+        isOwner && (activeDetail.status === 'Pending Approval' || activeDetail.status === 'Rejected');
+      const isCopied = copiedArticleId === activeDetail.id;
+      const validLink =
+        activeDetail.referenceUrl && isValidHttpUrl(activeDetail.referenceUrl)
+          ? activeDetail.referenceUrl
+          : undefined;
+      const validCover =
+        activeDetail.coverImageUrl &&
+        isValidHttpUrl(activeDetail.coverImageUrl) &&
+        !brokenCovers[activeDetail.id]
+          ? activeDetail.coverImageUrl
+          : undefined;
+      const showAttachmentsSection =
+        canModifyArticle || (activeDetail.attachments?.length ?? 0) > 0;
+      const attachmentsBasePath = `/api/auth/articles/${encodeURIComponent(activeDetail.id)}/attachments`;
 
-  // Dedicated Article Detail View (1:1 replica of User Dashboard)
-  if (activeDetail) {
-    const status = resolveArticleStatus(activeDetail);
-    const topic = resolveArticleTopic(activeDetail);
-    const isPublished = status === 'Published';
-    const likedByList = Array.isArray(activeDetail.likedBy) ? activeDetail.likedBy : [];
-    const likedByMe = likedByList.includes(sessionEmailLower);
-    const likesCount = likedByList.length;
-    const isOwner = activeDetail.authorEmail.trim().toLowerCase() === sessionEmailLower;
-    const canModifyArticle =
-      session.role === 'Admin' ||
-      (isOwner && (status === 'Pending Approval' || status === 'Rejected'));
-    const canModeratePending =
-      session.role === 'Admin' && status === 'Pending Approval';
-    const isCopied = copiedArticleId === activeDetail.id;
-    const validLink =
-      activeDetail.referenceUrl && isValidHttpUrl(activeDetail.referenceUrl)
-        ? activeDetail.referenceUrl
-        : undefined;
-    const validCover =
-      activeDetail.coverImageUrl &&
-      isValidHttpUrl(activeDetail.coverImageUrl) &&
-      !brokenCovers[activeDetail.id]
-        ? activeDetail.coverImageUrl
-        : undefined;
-    const readMinutes = estimateReadMinutes(activeDetail.content, activeDetail.summary);
-    const attachments = Array.isArray(activeDetail.attachments) ? activeDetail.attachments : [];
-    const linkedProject = activeDetail.projectId
-      ? projects.find((p) => p.id === activeDetail.projectId)
-      : undefined;
+      const showFloatingTop =
+        isScrolledDown &&
+        !isPostBtnVisible &&
+        !confirmDeleteArticle &&
+        !pendingDiscardAction &&
+        !composerOpen;
 
-    return (
-      <div className="w-full max-w-[1280px] mx-auto flex flex-col gap-3 md:gap-6 min-w-0">
-        {/* Mobile Action Row (< md): single compact row */}
-        <div className="flex md:hidden items-center justify-between gap-2 min-w-0">
-          <button
-            type="button"
-            onClick={handleRequestBackToArticles}
-            className="min-h-[2.75rem] px-3 rounded-[0.75rem] border border-line bg-surface text-ink shadow-[var(--token-shadow-card)] inline-flex items-center gap-1.5 text-[0.875rem] font-semibold hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand shrink-0 cursor-pointer"
-          >
-            <span aria-hidden="true" className="material-symbols-outlined text-[1.125rem] text-ink-muted">
-              arrow_back
-            </span>
-            <span>Articles</span>
-          </button>
-
-          <div className="flex items-center gap-1.5 shrink-0">
-            {canModeratePending && (
-              <>
-                <button
-                  type="button"
-                  aria-label="Approve and publish"
-                  title="Approve & Publish"
-                  onClick={() => onReviewArticle(activeDetail.id, 'Published')}
-                  className="w-11 h-11 inline-flex items-center justify-center rounded-[0.75rem] border border-done-border bg-done-bg text-done-ink shadow-[var(--token-shadow-card)] hover:brightness-95 shrink-0 cursor-pointer"
-                >
-                  <span aria-hidden="true" className="material-symbols-outlined text-[1.1875rem]">
-                    check
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  aria-label="Reject submission"
-                  title="Reject"
-                  onClick={() => {
-                    setRejectReason('');
-                    setRejectModalArticle(activeDetail);
-                  }}
-                  className="w-11 h-11 inline-flex items-center justify-center rounded-[0.75rem] border border-breached-border bg-breached-bg text-breached-ink shadow-[var(--token-shadow-card)] hover:brightness-95 shrink-0 cursor-pointer"
-                >
-                  <span aria-hidden="true" className="material-symbols-outlined text-[1.1875rem]">
-                    close
-                  </span>
-                </button>
-              </>
-            )}
-            {canModifyArticle && (
-              <>
-                <button
-                  type="button"
-                  aria-label="Edit article"
-                  title="Edit article"
-                  onClick={() => handleOpenEditModal(activeDetail)}
-                  className="w-11 h-11 inline-flex items-center justify-center rounded-[0.75rem] border border-line bg-surface text-ink-muted shadow-[var(--token-shadow-card)] hover:bg-surface-hover hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand shrink-0 cursor-pointer"
-                >
-                  <span aria-hidden="true" className="material-symbols-outlined text-[1.1875rem]">
-                    edit
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  aria-label="Delete article"
-                  title="Delete article"
-                  onClick={() => setConfirmDeleteArticle(activeDetail)}
-                  className="w-11 h-11 inline-flex items-center justify-center rounded-[0.75rem] border border-breached-border bg-breached-bg text-breached-ink shadow-[var(--token-shadow-card)] hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-breached-ink/40 shrink-0 cursor-pointer"
-                >
-                  <span aria-hidden="true" className="material-symbols-outlined text-[1.1875rem]">
-                    delete
-                  </span>
-                </button>
-              </>
-            )}
+      return (
+        <div
+          ref={topRef}
+          className="w-full max-w-[1280px] mx-auto flex flex-col gap-3 md:gap-6 min-w-0"
+        >
+          {/* Mobile Action Row (< 768px): single compact row */}
+          <div className="flex md:hidden items-center justify-between gap-2 min-w-0">
             <button
               type="button"
-              aria-label="Add article"
-              title="Add article"
-              onClick={handleOpenCreateModal}
-              className="w-11 h-11 inline-flex items-center justify-center rounded-[0.75rem] border border-line bg-surface text-ink shadow-[var(--token-shadow-card)] hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand shrink-0 cursor-pointer"
+              onClick={handleRequestBackToArticles}
+              className="min-h-[2.75rem] px-3 rounded-[0.75rem] border border-line bg-surface text-ink shadow-[var(--token-shadow-card)] inline-flex items-center gap-1.5 text-[0.875rem] font-semibold hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand shrink-0 cursor-pointer"
             >
-              <span aria-hidden="true" className="material-symbols-outlined text-[1.25rem]">
-                add
-              </span>
-            </button>
-          </div>
-        </div>
-
-        {/* Tablet & Desktop Action Row (md+) */}
-        <div className="hidden md:flex items-center justify-between gap-3 flex-wrap min-w-0">
-          <button
-            type="button"
-            onClick={handleRequestBackToArticles}
-            className="md:!min-h-[2.5rem] !min-w-0 h-10 px-3.5 rounded-[0.75rem] border border-line bg-surface text-ink shadow-[var(--token-shadow-card)] inline-flex items-center gap-1.5 text-[0.875rem] font-semibold hover:bg-surface-hover transition-colors cursor-pointer"
-          >
-            <span className="material-symbols-outlined text-[1rem] text-ink-muted" aria-hidden="true">
-              arrow_back
-            </span>
-            <span>Back to Articles</span>
-          </button>
-
-          <div className="flex items-center gap-2 flex-wrap">
-            {canModeratePending && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => onReviewArticle(activeDetail.id, 'Published')}
-                  className="md:!min-h-[2.5rem] !min-w-0 h-10 px-3.5 rounded-[0.75rem] border border-done-border bg-done-bg text-done-ink inline-flex items-center gap-1.5 text-[0.875rem] font-semibold hover:brightness-95 transition-all cursor-pointer"
-                >
-                  <span className="material-symbols-outlined text-[1rem]" aria-hidden="true">
-                    check_circle
-                  </span>
-                  <span>Approve</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setRejectReason('');
-                    setRejectModalArticle(activeDetail);
-                  }}
-                  className="md:!min-h-[2.5rem] !min-w-0 h-10 px-3.5 rounded-[0.75rem] border border-breached-border bg-breached-bg text-breached-ink inline-flex items-center gap-1.5 text-[0.875rem] font-semibold hover:brightness-95 transition-all cursor-pointer"
-                >
-                  <span className="material-symbols-outlined text-[1rem]" aria-hidden="true">
-                    cancel
-                  </span>
-                  <span>Reject</span>
-                </button>
-              </>
-            )}
-            {canModifyArticle && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => handleOpenEditModal(activeDetail)}
-                  className="md:!min-h-[2.5rem] !min-w-0 h-10 px-3.5 rounded-[0.75rem] border border-line bg-surface text-ink shadow-[var(--token-shadow-card)] inline-flex items-center gap-1.5 text-[0.875rem] font-semibold hover:bg-surface-hover transition-colors cursor-pointer"
-                >
-                  <span className="material-symbols-outlined text-[1rem]" aria-hidden="true">
-                    edit
-                  </span>
-                  <span>Edit</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmDeleteArticle(activeDetail)}
-                  className="md:!min-h-[2.5rem] !min-w-0 h-10 px-3.5 rounded-[0.75rem] border border-breached-border bg-breached-bg text-breached-ink inline-flex items-center gap-1.5 text-[0.875rem] font-semibold hover:brightness-95 transition-all cursor-pointer"
-                >
-                  <span className="material-symbols-outlined text-[1rem]" aria-hidden="true">
-                    delete
-                  </span>
-                  <span>Delete</span>
-                </button>
-              </>
-            )}
-            <button
-              type="button"
-              onClick={handleOpenCreateModal}
-              className="md:!min-h-[2.5rem] !min-w-0 h-10 px-3.5 rounded-[0.75rem] border border-line bg-surface text-ink shadow-[var(--token-shadow-card)] inline-flex items-center gap-1.5 text-[0.875rem] font-semibold hover:bg-surface-hover transition-colors cursor-pointer"
-            >
-              <span className="material-symbols-outlined text-[1rem]" aria-hidden="true">
-                add
-              </span>
-              <span>Add Article</span>
-            </button>
-          </div>
-        </div>
-
-        <article className="rounded-[0.75rem] sm:rounded-[1rem] bg-surface border border-line shadow-[var(--token-shadow-card)] overflow-hidden flex flex-col min-w-0">
-          {validCover && (
-            <div className="w-full max-h-[22rem] overflow-hidden bg-surface-subtle border-b border-line">
-              <img
-                src={validCover}
-                alt={activeDetail.title}
-                onError={() =>
-                  setBrokenCovers((prev) => ({ ...prev, [activeDetail.id]: true }))
-                }
-                className="w-full h-full max-h-[22rem] object-cover"
-              />
-            </div>
-          )}
-
-          <div className="p-3.5 md:p-6 lg:p-8 flex flex-col gap-3.5 md:gap-5 min-w-0">
-            <div className="flex flex-col gap-2 md:gap-2.5 min-w-0">
-              {/* Mobile chips (< md) */}
-              <div className="flex md:hidden items-center gap-1.5 flex-wrap min-w-0">
-                <span
-                  className={`inline-flex items-center px-2 py-0.5 rounded-[0.375rem] text-[0.75rem] font-semibold ${getArticleStatusTextClass(
-                    status,
-                  )}`}
-                >
-                  {status}
-                </span>
-                <span
-                  className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[0.75rem] font-semibold border whitespace-nowrap"
-                  style={getTopicBadgeStyle(topic)}
-                >
-                  {topic}
-                </span>
-              </div>
-
-              {/* Desktop inline meta line (md+) */}
-              <div className="hidden md:flex items-center gap-2 text-[0.8125rem] text-ink-muted flex-wrap min-w-0">
-                <span
-                  className={`inline-flex items-center px-2 py-0.5 rounded-[0.375rem] text-[0.75rem] font-semibold ${getArticleStatusTextClass(
-                    status,
-                  )}`}
-                >
-                  {status}
-                </span>
-                <span
-                  className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[0.75rem] font-semibold border whitespace-nowrap"
-                  style={getTopicBadgeStyle(topic)}
-                >
-                  {topic}
-                </span>
-                <span aria-hidden="true">·</span>
-                <span>
-                  By <span className="font-medium text-ink">{activeDetail.authorName}</span>
-                </span>
-                <span aria-hidden="true">·</span>
-                <span className="tabular-nums">{activeDetail.publishedAt}</span>
-                <span aria-hidden="true">·</span>
-                <span className="tabular-nums">{readMinutes} min read</span>
-              </div>
-
-              <h1 className="font-display text-[1.25rem] md:text-[clamp(1.375rem,2vw+0.7rem,1.875rem)] leading-[1.22] md:leading-[1.2] font-extrabold text-ink break-words">
-                {activeDetail.title}
-              </h1>
-
-              {/* Mobile muted author/date/read-time row (< md) */}
-              <div className="flex md:hidden items-center gap-x-2.5 gap-y-1 flex-wrap text-[0.8125rem] text-ink-muted min-w-0">
-                <span className="inline-flex items-center gap-1.5 min-w-0">
-                  <AuthorAvatar name={activeDetail.authorName} />
-                  <span className="font-medium text-ink truncate">
-                    {activeDetail.authorName}
-                  </span>
-                </span>
-                <span className="tabular-nums">{activeDetail.publishedAt}</span>
-                <span className="tabular-nums">{readMinutes} min read</span>
-              </div>
-
-              {activeDetail.summary && (
-                <p className="font-body text-[0.9375rem] md:text-body-md text-ink-muted leading-[1.55] break-words">
-                  {activeDetail.summary}
-                </p>
-              )}
-            </div>
-
-            {status === 'Pending Approval' && (
-              <div className="rounded-[0.75rem] bg-surface-subtle border border-track-border p-4 text-[0.875rem] text-ink">
-                <strong className="text-track-ink">Pending Approval:</strong> Only visible to the
-                author and administrators right now. It will appear in Published after approval.
-              </div>
-            )}
-
-            {status === 'Rejected' && (
-              <div className="rounded-[0.75rem] bg-breached-bg border border-breached-border p-4 flex flex-col gap-1">
-                <span className="text-[0.875rem] font-bold text-breached-ink">
-                  Rejected by admin
-                </span>
-                <p className="font-body text-[0.875rem] text-ink break-words">
-                  {activeDetail.adminReason || 'No reason provided.'}
-                </p>
-              </div>
-            )}
-
-            {activeDetail.content && (
-              <div className="font-body text-[0.9375rem] md:text-body-md text-ink leading-[1.65] md:leading-[1.75] whitespace-pre-line break-words max-w-3xl">
-                {activeDetail.content}
-              </div>
-            )}
-
-            {validLink && (
-              <div className="rounded-[0.75rem] bg-surface-subtle border border-line p-3 md:p-4 flex items-center justify-between gap-3 flex-wrap min-w-0">
-                <div className="flex flex-col gap-0.5 min-w-0">
-                  <span className="text-[0.8125rem] font-semibold text-ink-muted">
-                    External article link
-                  </span>
-                  <span className="text-[0.875rem] text-ink break-all md:break-normal md:truncate max-w-full">
-                    {validLink}
-                  </span>
-                </div>
-                <a
-                  href={validLink}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="min-h-[2.75rem] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[0.625rem] bg-surface border border-line text-[0.875rem] font-semibold text-brand-ink hover:border-brand shrink-0"
-                >
-                  <span>Open link</span>
-                  <span className="material-symbols-outlined text-[1rem]">open_in_new</span>
-                </a>
-              </div>
-            )}
-
-            {linkedProject && (
-              <div className="rounded-[0.75rem] bg-surface-subtle border border-line p-3 md:p-4 flex items-center justify-between gap-3 flex-wrap min-w-0">
-                <div className="flex flex-col gap-0.5 min-w-0">
-                  <span className="text-[0.8125rem] font-semibold text-ink-muted">
-                    Related Project
-                  </span>
-                  <span className="text-[0.9375rem] font-semibold text-ink truncate max-w-full">
-                    {linkedProject.name}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onOpenProject(linkedProject.id)}
-                  className="min-h-[2.75rem] !min-w-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[0.625rem] bg-surface border border-line text-[0.875rem] font-semibold text-brand-ink hover:border-brand transition-colors shrink-0 cursor-pointer"
-                >
-                  <span>Open project</span>
-                  <span className="material-symbols-outlined text-[1rem]" aria-hidden="true">
-                    arrow_forward
-                  </span>
-                </button>
-              </div>
-            )}
-
-            <p className="text-[0.8125rem] text-ink-muted">
-              Articles are separate from ideas and never become a project.
-            </p>
-
-            <div className="flex items-center justify-between gap-3 pt-3 md:pt-4 border-t border-line flex-wrap">
-              <div className="flex items-center gap-2 flex-wrap">
-                {isPublished && (
-                  <button
-                    type="button"
-                    onClick={() => handleTriggerLike(activeDetail.id)}
-                    aria-pressed={likedByMe}
-                    className={`!min-h-[2.75rem] !h-11 md:!h-10 md:!min-h-[2.5rem] !min-w-0 px-3.5 rounded-[0.625rem] border inline-flex items-center gap-1.5 text-[0.875rem] font-semibold transition-colors cursor-pointer ${
-                      likedByMe
-                        ? 'bg-brand hover:bg-brand-hover text-brand-on border-transparent'
-                        : 'bg-surface hover:bg-surface-hover text-ink border-line'
-                    }`}
-                  >
-                    <span
-                      onAnimationEnd={() =>
-                        setJumpingLikes((prev) => ({
-                          ...prev,
-                          [activeDetail.id]: false,
-                        }))
-                      }
-                      className={`material-symbols-outlined text-[1rem] ${
-                        jumpingLikes[activeDetail.id] ? 'animate-like-jump' : ''
-                      }`}
-                      style={likedByMe ? { fontVariationSettings: "'FILL' 1" } : undefined}
-                    >
-                      thumb_up
-                    </span>
-                    <span className="tabular-nums">
-                      {likedByMe ? 'Liked' : 'Like'} ({likesCount})
-                    </span>
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => handleShareArticle(activeDetail)}
-                  className="!min-h-[2.75rem] !h-11 md:!h-10 md:!min-h-[2.5rem] !min-w-0 px-3.5 rounded-[0.625rem] border border-line bg-surface hover:bg-surface-hover text-ink inline-flex items-center gap-1.5 text-[0.875rem] font-semibold transition-colors cursor-pointer"
-                >
-                  <span className="material-symbols-outlined text-[1rem]">
-                    {isCopied ? 'check' : 'share'}
-                  </span>
-                  <span>{isCopied ? 'Copied to share' : 'Share'}</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </article>
-
-        {/* Attachments Section */}
-        {attachments.length > 0 && (
-          <section className="rounded-[0.875rem] md:rounded-[1rem] bg-surface border border-line shadow-[var(--token-shadow-card)] p-3.5 md:p-5 flex flex-col gap-3 min-w-0">
-            <div className="flex items-center gap-2.5">
               <span
                 aria-hidden="true"
-                className="w-8 h-8 rounded-[0.5rem] inline-flex items-center justify-center shrink-0"
-                style={{
-                  backgroundColor: 'color-mix(in srgb, var(--tone-teal) 15%, transparent)',
-                  color: 'var(--tone-teal)',
-                }}
+                className="material-symbols-outlined text-[1.125rem] text-ink-muted"
               >
-                <span className="material-symbols-outlined text-[1.125rem]">attach_file</span>
+                arrow_back
               </span>
-              <h2 className="font-headline text-[1rem] font-bold text-ink">
-                Attachments ({attachments.length})
-              </h2>
-            </div>
+              <span>Articles</span>
+            </button>
 
-            <ul className="flex flex-col gap-2">
-              {attachments.map((att) => {
-                const meta = getFileIcon(att.name, att.type);
-                return (
-                  <li
-                    key={att.id}
-                    className="rounded-[0.75rem] border border-line bg-surface-subtle px-3 py-2.5 flex items-center gap-3 min-w-0"
+            <div className="flex items-center gap-1.5 shrink-0">
+              {canModifyArticle && (
+                <>
+                  <button
+                    type="button"
+                    disabled={isMutating}
+                    aria-label="Edit article"
+                    title="Edit article"
+                    onClick={() => handleOpenEditModal(activeDetail)}
+                    className="w-11 h-11 inline-flex items-center justify-center rounded-[0.75rem] border border-line bg-surface text-ink-muted shadow-[var(--token-shadow-card)] hover:bg-surface-hover hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-50 disabled:pointer-events-none shrink-0 cursor-pointer"
                   >
-                    <span
-                      aria-hidden="true"
-                      className="w-8 h-8 rounded-[0.5rem] inline-flex items-center justify-center shrink-0"
-                      style={{
-                        backgroundColor: `color-mix(in srgb, ${meta.color} 15%, transparent)`,
-                        color: meta.color,
-                      }}
-                    >
-                      <span className="material-symbols-outlined text-[1.125rem]">
-                        {meta.icon}
-                      </span>
+                    <span aria-hidden="true" className="material-symbols-outlined text-[1.1875rem]">
+                      edit
                     </span>
-                    <div className="flex flex-col min-w-0 flex-1">
-                      <span className="text-[0.875rem] font-medium text-ink truncate">
-                        {att.name}
-                      </span>
-                      <span className="text-[0.75rem] text-ink-muted tabular-nums">
-                        {formatBytes(att.sizeBytes)} · Uploaded {att.uploadedAt}
-                      </span>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
-        )}
-
-        {/* Comments Section (Published articles only) */}
-        {isPublished && (
-          <section
-            ref={commentsSectionRef}
-            id="article-comments"
-            className="rounded-[0.875rem] md:rounded-[1rem] bg-surface border border-line shadow-[var(--token-shadow-card)] p-3.5 md:p-5 flex flex-col gap-3 md:gap-4 min-w-0 scroll-mt-24"
-          >
-            <div className="flex items-center justify-between gap-3 flex-wrap">
-              <div className="flex items-center gap-3 min-w-0">
-                <span
-                  aria-hidden="true"
-                  className="w-9 h-9 rounded-[0.625rem] inline-flex items-center justify-center shrink-0"
-                  style={{
-                    backgroundColor: 'color-mix(in srgb, var(--tone-blue) 16%, transparent)',
-                    border: '1px solid color-mix(in srgb, var(--tone-blue) 32%, transparent)',
-                    color: 'var(--tone-blue)',
-                  }}
-                >
-                  <span className="material-symbols-outlined text-[1.1875rem]">forum</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isMutating}
+                    aria-label="Delete article"
+                    title="Delete article"
+                    onClick={() => setConfirmDeleteArticle(activeDetail)}
+                    className="w-11 h-11 inline-flex items-center justify-center rounded-[0.75rem] border border-breached-border bg-breached-bg text-breached-ink shadow-[var(--token-shadow-card)] hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-breached-ink/40 disabled:opacity-50 disabled:pointer-events-none shrink-0 cursor-pointer"
+                  >
+                    <span aria-hidden="true" className="material-symbols-outlined text-[1.1875rem]">
+                      delete
+                    </span>
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                aria-label="Add article"
+                title="Add article"
+                onClick={handleOpenCreateModal}
+                className="w-11 h-11 inline-flex items-center justify-center rounded-[0.75rem] border border-line bg-surface text-ink shadow-[var(--token-shadow-card)] hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand shrink-0 cursor-pointer"
+              >
+                <span aria-hidden="true" className="material-symbols-outlined text-[1.25rem]">
+                  add
                 </span>
-                <div className="flex items-center gap-2 min-w-0 flex-wrap">
-                  <h2 className="font-headline text-[1rem] font-bold text-ink">Comments</h2>
+              </button>
+            </div>
+          </div>
+
+          {/* Desktop Action Row (768px+) */}
+          <div className="hidden md:flex items-center justify-between gap-3 flex-wrap min-w-0">
+            <button
+              type="button"
+              onClick={handleRequestBackToArticles}
+              className="md:!min-h-[2.5rem] !min-w-0 h-10 px-3.5 rounded-[0.75rem] border border-line bg-surface text-ink shadow-[var(--token-shadow-card)] inline-flex items-center gap-1.5 text-[0.875rem] font-semibold hover:bg-surface-hover transition-colors cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-[1rem] text-ink-muted" aria-hidden="true">
+                arrow_back
+              </span>
+              <span>Back to Articles</span>
+            </button>
+
+            <div className="flex items-center gap-2 flex-wrap">
+              {canModifyArticle && (
+                <>
+                  <button
+                    type="button"
+                    disabled={isMutating}
+                    onClick={() => handleOpenEditModal(activeDetail)}
+                    className="md:!min-h-[2.5rem] !min-w-0 h-10 px-3.5 rounded-[0.75rem] border border-line bg-surface text-ink shadow-[var(--token-shadow-card)] inline-flex items-center gap-1.5 text-[0.875rem] font-semibold hover:bg-surface-hover transition-colors disabled:opacity-50 cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-[1rem]" aria-hidden="true">
+                      edit
+                    </span>
+                    <span>Edit</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isMutating}
+                    onClick={() => setConfirmDeleteArticle(activeDetail)}
+                    className="md:!min-h-[2.5rem] !min-w-0 h-10 px-3.5 rounded-[0.75rem] border border-breached-border bg-breached-bg text-breached-ink inline-flex items-center gap-1.5 text-[0.875rem] font-semibold hover:brightness-95 transition-all disabled:opacity-50 cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-[1rem]" aria-hidden="true">
+                      delete
+                    </span>
+                    <span>Delete</span>
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={handleOpenCreateModal}
+                className="md:!min-h-[2.5rem] !min-w-0 h-10 px-3.5 rounded-[0.75rem] border border-line bg-surface text-ink shadow-[var(--token-shadow-card)] inline-flex items-center gap-1.5 text-[0.875rem] font-semibold hover:bg-surface-hover transition-colors cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-[1rem]" aria-hidden="true">
+                  add
+                </span>
+                <span>Add Article</span>
+              </button>
+            </div>
+          </div>
+
+          {detailError && (
+            <AdminErrorStateView
+              error={detailError}
+              onRetry={() => setDetailRefreshToken((prev) => prev + 1)}
+            />
+          )}
+
+          {actionError && (
+            <AdminErrorStateView error={actionError} onRetry={() => setActionError(null)} />
+          )}
+
+          <article className="rounded-[0.75rem] sm:rounded-[1rem] bg-surface border border-line shadow-[var(--token-shadow-card)] overflow-hidden flex flex-col min-w-0">
+            {validCover && (
+              <div className="w-full max-h-[22rem] overflow-hidden bg-surface-subtle border-b border-line">
+                <img
+                  src={validCover}
+                  alt={activeDetail.title}
+                  onError={() =>
+                    setBrokenCovers((prev) => ({ ...prev, [activeDetail.id]: true }))
+                  }
+                  className="w-full h-full max-h-[22rem] object-cover"
+                />
+              </div>
+            )}
+
+            <div className="p-3.5 md:p-6 lg:p-8 flex flex-col gap-3.5 md:gap-5 min-w-0">
+              <div className="flex flex-col gap-2 md:gap-2.5 min-w-0">
+                {/* Mobile chips (< 768px) */}
+                <div className="flex md:hidden items-center gap-1.5 flex-wrap min-w-0">
                   <span
-                    className="inline-flex items-center px-2 py-0.5 rounded-full text-[0.75rem] font-semibold tabular-nums border"
+                    className={`inline-flex items-center px-2 py-0.5 rounded-[0.375rem] text-[0.75rem] font-semibold ${getAdminArticleStatusBadgeClass(
+                      activeDetail.status,
+                    )}`}
+                  >
+                    {activeDetail.status}
+                  </span>
+                  <span
+                    className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[0.75rem] font-semibold border whitespace-nowrap"
+                    style={getTopicBadgeStyle(activeDetail.topic)}
+                  >
+                    {activeDetail.topic}
+                  </span>
+                </div>
+
+                {/* Desktop inline meta line (768px+) */}
+                <div className="hidden md:flex items-center gap-2 text-[0.8125rem] text-ink-muted flex-wrap min-w-0">
+                  <span
+                    className={`inline-flex items-center px-2 py-0.5 rounded-[0.375rem] text-[0.75rem] font-semibold ${getAdminArticleStatusBadgeClass(
+                      activeDetail.status,
+                    )}`}
+                  >
+                    {activeDetail.status}
+                  </span>
+                  <span
+                    className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[0.75rem] font-semibold border whitespace-nowrap"
+                    style={getTopicBadgeStyle(activeDetail.topic)}
+                  >
+                    {activeDetail.topic}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    By{' '}
+                    <span className="font-medium text-ink">
+                      {formatAuthorShort(
+                        activeDetail.authorEmail,
+                        activeDetail.authorName,
+                        user,
+                      )}
+                    </span>
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span className="tabular-nums">{activeDetail.createdAt}</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="tabular-nums">{activeDetail.readMinutes} min read</span>
+                </div>
+
+                <h1 className="font-display text-[1.25rem] md:text-[clamp(1.375rem,2vw+0.7rem,1.875rem)] leading-[1.22] md:leading-[1.2] font-extrabold text-ink break-words">
+                  {activeDetail.title}
+                </h1>
+
+                {/* Mobile muted author/date/read-time row (< 768px) */}
+                <div className="flex md:hidden items-center gap-x-2.5 gap-y-1 flex-wrap text-[0.8125rem] text-ink-muted min-w-0">
+                  <span className="inline-flex items-center gap-1.5 min-w-0">
+                    <CommentAvatar
+                      name={formatAuthorShort(
+                        activeDetail.authorEmail,
+                        activeDetail.authorName,
+                        user,
+                      )}
+                    />
+                    <span className="font-medium text-ink truncate">
+                      {formatAuthorShort(
+                        activeDetail.authorEmail,
+                        activeDetail.authorName,
+                        user,
+                      )}
+                    </span>
+                  </span>
+                  <span className="tabular-nums">{activeDetail.createdAt}</span>
+                  <span className="tabular-nums">{activeDetail.readMinutes} min read</span>
+                </div>
+
+                {activeDetail.summary && (
+                  <p className="font-body text-[0.9375rem] md:text-body-md text-ink-muted leading-[1.55] break-words">
+                    {activeDetail.summary}
+                  </p>
+                )}
+              </div>
+
+              {activeDetail.status === 'Pending Approval' && (
+                <div className="rounded-[0.75rem] bg-surface-subtle border border-track-border p-4 text-[0.875rem] text-ink">
+                  <strong className="text-track-ink">Pending Approval:</strong> Only you can see this
+                  article right now. It will appear to everyone after an admin approves it.
+                </div>
+              )}
+
+              {activeDetail.status === 'Rejected' && (
+                <div className="rounded-[0.75rem] bg-breached-bg border border-breached-border p-4 flex flex-col gap-1">
+                  <span className="text-[0.875rem] font-bold text-breached-ink">
+                    Rejected by admin
+                  </span>
+                  <p className="font-body text-[0.875rem] text-ink break-words">
+                    {activeDetail.adminReason || 'No reason provided.'}
+                  </p>
+                </div>
+              )}
+
+              {detailLoading && !activeDetail.content ? (
+                <div className="flex flex-col gap-2.5 animate-pulse max-w-3xl">
+                  <div className="h-4 w-full rounded bg-surface-subtle" />
+                  <div className="h-4 w-11/12 rounded bg-surface-subtle" />
+                  <div className="h-4 w-4/5 rounded bg-surface-subtle" />
+                </div>
+              ) : (
+                activeDetail.content && (
+                  <div className="font-body text-[0.9375rem] md:text-body-md text-ink leading-[1.65] md:leading-[1.75] whitespace-pre-line break-words max-w-3xl">
+                    {activeDetail.content}
+                  </div>
+                )
+              )}
+
+              {validLink && (
+                <div className="rounded-[0.75rem] bg-surface-subtle border border-line p-3 md:p-4 flex items-center justify-between gap-3 flex-wrap min-w-0">
+                  <div className="flex flex-col gap-0.5 min-w-0">
+                    <span className="text-[0.8125rem] font-semibold text-ink-muted">
+                      External article link
+                    </span>
+                    <span className="text-[0.875rem] text-ink break-all md:break-normal md:truncate max-w-full">
+                      {validLink}
+                    </span>
+                  </div>
+                  <a
+                    href={validLink}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-[2.75rem] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[0.625rem] bg-surface border border-line text-[0.875rem] font-semibold text-brand-ink hover:border-brand shrink-0"
+                  >
+                    <span>Open link</span>
+                    <span className="material-symbols-outlined text-[1rem]">open_in_new</span>
+                  </a>
+                </div>
+              )}
+
+              <p className="text-[0.8125rem] text-ink-muted">
+                Articles are separate from ideas and never become a project.
+              </p>
+
+              <div className="flex items-center justify-between gap-3 pt-3 md:pt-4 border-t border-line flex-wrap">
+                <div className="flex items-center gap-2 flex-wrap">
+                  {isPublished && (
+                    <button
+                      type="button"
+                      onClick={() => handleToggleLike(activeDetail.id)}
+                      aria-pressed={likedByMe}
+                      className={`!min-h-[2.75rem] !h-11 md:!h-10 md:!min-h-[2.5rem] !min-w-0 px-3.5 rounded-[0.625rem] border inline-flex items-center gap-1.5 text-[0.875rem] font-semibold transition-colors cursor-pointer ${
+                        likedByMe
+                          ? 'bg-brand hover:bg-brand-hover text-brand-on border-transparent'
+                          : 'bg-surface hover:bg-surface-hover text-ink border-line'
+                      }`}
+                    >
+                      <span
+                        onAnimationEnd={() =>
+                          setJumpingLikes((prev) => ({
+                            ...prev,
+                            [activeDetail.id]: false,
+                          }))
+                        }
+                        className={`material-symbols-outlined text-[1rem] ${
+                          jumpingLikes[activeDetail.id] ? 'animate-like-jump' : ''
+                        }`}
+                        style={likedByMe ? { fontVariationSettings: "'FILL' 1" } : undefined}
+                      >
+                        thumb_up
+                      </span>
+                      <span className="tabular-nums">
+                        {likedByMe ? 'Liked' : 'Like'} ({activeDetail.likesCount})
+                      </span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => handleShareArticle(activeDetail)}
+                    className="!min-h-[2.75rem] !h-11 md:!h-10 md:!min-h-[2.5rem] !min-w-0 px-3.5 rounded-[0.625rem] border border-line bg-surface hover:bg-surface-hover text-ink inline-flex items-center gap-1.5 text-[0.875rem] font-semibold transition-colors cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-[1rem]">
+                      {isCopied ? 'check' : 'share'}
+                    </span>
+                    <span>{isCopied ? 'Copied to share' : 'Share'}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          {/* Attachments */}
+          {showAttachmentsSection && (
+            <AdminAttachmentsPanel
+              articleId={activeDetail.id}
+              basePath={attachmentsBasePath}
+              canEdit={canModifyArticle}
+              canDelete={isOwner}
+              allowRenameReplace={false}
+              compactMobile
+              onNotify={onNotify}
+            />
+          )}
+
+          {/* Comments Section (Published articles only) */}
+          {isPublished && (
+            <section
+              ref={commentsSectionRef}
+              id="article-comments"
+              className="rounded-[0.875rem] md:rounded-[1rem] bg-surface border border-line shadow-[var(--token-shadow-card)] p-3.5 md:p-5 flex flex-col gap-3 md:gap-4 min-w-0 scroll-mt-24"
+            >
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <div className="flex items-center gap-3 min-w-0">
+                  <span
+                    aria-hidden="true"
+                    className="w-9 h-9 rounded-[0.625rem] inline-flex items-center justify-center shrink-0"
                     style={{
-                      backgroundColor: 'color-mix(in srgb, var(--tone-blue) 12%, transparent)',
-                      borderColor: 'color-mix(in srgb, var(--tone-blue) 28%, transparent)',
+                      backgroundColor: 'color-mix(in srgb, var(--tone-blue) 16%, transparent)',
+                      border: '1px solid color-mix(in srgb, var(--tone-blue) 32%, transparent)',
                       color: 'var(--tone-blue)',
                     }}
                   >
-                    {activeComments.length}
+                    <span className="material-symbols-outlined text-[1.1875rem]">forum</span>
                   </span>
+                  <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                    <h2 className="font-headline text-[1rem] font-bold text-ink">
+                      Comments
+                    </h2>
+                    <span
+                      className="inline-flex items-center px-2 py-0.5 rounded-full text-[0.75rem] font-semibold tabular-nums border"
+                      style={{
+                        backgroundColor: 'color-mix(in srgb, var(--tone-blue) 12%, transparent)',
+                        borderColor: 'color-mix(in srgb, var(--tone-blue) 28%, transparent)',
+                        color: 'var(--tone-blue)',
+                      }}
+                    >
+                      {commentsLoading ? activeDetail.commentCount ?? 0 : comments.length}
+                    </span>
+                  </div>
                 </div>
               </div>
-            </div>
 
-            {activeComments.length === 0 ? (
-              <div className="rounded-[0.75rem] bg-surface-subtle border border-line px-4 py-7 flex flex-col items-center justify-center gap-1.5 text-center">
-                <span
-                  aria-hidden="true"
-                  className="w-10 h-10 rounded-[0.75rem] inline-flex items-center justify-center mb-0.5"
-                  style={{
-                    backgroundColor: 'color-mix(in srgb, var(--tone-blue) 14%, transparent)',
-                    color: 'var(--tone-blue)',
-                  }}
+              {commentsError && (
+                <div
+                  role="alert"
+                  className="rounded-[0.625rem] bg-breached-bg border border-breached-border px-3.5 py-2.5 text-[0.875rem] text-breached-ink flex items-center justify-between gap-3 flex-wrap"
                 >
-                  <span className="material-symbols-outlined text-[1.25rem]">
-                    chat_bubble_outline
+                  <span>{commentsError.message}</span>
+                  <button
+                    type="button"
+                    onClick={() => setDetailRefreshToken((prev) => prev + 1)}
+                    className="!min-h-0 !min-w-0 font-semibold underline underline-offset-2 cursor-pointer"
+                  >
+                    Retry
+                  </button>
+                </div>
+              )}
+
+              {commentsLoading ? (
+                <div className="flex flex-col gap-3 animate-pulse">
+                  <div className="h-20 rounded-[0.875rem] bg-surface-subtle border border-line" />
+                  <div className="h-20 rounded-[0.875rem] bg-surface-subtle border border-line" />
+                </div>
+              ) : comments.length === 0 ? (
+                <div className="rounded-[0.75rem] bg-surface-subtle border border-line px-4 py-7 flex flex-col items-center justify-center gap-1.5 text-center">
+                  <span
+                    aria-hidden="true"
+                    className="w-10 h-10 rounded-[0.75rem] inline-flex items-center justify-center mb-0.5"
+                    style={{
+                      backgroundColor: 'color-mix(in srgb, var(--tone-blue) 14%, transparent)',
+                      color: 'var(--tone-blue)',
+                    }}
+                  >
+                    <span className="material-symbols-outlined text-[1.25rem]">
+                      chat_bubble_outline
+                    </span>
                   </span>
-                </span>
-                <p className="text-[0.875rem] font-semibold text-ink">No comments yet</p>
-                <p className="text-[0.8125rem] text-ink-muted">
-                  Share thoughts, questions, or takeaways to start the conversation.
-                </p>
-              </div>
-            ) : (
-              <ul className="flex flex-col gap-3">
-                {activeComments.map((entry) => {
-                  const isCommentAuthor =
-                    entry.authorEmail.trim().toLowerCase() === sessionEmailLower;
-                  const canModifyComment = isCommentAuthor || session.role === 'Admin';
-                  const isEditingThis = editingCommentId === entry.id;
-                  const isConfirmingDelete = deletingCommentId === entry.id;
+                  <p className="text-[0.875rem] font-semibold text-ink">
+                    No comments yet
+                  </p>
+                  <p className="text-[0.8125rem] text-ink-muted">
+                    Share thoughts, questions, or takeaways to start the conversation.
+                  </p>
+                </div>
+              ) : (
+                <ul className="flex flex-col gap-3">
+                  {comments.map((entry) => {
+                    const authorLabel = formatAuthorShort(
+                      entry.authorEmail,
+                      entry.authorName,
+                      user,
+                    );
+                    const isCommentAuthor =
+                      String(entry.authorId) === userId ||
+                      (Boolean(entry.authorEmail) &&
+                        entry.authorEmail.trim().toLowerCase() === userEmailLower);
+                    const isEditingThis = editingCommentId === entry.id;
+                    const isConfirmingDelete = deletingCommentId === entry.id;
 
-                  return (
-                    <li
-                      key={entry.id}
-                      style={
-                        isCommentAuthor
-                          ? {
-                              backgroundColor:
-                                'color-mix(in srgb, var(--tone-teal) 9%, var(--token-surface))',
-                              borderColor:
-                                'color-mix(in srgb, var(--tone-teal) 28%, var(--token-line))',
-                            }
-                          : undefined
-                      }
-                      className={`rounded-[0.75rem] md:rounded-[0.875rem] border p-3 md:p-4 flex flex-col gap-2 md:gap-2.5 min-w-0 ${
-                        isCommentAuthor ? '' : 'bg-surface-subtle border-line'
-                      }`}
-                    >
-                      <div className="flex items-center md:items-start justify-between gap-2 flex-nowrap md:flex-wrap min-w-0">
-                        <div className="flex items-center gap-2 md:gap-2.5 min-w-0 flex-1">
-                          <AuthorAvatar name={entry.authorName} />
-                          <div className="flex items-center gap-x-1.5 gap-y-0.5 flex-nowrap md:flex-wrap overflow-hidden text-[0.8125rem] min-w-0">
-                            <span className="font-semibold text-ink truncate md:overflow-visible md:whitespace-normal">
-                              {entry.authorName}
-                            </span>
-                            {isCommentAuthor && (
-                              <span
-                                className="px-1.5 py-0.5 rounded-full text-[0.6875rem] font-semibold leading-none shrink-0"
-                                style={{
-                                  backgroundColor:
-                                    'color-mix(in srgb, var(--tone-teal) 16%, transparent)',
-                                  color: 'var(--tone-teal)',
-                                }}
-                              >
-                                You
+                    return (
+                      <li
+                        key={entry.id}
+                        style={
+                          isCommentAuthor
+                            ? {
+                                backgroundColor:
+                                  'color-mix(in srgb, var(--tone-teal) 9%, var(--token-surface))',
+                                borderColor:
+                                  'color-mix(in srgb, var(--tone-teal) 28%, var(--token-line))',
+                              }
+                            : undefined
+                        }
+                        className={`rounded-[0.75rem] md:rounded-[0.875rem] border p-3 md:p-4 flex flex-col gap-2 md:gap-2.5 min-w-0 ${
+                          isCommentAuthor
+                            ? ''
+                            : 'bg-surface-subtle border-line'
+                        }`}
+                      >
+                        <div className="flex items-center md:items-start justify-between gap-2 flex-nowrap md:flex-wrap min-w-0">
+                          <div className="flex items-center gap-2 md:gap-2.5 min-w-0 flex-1">
+                            <CommentAvatar name={authorLabel} />
+                            <div className="flex items-center gap-x-1.5 gap-y-0.5 flex-nowrap md:flex-wrap overflow-hidden text-[0.8125rem] min-w-0">
+                              <span className="font-semibold text-ink truncate md:overflow-visible md:whitespace-normal">
+                                {authorLabel}
                               </span>
-                            )}
-                            <span aria-hidden="true" className="hidden md:inline text-ink-muted">
-                              ·
-                            </span>
-                            <span className="text-[0.75rem] md:text-[0.8125rem] text-ink-muted tabular-nums shrink-0">
-                              {entry.createdAt}
-                            </span>
-                            {entry.updatedAt && (
-                              <>
-                                <span aria-hidden="true" className="hidden md:inline text-ink-muted">
-                                  ·
-                                </span>
-                                <span className="text-[0.75rem] md:text-[0.8125rem] text-ink-muted italic shrink-0">
-                                  edited
-                                </span>
-                              </>
-                            )}
-                          </div>
-                        </div>
-
-                        {canModifyComment && !isEditingThis && !isConfirmingDelete && (
-                          <>
-                            {/* Mobile menu (< md) */}
-                            <div
-                              ref={openCommentMenuId === entry.id ? commentMenuRef : null}
-                              className="relative md:hidden shrink-0"
-                            >
-                              <button
-                                type="button"
-                                aria-label="Comment actions"
-                                aria-haspopup="menu"
-                                aria-expanded={openCommentMenuId === entry.id}
-                                onClick={() =>
-                                  setOpenCommentMenuId((prev) =>
-                                    prev === entry.id ? null : entry.id,
-                                  )
-                                }
-                                className="w-11 h-11 -mr-1.5 inline-flex items-center justify-center rounded-[0.5rem] text-ink-muted hover:text-ink hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand cursor-pointer"
-                              >
+                              {isCommentAuthor && (
                                 <span
-                                  aria-hidden="true"
-                                  className="material-symbols-outlined text-[1.25rem]"
+                                  className="px-1.5 py-0.5 rounded-full text-[0.6875rem] font-semibold leading-none shrink-0"
+                                  style={{
+                                    backgroundColor:
+                                      'color-mix(in srgb, var(--tone-teal) 16%, transparent)',
+                                    color: 'var(--tone-teal)',
+                                  }}
                                 >
-                                  more_vert
+                                  You
                                 </span>
-                              </button>
-
-                              {openCommentMenuId === entry.id && (
-                                <div
-                                  role="menu"
-                                  className="absolute right-0 top-full mt-1 z-30 min-w-[9.5rem] rounded-[0.75rem] bg-surface border border-line shadow-[0_12px_28px_-8px_rgba(15,23,42,0.3)] p-1 flex flex-col gap-0.5"
-                                >
-                                  <button
-                                    type="button"
-                                    role="menuitem"
-                                    onClick={() => handleStartEditComment(entry)}
-                                    className="min-h-[2.75rem] w-full px-3 rounded-[0.5rem] inline-flex items-center gap-2 text-left text-[0.875rem] font-medium text-ink hover:bg-surface-hover cursor-pointer"
-                                  >
-                                    <span
-                                      aria-hidden="true"
-                                      className="material-symbols-outlined text-[1.0625rem] text-ink-muted"
-                                    >
-                                      edit
-                                    </span>
-                                    <span>Edit</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    role="menuitem"
-                                    onClick={() => {
-                                      setOpenCommentMenuId(null);
-                                      setEditingCommentId(null);
-                                      setDeletingCommentId(entry.id);
-                                    }}
-                                    className="min-h-[2.75rem] w-full px-3 rounded-[0.5rem] inline-flex items-center gap-2 text-left text-[0.875rem] font-medium text-breached-ink hover:bg-breached-bg cursor-pointer"
-                                  >
-                                    <span
-                                      aria-hidden="true"
-                                      className="material-symbols-outlined text-[1.0625rem]"
-                                    >
-                                      delete
-                                    </span>
-                                    <span>Delete</span>
-                                  </button>
-                                </div>
+                              )}
+                              <span aria-hidden="true" className="hidden md:inline text-ink-muted">
+                                ·
+                              </span>
+                              <span className="text-[0.75rem] md:text-[0.8125rem] text-ink-muted tabular-nums shrink-0">
+                                {entry.createdAt}
+                              </span>
+                              {entry.updatedAt && (
+                                <>
+                                  <span aria-hidden="true" className="hidden md:inline text-ink-muted">
+                                    ·
+                                  </span>
+                                  <span className="text-[0.75rem] md:text-[0.8125rem] text-ink-muted italic shrink-0">
+                                    edited
+                                  </span>
+                                </>
                               )}
                             </div>
+                          </div>
 
-                            {/* Desktop inline actions (md+) */}
-                            <div className="hidden md:flex items-center gap-1.5 shrink-0">
+                          {isCommentAuthor && !isEditingThis && !isConfirmingDelete && (
+                            <>
+                              {/* Mobile "more" menu (< 768px) */}
+                              <div
+                                ref={openCommentMenuId === entry.id ? commentMenuRef : null}
+                                className="relative md:hidden shrink-0"
+                              >
+                                <button
+                                  type="button"
+                                  disabled={isMutating}
+                                  aria-label="Comment actions"
+                                  aria-haspopup="menu"
+                                  aria-expanded={openCommentMenuId === entry.id}
+                                  onClick={() =>
+                                    setOpenCommentMenuId((prev) =>
+                                      prev === entry.id ? null : entry.id,
+                                    )
+                                  }
+                                  className="w-11 h-11 -mr-1.5 inline-flex items-center justify-center rounded-[0.5rem] text-ink-muted hover:text-ink hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-50 cursor-pointer"
+                                >
+                                  <span
+                                    aria-hidden="true"
+                                    className="material-symbols-outlined text-[1.25rem]"
+                                  >
+                                    more_vert
+                                  </span>
+                                </button>
+
+                                {openCommentMenuId === entry.id && (
+                                  <div
+                                    role="menu"
+                                    className="absolute right-0 top-full mt-1 z-30 min-w-[9.5rem] rounded-[0.75rem] bg-surface border border-line shadow-[0_12px_28px_-8px_rgba(15,23,42,0.3)] p-1 flex flex-col gap-0.5"
+                                  >
+                                    <button
+                                      type="button"
+                                      role="menuitem"
+                                      disabled={isMutating}
+                                      onClick={() => handleStartEditComment(entry)}
+                                      className="min-h-[2.75rem] w-full px-3 rounded-[0.5rem] inline-flex items-center gap-2 text-left text-[0.875rem] font-medium text-ink hover:bg-surface-hover disabled:opacity-50 cursor-pointer"
+                                    >
+                                      <span
+                                        aria-hidden="true"
+                                        className="material-symbols-outlined text-[1.0625rem] text-ink-muted"
+                                      >
+                                        edit
+                                      </span>
+                                      <span>Edit</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      role="menuitem"
+                                      disabled={isMutating}
+                                      onClick={() => {
+                                        setOpenCommentMenuId(null);
+                                        setEditingCommentId(null);
+                                        setDeletingCommentId(entry.id);
+                                      }}
+                                      className="min-h-[2.75rem] w-full px-3 rounded-[0.5rem] inline-flex items-center gap-2 text-left text-[0.875rem] font-medium text-breached-ink hover:bg-breached-bg disabled:opacity-50 cursor-pointer"
+                                    >
+                                      <span
+                                        aria-hidden="true"
+                                        className="material-symbols-outlined text-[1.0625rem]"
+                                      >
+                                        delete
+                                      </span>
+                                      <span>Delete</span>
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+
+                              {/* Desktop inline actions (768px+) */}
+                              <div className="hidden md:flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => handleStartEditComment(entry)}
+                                  disabled={isMutating}
+                                  title="Edit comment"
+                                  aria-label="Edit comment"
+                                  className="!w-7 !h-7 !min-h-0 !min-w-0 inline-flex items-center justify-center rounded-[0.4375rem] border border-line bg-surface text-ink-muted hover:text-[var(--tone-teal)] hover:border-[var(--tone-teal)] hover:bg-[color-mix(in_srgb,var(--tone-teal)_12%,transparent)] transition-colors disabled:opacity-50 cursor-pointer"
+                                >
+                                  <span
+                                    aria-hidden="true"
+                                    className="material-symbols-outlined text-[0.95rem]"
+                                  >
+                                    edit
+                                  </span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingCommentId(null);
+                                    setDeletingCommentId(entry.id);
+                                  }}
+                                  disabled={isMutating}
+                                  title="Delete comment"
+                                  aria-label="Delete comment"
+                                  className="!w-7 !h-7 !min-h-0 !min-w-0 inline-flex items-center justify-center rounded-[0.4375rem] border border-breached-border bg-breached-bg text-breached-ink hover:brightness-95 transition-[filter] disabled:opacity-50 cursor-pointer"
+                                >
+                                  <span
+                                    aria-hidden="true"
+                                    className="material-symbols-outlined text-[0.95rem]"
+                                  >
+                                    delete
+                                  </span>
+                                </button>
+                              </div>
+                            </>
+                          )}
+                        </div>
+
+                        {isConfirmingDelete && (
+                          <div className="rounded-[0.625rem] bg-breached-bg border border-breached-border px-3 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                            <span className="text-[0.8125rem] font-medium text-breached-ink">
+                              Delete this comment? This cannot be undone.
+                            </span>
+                            <div className="flex items-center justify-end gap-2 shrink-0 w-full md:w-auto">
                               <button
                                 type="button"
-                                onClick={() => handleStartEditComment(entry)}
-                                title="Edit comment"
-                                aria-label="Edit comment"
-                                className="md:!min-h-0 md:!min-w-0 w-7 h-7 inline-flex items-center justify-center rounded-[0.4375rem] border border-line bg-surface text-ink-muted hover:text-[var(--tone-teal)] hover:border-[var(--tone-teal)] hover:bg-[color-mix(in_srgb,var(--tone-teal)_12%,transparent)] transition-colors cursor-pointer"
+                                disabled={isMutating}
+                                onClick={() => setDeletingCommentId(null)}
+                                className="!h-11 !min-h-[2.75rem] md:!h-8 md:!min-h-[2rem] !min-w-0 px-3 rounded-[0.5rem] border border-line bg-surface hover:bg-surface-hover text-ink text-[0.8125rem] font-semibold cursor-pointer disabled:opacity-50"
                               >
-                                <span
-                                  aria-hidden="true"
-                                  className="material-symbols-outlined text-[0.95rem]"
-                                >
-                                  edit
-                                </span>
+                                Cancel
                               </button>
                               <button
                                 type="button"
-                                onClick={() => {
-                                  setEditingCommentId(null);
-                                  setDeletingCommentId(entry.id);
-                                }}
-                                title="Delete comment"
-                                aria-label="Delete comment"
-                                className="md:!min-h-0 md:!min-w-0 w-7 h-7 inline-flex items-center justify-center rounded-[0.4375rem] border border-breached-border bg-breached-bg text-breached-ink hover:brightness-95 transition-[filter] cursor-pointer"
+                                disabled={isMutating}
+                                onClick={() =>
+                                  handleConfirmDeleteComment(activeDetail.id, entry.id)
+                                }
+                                className="!h-11 !min-h-[2.75rem] md:!h-8 md:!min-h-[2rem] !min-w-0 px-3 rounded-[0.5rem] text-[0.8125rem] font-semibold bg-breached-bg border border-breached-border text-breached-ink hover:brightness-95 cursor-pointer disabled:opacity-50"
                               >
-                                <span
-                                  aria-hidden="true"
-                                  className="material-symbols-outlined text-[0.95rem]"
-                                >
-                                  delete
-                                </span>
+                                {isMutating ? 'Deleting...' : 'Delete'}
                               </button>
                             </div>
-                          </>
+                          </div>
                         )}
-                      </div>
 
-                      {isConfirmingDelete && (
-                        <div className="rounded-[0.625rem] bg-breached-bg border border-breached-border px-3 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                          <span className="text-[0.8125rem] font-medium text-breached-ink">
-                            Delete this comment? This cannot be undone.
-                          </span>
-                          <div className="flex items-center justify-end gap-2 shrink-0 w-full md:w-auto">
-                            <button
-                              type="button"
-                              onClick={() => setDeletingCommentId(null)}
-                              className="!h-11 !min-h-[2.75rem] md:!h-8 md:!min-h-[2rem] !min-w-0 px-3 rounded-[0.5rem] border border-line bg-surface text-ink text-[0.8125rem] font-semibold hover:bg-surface-hover cursor-pointer"
-                            >
-                              Cancel
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleConfirmDeleteComment(activeDetail.id, entry.id)
-                              }
-                              className="!h-11 !min-h-[2.75rem] md:!h-8 md:!min-h-[2rem] !min-w-0 px-3 rounded-[0.5rem] bg-breached-bg border border-breached-border text-breached-ink text-[0.8125rem] font-semibold hover:brightness-95 cursor-pointer"
-                            >
-                              Delete
-                            </button>
-                          </div>
-                        </div>
-                      )}
-
-                      {isEditingThis ? (
-                        <form
-                          onSubmit={(e) =>
-                            handleSaveEditComment(e, activeDetail.id, entry.id)
-                          }
-                          onKeyDown={(e) => {
-                            if (e.key === 'Escape') {
-                              e.preventDefault();
-                              handleRequestCancelEditComment();
+                        {isEditingThis ? (
+                          <form
+                            onSubmit={(e) =>
+                              handleSaveEditComment(e, activeDetail.id, entry.id)
                             }
-                          }}
-                          className="flex flex-col gap-2.5"
-                        >
-                          <label className="text-[0.8125rem] font-semibold text-ink">
-                            Edit comment
-                          </label>
-                          <textarea
-                            rows={3}
-                            value={editingCommentBody}
-                            onChange={(e) => setEditingCommentBody(e.target.value)}
-                            className="w-full px-3.5 py-2.5 rounded-[0.625rem] border border-line bg-surface text-ink text-[0.9375rem] focus:border-brand focus:outline-none"
-                          />
-                          <div className="flex items-center justify-end gap-2">
-                            <button
-                              type="button"
-                              onClick={handleRequestCancelEditComment}
-                              className="!h-11 !min-h-[2.75rem] md:!h-9 md:!min-h-[2.25rem] !min-w-0 px-3 rounded-[0.5rem] border border-line bg-surface text-ink text-[0.8125rem] font-semibold hover:bg-surface-hover cursor-pointer"
-                            >
-                              Cancel
-                            </button>
-                            <button
-                              type="submit"
-                              disabled={!editingCommentBody.trim()}
-                              className="!h-11 !min-h-[2.75rem] md:!h-9 md:!min-h-[2.25rem] !min-w-0 px-4 rounded-[0.5rem] bg-brand hover:bg-brand-hover text-brand-on text-[0.8125rem] font-semibold disabled:opacity-50 cursor-pointer"
-                            >
-                              Save
-                            </button>
-                          </div>
-                        </form>
-                      ) : (
-                        <p className="font-body text-[0.875rem] md:text-[0.9375rem] leading-[1.55] md:leading-[1.6] text-ink whitespace-pre-line break-words">
-                          {entry.body}
-                        </p>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Escape') {
+                                e.preventDefault();
+                                handleRequestCancelEditComment();
+                              }
+                            }}
+                            className="flex flex-col gap-2.5"
+                          >
+                            <label className="font-body text-[0.875rem] font-medium text-ink">
+                              Edit comment
+                            </label>
+                            <textarea
+                              rows={3}
+                              value={editingCommentBody}
+                              onChange={(e) => setEditingCommentBody(e.target.value)}
+                              disabled={isMutating}
+                              className="w-full px-3.5 py-2.5 rounded-[0.625rem] border border-line bg-surface text-ink text-[0.9375rem] focus:border-brand focus:ring-2 focus:ring-brand/25 focus:outline-none disabled:opacity-60"
+                            />
+                            <div className="flex items-center justify-end gap-2">
+                              <button
+                                type="button"
+                                disabled={isMutating}
+                                onClick={handleRequestCancelEditComment}
+                                className="!h-11 !min-h-[2.75rem] md:!h-9 md:!min-h-[2.25rem] !min-w-0 px-3 rounded-[0.5rem] border border-line bg-surface hover:bg-surface-hover text-ink text-[0.8125rem] font-semibold cursor-pointer disabled:opacity-50"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="submit"
+                                disabled={isMutating || !editingCommentBody.trim()}
+                                className="!h-11 !min-h-[2.75rem] md:!h-9 md:!min-h-[2.25rem] !min-w-0 px-4 rounded-[0.5rem] text-[0.8125rem] bg-brand hover:bg-brand-hover text-brand-on font-semibold cursor-pointer disabled:opacity-50"
+                              >
+                                {isMutating ? 'Saving...' : 'Save'}
+                              </button>
+                            </div>
+                          </form>
+                        ) : (
+                          <p className="font-body text-[0.875rem] md:text-[0.9375rem] leading-[1.55] md:leading-[1.6] text-ink whitespace-pre-line break-words">
+                            {entry.body}
+                          </p>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
 
-            <form
-              onSubmit={(e) => handlePostComment(e, activeDetail.id)}
-              className="flex flex-col gap-2.5 md:gap-3 pt-2.5 md:pt-2 border-t border-line"
-            >
-              <div className="flex flex-col gap-1.5">
-                <label className="font-body text-[0.875rem] sm:text-[0.9375rem] font-medium sm:font-semibold text-ink">
+              <form
+                onSubmit={(e) => handlePostComment(e, activeDetail.id)}
+                className="flex flex-col gap-2.5 md:gap-3 pt-2.5 md:pt-2 border-t border-line"
+              >
+                <label className="font-body text-[0.875rem] font-medium text-ink">
                   Add a comment
                 </label>
                 <textarea
@@ -2601,110 +3078,126 @@ export function ArticlesView({
                   rows={1}
                   value={commentBody}
                   onChange={(e) => setCommentBody(e.target.value)}
+                  disabled={isMutating}
                   placeholder="Write your thoughts, questions, or takeaways on this article..."
-                  className="w-full px-3.5 py-2.5 rounded-[0.625rem] border border-line bg-surface text-ink placeholder:text-ink-subtle text-[0.9375rem] focus:border-brand focus:ring-2 focus:ring-brand/25 focus:outline-none !min-h-[2.75rem] max-h-[10rem] overflow-y-auto resize-none md:!min-h-[7rem] md:max-h-none md:resize-y"
+                  className="w-full !min-h-[2.75rem] max-h-[10rem] overflow-y-auto resize-none md:!min-h-[7rem] md:max-h-none md:resize-y px-3.5 py-2.5 rounded-[0.625rem] border border-line bg-surface text-ink placeholder:text-ink-subtle text-[0.9375rem] focus:border-brand focus:ring-2 focus:ring-brand/25 focus:outline-none disabled:opacity-60"
                 />
-              </div>
 
-              <div className="flex items-center justify-end gap-3 flex-wrap">
-                <button
-                  type="submit"
-                  disabled={!commentBody.trim()}
-                  className="w-full md:w-auto !h-11 !min-h-[2.75rem] md:!h-10 md:!min-h-[2.5rem] !min-w-0 px-5 rounded-[0.625rem] inline-flex items-center justify-center gap-2 bg-brand hover:bg-brand-hover text-brand-on text-[0.9375rem] font-semibold shadow-[var(--token-shadow-card)] disabled:bg-surface-hover disabled:text-ink-muted disabled:shadow-none shrink-0 cursor-pointer transition-colors"
+                <div
+                  ref={postCommentWrapRef}
+                  className="flex items-center justify-end gap-3 flex-wrap"
                 >
-                  <span aria-hidden="true" className="material-symbols-outlined text-[1.0625rem]">
-                    send
-                  </span>
-                  <span>Post comment</span>
-                </button>
-              </div>
-            </form>
-          </section>
-        )}
+                  <button
+                    type="submit"
+                    disabled={isMutating || !commentBody.trim()}
+                    className="w-full md:w-auto !h-11 !min-h-[2.75rem] md:!h-10 md:!min-h-[2.5rem] !min-w-0 px-5 rounded-[0.625rem] bg-brand hover:bg-brand-hover text-brand-on font-semibold shadow-[var(--token-shadow-card)] inline-flex items-center justify-center gap-2 disabled:bg-surface-hover disabled:text-ink-muted disabled:shadow-none shrink-0 cursor-pointer"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`material-symbols-outlined text-[1.0625rem] ${
+                        isMutating ? 'animate-spin' : ''
+                      }`}
+                    >
+                      {isMutating ? 'progress_activity' : 'send'}
+                    </span>
+                    <span>{isMutating ? 'Posting...' : 'Post comment'}</span>
+                  </button>
+                </div>
+              </form>
+            </section>
+          )}
 
-        {pendingDiscardAction && (
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[rgba(15,23,42,0.52)] backdrop-blur-[1px]"
-            onClick={(event) => {
-              if (event.target === event.currentTarget) {
-                setPendingDiscardAction(null);
-              }
-            }}
-          >
-            <div
-              role="alertdialog"
-              aria-modal="true"
-              aria-labelledby={discardDialogTitleId}
-              className="w-full max-w-[26rem] rounded-[1rem] bg-surface border border-line shadow-[0_20px_50px_-12px_rgba(15,23,42,0.35)] p-5 flex flex-col gap-4"
+          {/* Mobile Floating Back to Top (< 768px) */}
+          {showFloatingTop && (
+            <button
+              type="button"
+              onClick={handleScrollToTop}
+              aria-label="Back to top"
+              className="md:hidden fixed right-3.5 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-30 w-11 h-11 rounded-full border border-line bg-surface text-ink shadow-[0_8px_24px_-6px_rgba(15,23,42,0.32)] inline-flex items-center justify-center hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand active:scale-[0.96] transition-transform cursor-pointer"
             >
-              <div className="flex flex-col gap-1.5">
-                <h3
-                  id={discardDialogTitleId}
-                  className="font-display text-[1.125rem] font-bold text-ink"
-                >
-                  Discard unsaved changes?
-                </h3>
-                <p className="font-body text-[0.875rem] text-ink-muted">
-                  Your comment text hasn&apos;t been saved yet. If you leave now, those changes
-                  will be lost.
-                </p>
-              </div>
-              <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => setPendingDiscardAction(null)}
-                  className="min-h-[2.75rem] px-4 py-2 rounded-[0.75rem] border border-line bg-surface text-ink text-[0.9375rem] font-semibold hover:bg-surface-hover cursor-pointer"
-                >
-                  Keep editing
-                </button>
-                <button
-                  type="button"
-                  onClick={handleConfirmDiscardCommentChanges}
-                  className="min-h-[2.75rem] px-4 py-2 rounded-[0.75rem] bg-danger-solid hover:bg-danger-solid-hover text-danger-on text-[0.9375rem] font-semibold cursor-pointer"
-                >
-                  Discard changes
-                </button>
+              <span aria-hidden="true" className="material-symbols-outlined text-[1.25rem]">
+                arrow_upward
+              </span>
+            </button>
+          )}
+
+          {pendingDiscardAction && (
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[rgba(15,23,42,0.52)] backdrop-blur-[1px]"
+              onClick={(event) => {
+                if (event.target === event.currentTarget) {
+                  setPendingDiscardAction(null);
+                }
+              }}
+            >
+              <div
+                role="alertdialog"
+                aria-modal="true"
+                aria-labelledby={discardDialogTitleId}
+                className="w-full max-w-[26rem] rounded-[1rem] bg-surface border border-line shadow-[0_20px_50px_-12px_rgba(15,23,42,0.35)] p-5 flex flex-col gap-4"
+              >
+                <div className="flex flex-col gap-1.5">
+                  <h3
+                    id={discardDialogTitleId}
+                    className="font-display text-[1.125rem] font-bold text-ink"
+                  >
+                    Discard unsaved changes?
+                  </h3>
+                  <p className="font-body text-[0.875rem] text-ink-muted">
+                    Your comment text hasn&apos;t been saved yet. If you leave now, those changes
+                    will be lost.
+                  </p>
+                </div>
+                <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setPendingDiscardAction(null)}
+                    className="min-h-[2.75rem] px-4 py-2 rounded-[0.75rem] border border-line bg-surface hover:bg-surface-hover text-ink text-[0.9375rem] font-semibold cursor-pointer"
+                  >
+                    Keep editing
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleConfirmDiscardCommentChanges}
+                    className="min-h-[2.75rem] px-4 py-2 rounded-[0.75rem] bg-danger-solid hover:bg-danger-solid-hover text-danger-on text-[0.9375rem] font-semibold cursor-pointer"
+                  >
+                    Discard changes
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
-        )}
+          )}
 
-        {renderComposerModal()}
-        {renderDeleteArticleModal()}
-        {renderRejectModal()}
-      </div>
-    );
+          <AddArticleModal
+            open={composerOpen}
+            user={user}
+            topics={ARTICLE_TOPICS}
+            editingArticle={editingArticle}
+            onClose={() => {
+              setComposerOpen(false);
+              setEditingArticle(null);
+            }}
+            onSubmitted={handleArticleSaved}
+          />
+          {renderDeleteArticleModal()}
+        </div>
+      );
+    }
   }
-
-  // Filter logic for list view
-  const tabSource = viewTab === 'mine' ? mySubmissionArticles : publishedArticles;
-  const q = searchQuery.trim().toLowerCase();
-  const filteredArticles = tabSource.filter((art) => {
-    const topic = resolveArticleTopic(art);
-    const matchesTopic = selectedTopic === '' || topic === selectedTopic;
-    const matchesQuery =
-      !q ||
-      art.title.toLowerCase().includes(q) ||
-      art.summary.toLowerCase().includes(q) ||
-      art.content.toLowerCase().includes(q) ||
-      art.authorName.toLowerCase().includes(q) ||
-      art.authorEmail.toLowerCase().includes(q);
-    return matchesTopic && matchesQuery;
-  });
 
   const articleTabs: readonly FilterTabItem[] = [
     {
       key: 'published',
       label: 'Published',
       icon: 'public',
-      count: publishedArticles.length,
+      count: counts.published,
       accentColor: 'var(--tone-teal)',
     },
     {
       key: 'mine',
       label: 'My submissions',
       icon: 'edit_note',
-      count: mySubmissionArticles.length,
+      count: counts.mine,
       accentColor: 'var(--tone-violet)',
     },
   ];
@@ -2772,12 +3265,27 @@ export function ArticlesView({
         </div>
       </section>
 
+      {actionError && (
+        <AdminErrorStateView error={actionError} onRetry={() => setActionError(null)} />
+      )}
+
       {/* Toolbar: Segmented Tabs, Search, Topic Chips */}
       <section className="flex flex-col gap-3 sm:gap-4 min-w-0">
         <ArticleFilterTabs
           tabs={articleTabs}
           activeKey={viewTab}
-          onChange={(tab) => setViewTab(tab)}
+          onChange={(tab) => {
+            setSearchParams((prev) => {
+              const next = new URLSearchParams(prev);
+              if (tab === 'mine') {
+                next.set('atab', 'mine');
+              } else {
+                next.delete('atab');
+              }
+              return next;
+            });
+            setActionError(null);
+          }}
         />
 
         {/* Full-width SearchBox */}
@@ -2825,7 +3333,13 @@ export function ArticlesView({
           <button
             type="button"
             aria-pressed={selectedTopic === ''}
-            onClick={() => setSelectedTopic('')}
+            onClick={() => {
+              setSearchParams((prev) => {
+                const next = new URLSearchParams(prev);
+                next.delete('topic');
+                return next;
+              });
+            }}
             className={`min-h-[2.5rem] sm:!min-h-[2.125rem] !min-w-0 px-3 py-1 rounded-full text-[0.8125rem] font-semibold border transition-colors cursor-pointer ${
               selectedTopic === ''
                 ? 'bg-brand-tint border-brand/45 text-brand-tint-ink'
@@ -2843,7 +3357,17 @@ export function ArticlesView({
                 key={topic}
                 type="button"
                 aria-pressed={active}
-                onClick={() => setSelectedTopic(active ? '' : topic)}
+                onClick={() => {
+                  setSearchParams((prev) => {
+                    const next = new URLSearchParams(prev);
+                    if (active) {
+                      next.delete('topic');
+                    } else {
+                      next.set('topic', topic);
+                    }
+                    return next;
+                  });
+                }}
                 style={
                   active
                     ? {
@@ -2866,8 +3390,15 @@ export function ArticlesView({
         </div>
       </section>
 
-      {/* Articles CardGrid (1 col mobile, 2 cols tablet, 3 cols desktop) */}
-      {filteredArticles.length === 0 ? (
+      {/* Articles Cards */}
+      {listError ? (
+        <AdminErrorStateView
+          error={listError}
+          onRetry={() => setRefreshToken((prev) => prev + 1)}
+        />
+      ) : loading ? (
+        <ArticleCardSkeletonGrid count={6} />
+      ) : articles.length === 0 ? (
         <div className="rounded-[1rem] bg-surface border border-line shadow-[var(--token-shadow-card)] p-8 sm:p-12 text-center flex flex-col items-center gap-3">
           <span
             aria-hidden="true"
@@ -2896,7 +3427,7 @@ export function ArticlesView({
           <p className="font-body text-[0.9375rem] leading-[1.5] text-ink-muted max-w-md text-pretty">
             {hasActiveFilters
               ? 'Clear your search or topic filter, or add a new article for admin review.'
-              : 'Be the first to share notes or links with your team.'}
+              : 'Be the first to share notes or links for admin review.'}
           </p>
 
           <div className="mt-2 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
@@ -2905,7 +3436,12 @@ export function ArticlesView({
                 type="button"
                 onClick={() => {
                   setSearchQuery('');
-                  setSelectedTopic('');
+                  setSearchParams((prev) => {
+                    const next = new URLSearchParams(prev);
+                    next.delete('topic');
+                    next.delete('q');
+                    return next;
+                  });
                 }}
                 className="!h-11 !min-h-[2.75rem] !min-w-0 px-5 rounded-[0.75rem] bg-brand hover:bg-brand-hover text-brand-on font-semibold shadow-[var(--token-shadow-card)] inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
               >
@@ -2942,17 +3478,14 @@ export function ArticlesView({
       ) : (
         <>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[repeat(3,minmax(0,1fr))] gap-3.5 sm:gap-6 min-w-0">
-            {filteredArticles.map((article, idx) => {
-              const topic = resolveArticleTopic(article);
-              const status = resolveArticleStatus(article);
-              const isPublished = status === 'Published';
+            {articles.map((article, idx) => {
+              const isPublished = article.status === 'Published';
+              const likedByMe = article.likedByUserIds.includes(userId);
+              const shortAuthor = formatAuthorShort(article.authorEmail, article.authorName, user);
               const showStatusBadge = viewTab === 'mine' || !isPublished;
-              const statusStyle = getArticleStatusBadgeStyle(status);
-              const topicAccent = getTopicAccentColor(topic);
-              const likedByList = Array.isArray(article.likedBy) ? article.likedBy : [];
-              const likedByMe = likedByList.includes(sessionEmailLower);
-              const likesCount = likedByList.length;
-              const commentCount = Array.isArray(article.comments) ? article.comments.length : 0;
+              const statusStyle = getLocalArticleStatusBadgeStyle(article.status);
+              const topicAccent = getTopicAccentColor(article.topic);
+              const commentCount = article.commentCount ?? 0;
               const staggerMs = Math.min(idx, 8) * 35;
               const validCover =
                 article.coverImageUrl &&
@@ -2961,24 +3494,33 @@ export function ArticlesView({
                   ? article.coverImageUrl
                   : undefined;
 
+              const openArticle = (withComments = false) => {
+                setSearchParams((prev) => {
+                  const next = new URLSearchParams(prev);
+                  next.set('article', article.id);
+                  if (withComments) {
+                    next.set('comments', '1');
+                  } else {
+                    next.delete('comments');
+                  }
+                  return next;
+                });
+                setDetailArticle(article);
+                setCopiedArticleId(null);
+                resetCommentState();
+                setActionError(null);
+              };
+
               return (
                 <div
                   key={article.id}
                   role="button"
                   tabIndex={0}
-                  onClick={() => {
-                    setSelectedArticleId(article.id);
-                    setScrollToCommentsOnOpen(false);
-                    setCopiedArticleId(null);
-                    resetCommentState();
-                  }}
+                  onClick={() => openArticle(false)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
-                      setSelectedArticleId(article.id);
-                      setScrollToCommentsOnOpen(false);
-                      setCopiedArticleId(null);
-                      resetCommentState();
+                      openArticle(false);
                     }
                   }}
                   style={
@@ -3014,9 +3556,9 @@ export function ArticlesView({
                       <div className="flex items-center gap-2 flex-wrap min-w-0">
                         <span
                           className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[0.75rem] font-semibold border whitespace-nowrap"
-                          style={getTopicBadgeStyle(topic)}
+                          style={getTopicBadgeStyle(article.topic)}
                         >
-                          {topic}
+                          {article.topic}
                         </span>
                         {showStatusBadge && (
                           <span
@@ -3028,11 +3570,11 @@ export function ArticlesView({
                               className="w-1.5 h-1.5 rounded-full"
                               style={{ backgroundColor: statusStyle.dotColor }}
                             />
-                            <span>{status}</span>
+                            <span>{article.status}</span>
                           </span>
                         )}
                         <span className="text-[0.75rem] text-ink-muted tabular-nums">
-                          {article.publishedAt}
+                          {article.createdAt}
                         </span>
                       </div>
 
@@ -3044,7 +3586,7 @@ export function ArticlesView({
                         {article.summary}
                       </p>
 
-                      {status === 'Rejected' && article.adminReason && (
+                      {article.status === 'Rejected' && article.adminReason && (
                         <div className="flex flex-col gap-2 pt-1 min-w-0">
                           <p className="rounded-[0.625rem] bg-breached-bg border border-breached-border px-3 py-2 text-[0.8125rem] text-breached-ink line-clamp-2 break-words">
                             Reason: {article.adminReason}
@@ -3056,9 +3598,9 @@ export function ArticlesView({
                     {/* Footer always pinned to bottom */}
                     <div className="mt-auto pt-3 border-t border-line flex items-center justify-between gap-2 text-[0.8125rem] text-ink-muted min-w-0">
                       <div className="flex items-center gap-2 min-w-0">
-                        <AuthorAvatar name={article.authorName} />
+                        <CommentAvatar name={shortAuthor} />
                         <span className="truncate font-medium text-ink">
-                          {article.authorName}
+                          {shortAuthor}
                         </span>
                       </div>
 
@@ -3068,13 +3610,13 @@ export function ArticlesView({
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              handleTriggerLike(article.id);
+                              handleToggleLike(article.id);
                             }}
                             aria-pressed={likedByMe}
                             aria-label={
                               likedByMe
-                                ? `Unlike ${article.title} (${likesCount})`
-                                : `Like ${article.title} (${likesCount})`
+                                ? `Unlike ${article.title} (${article.likesCount})`
+                                : `Like ${article.title} (${article.likesCount})`
                             }
                             style={
                               likedByMe
@@ -3105,7 +3647,7 @@ export function ArticlesView({
                             >
                               thumb_up
                             </span>
-                            <span>{likesCount}</span>
+                            <span>{article.likesCount}</span>
                           </button>
                         )}
 
@@ -3114,10 +3656,7 @@ export function ArticlesView({
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              setSelectedArticleId(article.id);
-                              setScrollToCommentsOnOpen(true);
-                              setCopiedArticleId(null);
-                              resetCommentState();
+                              openArticle(true);
                             }}
                             aria-label={`View comments on ${article.title} (${commentCount})`}
                             className="inline-flex items-center gap-1 !min-h-[2rem] !min-w-0 h-8 px-2 rounded-[0.5rem] text-ink-muted hover:bg-[color-mix(in_srgb,var(--tone-blue)_14%,transparent)] hover:text-[var(--tone-blue)] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tone-blue)]"
@@ -3147,16 +3686,46 @@ export function ArticlesView({
           </div>
 
           <div className="flex flex-col items-center justify-center pt-2 pb-4">
-            <p className="text-[0.8125rem] text-ink-muted">
-              You have reached the end of the list.
-            </p>
+            {nextCursor ? (
+              <button
+                type="button"
+                onClick={handleLoadMore}
+                disabled={loadingMore}
+                className="!min-h-[2.75rem] !min-w-0 px-6 rounded-[0.75rem] border border-line bg-surface hover:bg-surface-hover text-ink text-[0.9375rem] font-semibold inline-flex items-center justify-center gap-2 shadow-[var(--token-shadow-card)] transition-colors disabled:opacity-50 cursor-pointer"
+              >
+                {loadingMore && (
+                  <span
+                    aria-hidden="true"
+                    className="material-symbols-outlined text-[1.0625rem] animate-spin"
+                  >
+                    progress_activity
+                  </span>
+                )}
+                <span>{loadingMore ? 'Loading more...' : 'Load more'}</span>
+              </button>
+            ) : (
+              <p className="text-[0.8125rem] text-ink-muted">
+                You have reached the end of the list.
+              </p>
+            )}
           </div>
         </>
       )}
 
-      {renderComposerModal()}
+      {/* Add / Edit Article Modal */}
+      <AddArticleModal
+        open={composerOpen}
+        user={user}
+        topics={ARTICLE_TOPICS}
+        editingArticle={editingArticle}
+        onClose={() => {
+          setComposerOpen(false);
+          setEditingArticle(null);
+        }}
+        onSubmitted={handleArticleSaved}
+      />
+
       {renderDeleteArticleModal()}
-      {renderRejectModal()}
     </div>
   );
 }

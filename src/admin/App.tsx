@@ -26,13 +26,15 @@ import { AppHeader, NAV_ITEMS } from './components/AppHeader';
 import { WorkflowSettingsView } from './components/WorkflowSettingsView';
 import { ROLE_PRESETS, STAGES } from './data/seedData';
 import { dataService } from './services/dataService';
-import { logoutUser } from '../user/api/authApi';
+import {
+  getInMemoryUser,
+  logoutUser,
+  restoreInitialSession,
+  setOnSessionExpired,
+  type AuthUser,
+} from '../user/api/authApi';
 import {
   AppPersistedState,
-  ArticleAttachmentItem,
-  ArticleItem,
-  ArticleStatus,
-  ArticleTopic,
   DirectoryEmployee,
   DocumentValidationStatus,
   FunctionalTeamId,
@@ -139,7 +141,7 @@ export default function App() {
   const [activeNav, setActiveNavState] = useState<NavSection>(readAdminSection);
   const setActiveNav = (nav: NavSection) => {
     const path = nav === 'overview' ? '/admin' : '/admin/' + nav;
-    if (window.location.pathname.replace(/\/$/, '') !== path) {
+    if (window.location.pathname.replace(/\/$/, '') !== path || window.location.search) {
       window.history.pushState(null, '', path);
     }
     setActiveNavState(nav);
@@ -152,6 +154,8 @@ export default function App() {
   const [navResetCounter, setNavResetCounter] = useState(0);
   const [theme, setTheme] = useState<ThemeMode>(() => getInitialTheme());
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [authUser, setAuthUser] = useState<AuthUser | null>(() => getInMemoryUser());
+  const [isRestoringAuth, setIsRestoringAuth] = useState<boolean>(() => !getInMemoryUser());
   const mainScrollRef = useRef<HTMLElement>(null);
 
   // Lifted Overview state so X returns to the exact Overview tab/card/filter/scroll
@@ -202,6 +206,30 @@ export default function App() {
     });
   }, []);
 
+  useEffect(() => {
+    setOnSessionExpired(() => setAuthUser(null));
+    let active = true;
+    if (getInMemoryUser()) {
+      setIsRestoringAuth(false);
+    } else {
+      restoreInitialSession()
+        .then((restored) => {
+          if (!active) return;
+          if (restored?.user) {
+            setAuthUser(restored.user);
+          }
+          setIsRestoringAuth(false);
+        })
+        .catch(() => {
+          if (active) setIsRestoringAuth(false);
+        });
+    }
+    return () => {
+      active = false;
+      setOnSessionExpired(null);
+    };
+  }, []);
+
   const handleToggleTheme = () => {
     const next: ThemeMode = theme === 'dark' ? 'light' : 'dark';
     saveThemePreference(next);
@@ -216,6 +244,7 @@ export default function App() {
     } catch {
       // Ignore network failures during logout and still redirect to login
     } finally {
+      setAuthUser(null);
       try {
         window.localStorage.removeItem('ai-hub-role-session-v1');
       } catch {
@@ -859,104 +888,11 @@ export default function App() {
     });
   };
 
+  // Documents handler
   const handleArchiveDocument = (documentId: string) => {
     const next = dataService.archiveDocument(appState, documentId);
     setAppState(next);
     showToast('Document archived', { tone: 'warning' });
-  };
-
-  const handleCreateArticle = (
-    article: Omit<ArticleItem, 'id' | 'publishedAt' | 'category'> & {
-      category?: ArticleItem['category'];
-      topic: ArticleTopic;
-    },
-  ): ArticleItem => {
-    const { state, article: created } = dataService.createArticle(appState, article);
-    setAppState(state);
-    showToast(
-      created.status === 'Published'
-        ? `Published "${created.title}"`
-        : 'Article submitted for approval',
-    );
-    return created;
-  };
-
-  const handleUpdateArticle = (
-    articleId: string,
-    updates: {
-      title: string;
-      topic: ArticleTopic;
-      summary: string;
-      content: string;
-      referenceUrl?: string;
-      coverImageUrl?: string;
-      attachments?: ArticleAttachmentItem[];
-    },
-  ) => {
-    const next = dataService.updateArticle(appState, articleId, updates);
-    setAppState(next);
-    showToast('Article updated');
-  };
-
-  const handleReviewArticle = (
-    articleId: string,
-    status: Extract<ArticleStatus, 'Published' | 'Rejected'>,
-    reason?: string,
-  ) => {
-    const next = dataService.reviewArticle(appState, { articleId, status, reason });
-    setAppState(next);
-    showToast(
-      status === 'Published' ? 'Article approved and published' : 'Article rejected',
-      { tone: status === 'Published' ? 'success' : 'warning' },
-    );
-  };
-
-  const handleDeleteArticle = (articleId: string) => {
-    const next = dataService.deleteArticle(appState, articleId);
-    setAppState(next);
-    showToast('Article deleted');
-  };
-
-  const handleArchiveArticle = (articleId: string) => {
-    const next = dataService.archiveArticle(appState, articleId);
-    setAppState(next);
-    showToast('Article archived', { tone: 'warning' });
-  };
-
-  const handleToggleArticleLike = (articleId: string): boolean => {
-    const { state, liked } = dataService.toggleArticleLike(appState, articleId, session.userEmail);
-    setAppState(state);
-    return liked;
-  };
-
-  const handleAddArticleComment = (articleId: string, body: string) => {
-    const next = dataService.addArticleComment(appState, {
-      articleId,
-      authorName: session.userName,
-      authorEmail: session.userEmail,
-      body,
-    });
-    setAppState(next);
-    showToast('Comment posted');
-  };
-
-  const handleEditArticleComment = (articleId: string, commentId: string, body: string) => {
-    const next = dataService.editArticleComment(appState, {
-      articleId,
-      commentId,
-      body,
-    });
-    setAppState(next);
-    showToast('Comment updated');
-  };
-
-  const handleDeleteArticleComment = (articleId: string, commentId: string) => {
-    const next = dataService.deleteArticleComment(appState, {
-      articleId,
-      commentId,
-    });
-    setAppState(next);
-    showToast('Comment deleted');
   };
 
   const handleSaveSettings = (nextSettings: HubSettings) => {
@@ -1256,21 +1192,16 @@ export default function App() {
 
         {activeNav === 'articles' && (
           <ArticlesView
-            articles={appState.articles}
-            projects={appState.projects}
-            session={session}
+            user={
+              authUser ?? {
+                id: '',
+                userName: session.userName,
+                email: session.userEmail,
+              }
+            }
+            isRestoringAuth={isRestoringAuth}
             resetSignal={navResetCounter}
             onShareIdea={() => handleSelectNav('ideas')}
-            onCreateArticle={handleCreateArticle}
-            onUpdateArticle={handleUpdateArticle}
-            onReviewArticle={handleReviewArticle}
-            onDeleteArticle={handleDeleteArticle}
-            onArchiveArticle={handleArchiveArticle}
-            onToggleLike={handleToggleArticleLike}
-            onAddComment={handleAddArticleComment}
-            onEditComment={handleEditArticleComment}
-            onDeleteComment={handleDeleteArticleComment}
-            onOpenProject={(projectId) => openProjectById(projectId, 'articles')}
             onNotify={(message, tone) => showToast(message, tone ? { tone } : undefined)}
           />
         )}
