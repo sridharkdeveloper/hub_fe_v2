@@ -87,3 +87,38 @@ test('normalizes and sorts GET /api/auth/project-stages response by stage_order'
   assert.equal(result[4].projectCount, 2);
   assert.equal(result[4].filterStageId, 'Deployment');
 });
+
+test('supports code field and preserves exact stage code for custom stages', () => {
+  const result = normalizeProjectStagesResponse({
+    projectstages: [
+      {
+        id: 99,
+        code: 'Legal_Review',
+        stage_name: 'Legal Review',
+        description: 'Compliance and legal checks',
+        stage_order: 9,
+        sla_days: 5,
+        gate_type: 'ADMIN',
+        project_count: 3,
+      },
+      {
+        id: 100,
+        stage_code: 'SECURITY_AUDIT',
+        stage_name: 'Security Audit',
+        description: 'Penetration testing and threat model review',
+        stage_order: 10,
+        sla_days: 4,
+        gate_type: 'CAPTAIN',
+        project_count: 0,
+      },
+    ],
+  });
+
+  assert.equal(result.length, 2);
+  assert.equal(result[0].stageCode, 'Legal_Review');
+  assert.equal(result[0].filterStageId, 'Legal Review');
+  assert.equal(result[0].projectCount, 3);
+  assert.equal(result[1].stageCode, 'SECURITY_AUDIT');
+  assert.equal(result[1].filterStageId, 'Security Audit');
+  assert.equal(result[1].projectCount, 0);
+});

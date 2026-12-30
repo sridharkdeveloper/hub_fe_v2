@@ -3,7 +3,8 @@ import type { GateApprover, StageDefinition, StageId, StageOwner } from '../type
 
 export interface BackendProjectStageDto {
   id: number | string;
-  stage_code: string;
+  stage_code?: string;
+  code?: string;
   stage_name: string;
   description: string;
   stage_order: number;
@@ -88,7 +89,7 @@ function normalizeDefaultOwner(
   if (localMatch?.defaultOwner) {
     return localMatch.defaultOwner;
   }
-  return STAGE_CODE_TO_DEFAULT_OWNER[stageCode];
+  return STAGE_CODE_TO_DEFAULT_OWNER[stageCode.toUpperCase()];
 }
 
 export function normalizeProjectStagesResponse(
@@ -112,7 +113,7 @@ export function normalizeProjectStagesResponse(
       Boolean(entry && typeof entry === 'object'),
     )
     .map((entry, idx) => {
-      const stageCode = String(entry.stage_code ?? '').trim().toUpperCase();
+      const stageCode = String(entry.stage_code ?? entry.code ?? '').trim();
       const stageName = String(entry.stage_name ?? '').trim() || stageCode || `Stage ${idx + 1}`;
       const description = String(entry.description ?? '').trim();
       const rawOrder = Number(entry.stage_order);
@@ -123,7 +124,7 @@ export function normalizeProjectStagesResponse(
       const projectCount = Number.isFinite(rawCount) && rawCount >= 0 ? rawCount : 0;
       const gateType = String(entry.gate_type ?? 'CAPTAIN').trim();
       const { gate, gateDisplay } = formatGateDisplay(gateType);
-      const filterStageId = STAGE_CODE_TO_LOCAL_STAGE_ID[stageCode] ?? stageName;
+      const filterStageId = STAGE_CODE_TO_LOCAL_STAGE_ID[stageCode.toUpperCase()] ?? stageName;
       const localMatch = localStages.find(
         (s) =>
           s.id.toLowerCase() === filterStageId.toLowerCase() ||
@@ -131,7 +132,7 @@ export function normalizeProjectStagesResponse(
       );
 
       return {
-        id: String(entry.id ?? stageCode ?? stageOrder),
+        id: String(entry.id ?? (stageCode || stageOrder)),
         stageCode,
         stageName,
         description,

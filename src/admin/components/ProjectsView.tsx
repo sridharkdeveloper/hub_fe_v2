@@ -1,7 +1,10 @@
 import { PageHeader } from './PageHeader';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Dropdown } from '../../shared/components/Dropdown';
-import { STAGES } from '../data/seedData';
+import {
+  fetchProjectsByStage,
+  type StageProjectItem,
+} from '../services/adminProjectsService';
 import {
   fetchProjectStages,
   isAbortError,
@@ -42,6 +45,59 @@ import { StatCard } from './StatCard';
 type ProjectViewMode = 'cards' | 'table';
 type SlaHealthFilter = 'all' | 'On Track' | 'At Risk' | 'Late' | 'Paused' | 'Completed';
 type ProjectSortOption = 'sla-urgency' | 'stage-order' | 'name' | 'progress' | 'likes';
+type StageProjectSortOption = 'created-desc' | 'created-asc' | 'name';
+
+function formatStageProjectDate(raw: string | null): string {
+  if (!raw) return '—';
+  const trimmed = raw.trim();
+  if (!trimmed) return '—';
+  const dateOnlyMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  const parsed = dateOnlyMatch
+    ? new Date(
+        Number(dateOnlyMatch[1]),
+        Number(dateOnlyMatch[2]) - 1,
+        Number(dateOnlyMatch[3]),
+      )
+    : new Date(trimmed);
+  if (Number.isNaN(parsed.getTime())) {
+    return trimmed;
+  }
+  return parsed.toLocaleDateString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+  });
+}
+
+function getStageProjectTimestamp(raw: string | null): number {
+  if (!raw) return 0;
+  const parsed = Date.parse(raw);
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
+
+function handleStageCardListKeyDown(e: KeyboardEvent<HTMLDivElement>) {
+  const keys = ['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp', 'Home', 'End'];
+  if (!keys.includes(e.key)) return;
+
+  const tabs = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+  if (tabs.length === 0) return;
+
+  const currentIdx = tabs.indexOf(document.activeElement as HTMLButtonElement);
+  if (currentIdx === -1) return;
+
+  e.preventDefault();
+  let nextIdx = currentIdx;
+  if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+    nextIdx = (currentIdx + 1) % tabs.length;
+  } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+    nextIdx = (currentIdx - 1 + tabs.length) % tabs.length;
+  } else if (e.key === 'Home') {
+    nextIdx = 0;
+  } else if (e.key === 'End') {
+    nextIdx = tabs.length - 1;
+  }
+  tabs[nextIdx]?.focus();
+}
 
 const SLA_URGENCY_RANK: Record<string, number> = {
   Late: 0,
@@ -109,7 +165,7 @@ interface ProjectsViewProps {
 
 export function ProjectsView({
   projects,
-  stages = STAGES,
+  stages = [],
   documents,
   session,
   resetSignal = 0,
@@ -151,20 +207,113 @@ export function ProjectsView({
   const [viewMode, setViewMode] = useState<ProjectViewMode>('cards');
   const [slaFilter, setSlaFilter] = useState<SlaHealthFilter>('all');
   const [sortBy, setSortBy] = useState<ProjectSortOption>('sla-urgency');
+  const [stageSortBy, setStageSortBy] = useState<StageProjectSortOption>('created-desc');
 
   const [apiStages, setApiStages] = useState<ProjectStageCardItem[] | null>(null);
   const [stagesLoading, setStagesLoading] = useState(true);
   const [stagesError, setStagesError] = useState<string | null>(null);
   const [stagesRefreshToken, setStagesRefreshToken] = useState(0);
 
+  const [selectedStageCode, setSelectedStageCode] = useState<string | null>(null);
+  const [stageProjects, setStageProjects] = useState<StageProjectItem[] | null>(null);
+  const [stageProjectsLoading, setStageProjectsLoading] = useState(false);
+  const [stageProjectsError, setStageProjectsError] = useState<string | null>(null);
+
   const stagesRef = useRef(stages);
   stagesRef.current = stages;
+
+  const stageProjectsAbortRef = useRef<AbortController | null>(null);
+  const stageRequestSeqRef = useRef(0);
 
   const kpiCardRef = useRef<HTMLDivElement>(null);
   const projectsWorkspaceRef = useRef<HTMLElement>(null);
   const stagesHeadingRef = useRef<HTMLHeadingElement>(null);
   const shouldScrollToStagesRef = useRef(false);
   const prevSelectedProjectIdRef = useRef<string | null>(selectedProjectId);
+
+  const cancelStageProjectsRequest = useCallback(() => {
+    stageRequestSeqRef.current += 1;
+    stageProjectsAbortRef.current?.abort();
+    stageProjectsAbortRef.current = null;
+  }, []);
+
+  const loadProjectsForStage = useCallback(
+    async (stageCode: string) => {
+      cancelStageProjectsRequest();
+      const requestId = stageRequestSeqRef.current;
+      const controller = new AbortController();
+      stageProjectsAbortRef.current = controller;
+
+      setSelectedStageCode(stageCode);
+      setStageProjects(null);
+      setStageProjectsError(null);
+      setStageProjectsLoading(true);
+
+      try {
+        const items = await fetchProjectsByStage(stageCode, { signal: controller.signal });
+        if (stageRequestSeqRef.current !== requestId) return;
+        setStageProjects(items);
+      } catch (err) {
+        if (stageRequestSeqRef.current !== requestId || isAbortError(err)) return;
+        setStageProjectsError(
+          err instanceof Error && err.message
+            ? err.message
+            : 'Unable to load projects for this stage.',
+        );
+      } finally {
+        if (stageRequestSeqRef.current === requestId) {
+          setStageProjectsLoading(false);
+        }
+      }
+    },
+    [cancelStageProjectsRequest],
+  );
+
+  const handleShowAllStages = useCallback(() => {
+    cancelStageProjectsRequest();
+    setSelectedStageCode(null);
+    setStageProjects(null);
+    setStageProjectsError(null);
+    setStageProjectsLoading(false);
+    onStatusFilterChange('all');
+    onSelectProject(null);
+    onRetryProjects?.();
+  }, [cancelStageProjectsRequest, onRetryProjects, onSelectProject, onStatusFilterChange]);
+
+  const handleSelectStageCard = useCallback(
+    (stage: ProjectStageCardItem) => {
+      if (selectedStageCode !== null && selectedStageCode === stage.stageCode) {
+        handleShowAllStages();
+        return;
+      }
+      if (!stage.stageCode.trim()) {
+        cancelStageProjectsRequest();
+        setSelectedStageCode(null);
+        setStageProjects(null);
+        setStageProjectsLoading(false);
+        setStageProjectsError('This stage does not have a valid stage code from the API.');
+        return;
+      }
+      setShowArchived(false);
+      onStatusFilterChange(stage.filterStageId);
+      onSelectProject(null);
+      void loadProjectsForStage(stage.stageCode);
+    },
+    [
+      cancelStageProjectsRequest,
+      handleShowAllStages,
+      loadProjectsForStage,
+      onSelectProject,
+      onStatusFilterChange,
+      selectedStageCode,
+    ],
+  );
+
+  useEffect(() => {
+    return () => {
+      cancelStageProjectsRequest();
+    };
+  }, [cancelStageProjectsRequest]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -201,28 +350,42 @@ export function ProjectsView({
 
   useEffect(() => {
     if (!resetSignal) return;
+    cancelStageProjectsRequest();
+    setSelectedStageCode(null);
+    setStageProjects(null);
+    setStageProjectsError(null);
+    setStageProjectsLoading(false);
     setShowArchived(false);
     setSlaFilter('all');
-  }, [resetSignal]);
+  }, [cancelStageProjectsRequest, resetSignal]);
 
   useEffect(() => {
     if (!activeKpiCard) return;
+    if (selectedStageCode !== null) {
+      cancelStageProjectsRequest();
+      setSelectedStageCode(null);
+      setStageProjects(null);
+      setStageProjectsError(null);
+      setStageProjectsLoading(false);
+    }
     const frame = window.requestAnimationFrame(() => {
       kpiCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [activeKpiCard]);
+  }, [activeKpiCard, cancelStageProjectsRequest, selectedStageCode]);
 
   useEffect(() => {
     const justClosedInspector = prevSelectedProjectIdRef.current !== null && selectedProjectId === null;
     prevSelectedProjectIdRef.current = selectedProjectId;
     if (justClosedInspector) return;
-    if ((statusFilter === 'all' && !selectedProjectId) || activeKpiCard) return;
+    if ((selectedStageCode === null && statusFilter === 'all' && !selectedProjectId) || activeKpiCard) {
+      return;
+    }
     const frame = window.requestAnimationFrame(() => {
       projectsWorkspaceRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [statusFilter, selectedProjectId, activeKpiCard]);
+  }, [selectedStageCode, statusFilter, selectedProjectId, activeKpiCard]);
 
   useEffect(() => {
     if (activeKpiCard || !shouldScrollToStagesRef.current) return;
@@ -253,40 +416,46 @@ export function ProjectsView({
     });
   }, [apiStages, stages]);
 
+  const isStageFiltered = selectedStageCode !== null;
+
   const apiStageCounts = useMemo<Record<string, number> | undefined>(() => {
-    if (!apiStages || apiStages.length === 0 || showArchived) {
+    if (!apiStages || apiStages.length === 0 || !showArchived) {
       return undefined;
     }
     const counts: Record<string, number> = {};
     for (const item of apiStages) {
-      counts[item.filterStageId] = item.projectCount;
+      counts[item.id] = visiblePool.filter(
+        (p) =>
+          p.currentStage === item.filterStageId ||
+          p.currentStage === item.stageName ||
+          p.currentStage === item.stageCode,
+      ).length;
     }
     return counts;
-  }, [apiStages, showArchived]);
-
-  const apiStageDisplayNames = useMemo<Record<string, string> | undefined>(() => {
-    if (!apiStages || apiStages.length === 0) {
-      return undefined;
-    }
-    const names: Record<string, string> = {};
-    for (const item of apiStages) {
-      names[item.filterStageId] = item.stageName;
-    }
-    return names;
-  }, [apiStages]);
+  }, [apiStages, showArchived, visiblePool]);
 
   const selectedApiStage = useMemo(
     () =>
-      statusFilter !== 'all'
-        ? apiStages?.find(
-            (item) =>
-              item.filterStageId === statusFilter ||
-              item.stageName === statusFilter ||
-              item.stageCode === statusFilter,
-          )
-        : undefined,
-    [apiStages, statusFilter],
+      selectedStageCode !== null
+        ? apiStages?.find((item) => item.stageCode === selectedStageCode)
+        : statusFilter !== 'all'
+          ? apiStages?.find(
+              (item) =>
+                item.filterStageId === statusFilter ||
+                item.stageName === statusFilter ||
+                item.stageCode === statusFilter,
+            )
+          : undefined,
+    [apiStages, selectedStageCode, statusFilter],
   );
+
+  const projectsById = useMemo(() => {
+    const map = new Map<string, Project>();
+    for (const project of projects) {
+      map.set(project.id, project);
+    }
+    return map;
+  }, [projects]);
 
   const stageOrderMap = new Map(effectiveStageDefs.map((s, idx) => [s.id, idx]));
 
@@ -351,7 +520,63 @@ export function ProjectsView({
       }
     });
 
-  const hasActiveFilters = statusFilter !== 'all' || slaFilter !== 'all' || searchQuery.trim() !== '';
+  const filteredStageProjects = useMemo(() => {
+    const list = stageProjects ?? [];
+    const matched = list.filter((item) => {
+      if (!q) return true;
+      const captainText = (item.captainName ?? 'Not assigned').toLowerCase();
+      return (
+        item.projectName.toLowerCase().includes(q) ||
+        item.description.toLowerCase().includes(q) ||
+        item.stageName.toLowerCase().includes(q) ||
+        item.stageCode.toLowerCase().includes(q) ||
+        captainText.includes(q)
+      );
+    });
+    return [...matched].sort((a, b) => {
+      switch (stageSortBy) {
+        case 'name':
+          return a.projectName.localeCompare(b.projectName);
+        case 'created-asc':
+          return (
+            getStageProjectTimestamp(a.createdAt) - getStageProjectTimestamp(b.createdAt) ||
+            a.projectName.localeCompare(b.projectName)
+          );
+        case 'created-desc':
+        default:
+          return (
+            getStageProjectTimestamp(b.createdAt) - getStageProjectTimestamp(a.createdAt) ||
+            a.projectName.localeCompare(b.projectName)
+          );
+      }
+    });
+  }, [q, stageProjects, stageSortBy]);
+
+  const hasActiveFilters = isStageFiltered || statusFilter !== 'all' || slaFilter !== 'all' || searchQuery.trim() !== '';
+
+  const stageHeaderCountText = isStageFiltered
+    ? stageProjectsLoading
+      ? 'Loading...'
+      : stageProjectsError
+        ? '—'
+        : `${stageProjects?.length ?? 0} ${(stageProjects?.length ?? 0) === 1 ? 'project' : 'projects'}`
+    : isLoading
+      ? 'Loading...'
+      : projectsError && projects.length === 0
+        ? '—'
+        : `${filteredProjects.length} ${filteredProjects.length === 1 ? 'project' : 'projects'}`;
+
+  const toolbarCountText = isStageFiltered
+    ? stageProjectsLoading
+      ? 'Loading...'
+      : stageProjectsError
+        ? '—'
+        : searchQuery.trim()
+          ? `${filteredStageProjects.length} of ${stageProjects?.length ?? 0} ${
+              (stageProjects?.length ?? 0) === 1 ? 'project' : 'projects'
+            }`
+          : `${filteredStageProjects.length} ${filteredStageProjects.length === 1 ? 'project' : 'projects'}`
+    : `${filteredProjects.length} ${filteredProjects.length === 1 ? 'project' : 'projects'}`;
 
   const nonArchived = projects.filter((p) => !p.isArchived);
   const lateOrRiskCount = nonArchived.filter((p) => {
@@ -494,21 +719,21 @@ export function ProjectsView({
       {!activeKpiCard && !hasSelection && (
         <>
           <StageChips
-            projects={visiblePool}
-            stages={effectiveStageDefs}
+            apiStages={apiStages}
+            stagesLoading={stagesLoading}
+            stagesError={stagesError}
+            onRetryStages={() => setStagesRefreshToken((prev) => prev + 1)}
             stageCounts={apiStageCounts}
-            stageDisplayNames={apiStageDisplayNames}
-            statusFilter={statusFilter}
-            resultCount={filteredProjects.length}
-            onSelectStage={(nextStage) => {
-              onStatusFilterChange(nextStage);
-              onSelectProject(null);
-            }}
+            allProjectsCount={visiblePool.length}
+            selectedStageCode={selectedStageCode}
+            resultCountLabel={stageHeaderCountText}
+            onSelectAll={handleShowAllStages}
+            onSelectStageItem={handleSelectStageCard}
             onOpenAddStage={onOpenAddStage}
             onOpenEditStages={onOpenEditStages}
           />
 
-          {/* Desktop 8-Card Lifecycle Stages Grid */}
+          {/* Desktop Lifecycle Stages Grid */}
           <section aria-label="Project lifecycle stages" className="hidden lg:block space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2
@@ -519,7 +744,7 @@ export function ProjectsView({
                 Project Stages (SLA · Default Owner · Gate)
               </h2>
               <div className="flex items-center gap-3">
-                {archivedCount > 0 && (
+                {archivedCount > 0 && !isStageFiltered && (
                   <button
                     type="button"
                     onClick={() => {
@@ -537,20 +762,17 @@ export function ProjectsView({
                   </button>
                 )}
 
-                {statusFilter !== 'all' && (
+                {(isStageFiltered || statusFilter !== 'all') && (
                   <button
                     type="button"
-                    onClick={() => {
-                      onStatusFilterChange('all');
-                      onSelectProject(null);
-                    }}
+                    onClick={handleShowAllStages}
                     className="font-label text-label-sm text-brand-ink font-semibold hover:underline"
                   >
                     Show all stages
                   </button>
                 )}
                 <span className="font-label text-label-sm text-ink-muted tabular-nums">
-                  {filteredProjects.length} {filteredProjects.length === 1 ? 'project' : 'projects'}
+                  {stageHeaderCountText}
                 </span>
               </div>
             </div>
@@ -597,31 +819,28 @@ export function ProjectsView({
                 ))}
               </div>
             ) : apiStages && apiStages.length > 0 ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3" role="tablist">
+              <div
+                className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"
+                role="tablist"
+                aria-label="Project stages"
+                onKeyDown={handleStageCardListKeyDown}
+              >
                 {apiStages.map((stage) => {
                   const isSelected =
-                    statusFilter === stage.filterStageId ||
-                    statusFilter === stage.stageName ||
-                    statusFilter === stage.stageCode;
-                  const count = showArchived
-                    ? visiblePool.filter(
-                        (p) =>
-                          p.currentStage === stage.filterStageId ||
-                          p.currentStage === stage.stageName ||
-                          p.currentStage === stage.stageCode,
-                      ).length
-                    : stage.projectCount;
+                    selectedStageCode !== null && selectedStageCode === stage.stageCode;
+                  const count =
+                    apiStageCounts && typeof apiStageCounts[stage.id] === 'number'
+                      ? apiStageCounts[stage.id]
+                      : stage.projectCount;
                   return (
                     <button
                       key={stage.id}
                       type="button"
                       role="tab"
                       aria-selected={isSelected}
-                      onClick={() => {
-                        onStatusFilterChange(isSelected ? 'all' : stage.filterStageId);
-                        onSelectProject(null);
-                      }}
-                      className={`pm-card pm-card-interactive text-left p-3.5 flex flex-col justify-between gap-2 ${
+                      aria-current={isSelected ? 'true' : undefined}
+                      onClick={() => handleSelectStageCard(stage)}
+                      className={`pm-card pm-card-interactive text-left p-3.5 flex flex-col justify-between gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/60 ${
                         isSelected ? 'bg-nav-active-bg border-brand ring-2 ring-brand/30' : ''
                       }`}
                     >
@@ -658,57 +877,11 @@ export function ProjectsView({
                   );
                 })}
               </div>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3" role="tablist">
-                {stages.map((stage, idx) => {
-                  const isSelected = statusFilter === stage.id;
-                  const count = visiblePool.filter((p) => p.currentStage === stage.id).length;
-                  return (
-                    <button
-                      key={stage.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={isSelected}
-                      onClick={() => {
-                        onStatusFilterChange(isSelected ? 'all' : stage.id);
-                        onSelectProject(null);
-                      }}
-                      className={`pm-card pm-card-interactive text-left p-3.5 flex flex-col justify-between gap-2 ${
-                        isSelected ? 'bg-nav-active-bg border-brand ring-2 ring-brand/30' : ''
-                      }`}
-                    >
-                      <div className="space-y-1.5 w-full">
-                        <div className="flex items-start justify-between gap-2">
-                          <span
-                            className={`font-label text-label-lg font-semibold ${
-                              isSelected ? 'text-nav-active-ink' : 'text-ink'
-                            }`}
-                          >
-                            {idx + 1}. {stage.id}
-                          </span>
-                          <span
-                            className={`px-2 py-0.5 rounded-md font-label text-label-sm font-semibold tabular-nums shrink-0 ${
-                              isSelected
-                                ? 'bg-brand text-brand-on'
-                                : 'bg-surface-subtle text-ink-muted'
-                            }`}
-                          >
-                            {count}
-                          </span>
-                        </div>
-                        <p className="font-body text-[12px] leading-[17px] text-ink-muted">
-                          {stage.description}
-                        </p>
-                      </div>
-
-                      <p className="font-label text-[11px] tabular-nums pt-1.5 border-t border-line w-full text-ink-muted">
-                        {stage.slaWorkingDays}d SLA · {stage.defaultOwner} · Gate: {stage.gate}
-                      </p>
-                    </button>
-                  );
-                })}
+            ) : !stagesError ? (
+              <div className="pm-card p-4 text-body-sm text-ink-muted">
+                No project stages configured yet.
               </div>
-            )}
+            ) : null}
 
             {canAdminAct && (
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-1">
@@ -733,7 +906,7 @@ export function ProjectsView({
           </section>
 
           {/* Loading Skeleton */}
-          {isLoading && (
+          {!isStageFiltered && isLoading && (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               <ProjectCardSkeleton />
               <ProjectCardSkeleton />
@@ -742,7 +915,7 @@ export function ProjectsView({
           )}
 
           {/* Project Cards / Table Workspace */}
-          {!isLoading && (
+          {(isStageFiltered || !isLoading) && (
             <section
               ref={projectsWorkspaceRef}
               className="scroll-mt-24 lg:scroll-mt-6 grid grid-cols-1 gap-3.5 items-start"
@@ -751,19 +924,19 @@ export function ProjectsView({
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl bg-surface border border-line">
                 <div className="flex flex-wrap items-center gap-2 min-w-0">
                   <span className="font-label text-label-md font-semibold text-ink tabular-nums">
-                    {filteredProjects.length} {filteredProjects.length === 1 ? 'project' : 'projects'}
+                    {toolbarCountText}
                   </span>
-                  {statusFilter !== 'all' && (
+                  {(isStageFiltered || statusFilter !== 'all') && (
                     <span className="px-2 py-0.5 rounded-md bg-brand-tint text-brand-tint-ink font-label text-label-sm font-medium border border-brand/25">
-                      Stage: {selectedApiStage ? selectedApiStage.stageName : statusFilter}
+                      Stage: {selectedApiStage ? selectedApiStage.stageName : selectedStageCode ?? statusFilter}
                     </span>
                   )}
-                  {slaFilter !== 'all' && (
+                  {!isStageFiltered && slaFilter !== 'all' && (
                     <span className="px-2 py-0.5 rounded-md bg-surface-subtle text-ink-muted font-label text-label-sm border border-line">
                       Health: {slaFilter}
                     </span>
                   )}
-                  {archivedCount > 0 && (
+                  {archivedCount > 0 && !isStageFiltered && (
                     <button
                       type="button"
                       onClick={() => {
@@ -784,48 +957,69 @@ export function ProjectsView({
                     <button
                       type="button"
                       onClick={() => {
-                        onStatusFilterChange('all');
                         setSlaFilter('all');
                         onSearchChange('');
+                        if (isStageFiltered) {
+                          handleShowAllStages();
+                        } else {
+                          onStatusFilterChange('all');
+                        }
                       }}
                       className="font-label text-label-sm text-brand-ink font-semibold hover:underline"
                     >
-                      Reset filters
+                      {isStageFiltered ? 'Show all stages' : 'Reset filters'}
                     </button>
                   )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto">
-                  <Dropdown
-                    size="sm"
-                    ariaLabel="Filter projects by SLA health"
-                    value={slaFilter}
-                    onChange={(next) => setSlaFilter(next as SlaHealthFilter)}
-                    className="flex-1 sm:flex-none sm:min-w-[11rem]"
-                    options={[
-                      { value: 'all', label: 'All Health' },
-                      { value: 'On Track', label: 'On Track' },
-                      { value: 'At Risk', label: 'At Risk' },
-                      { value: 'Late', label: 'Late (SLA Breached)' },
-                      { value: 'Paused', label: 'Paused (On Hold)' },
-                      { value: 'Completed', label: 'Completed' },
-                    ]}
-                  />
+                  {!isStageFiltered && (
+                    <Dropdown
+                      size="sm"
+                      ariaLabel="Filter projects by SLA health"
+                      value={slaFilter}
+                      onChange={(next) => setSlaFilter(next as SlaHealthFilter)}
+                      className="flex-1 sm:flex-none sm:min-w-[11rem]"
+                      options={[
+                        { value: 'all', label: 'All Health' },
+                        { value: 'On Track', label: 'On Track' },
+                        { value: 'At Risk', label: 'At Risk' },
+                        { value: 'Late', label: 'Late (SLA Breached)' },
+                        { value: 'Paused', label: 'Paused (On Hold)' },
+                        { value: 'Completed', label: 'Completed' },
+                      ]}
+                    />
+                  )}
 
-                  <Dropdown
-                    size="sm"
-                    ariaLabel="Sort projects"
-                    value={sortBy}
-                    onChange={(next) => setSortBy(next as ProjectSortOption)}
-                    className="flex-1 sm:flex-none sm:min-w-[12.5rem]"
-                    options={[
-                      { value: 'sla-urgency', label: 'Sort: SLA Urgency' },
-                      { value: 'stage-order', label: 'Sort: Stage Order' },
-                      { value: 'name', label: 'Sort: Name (A–Z)' },
-                      { value: 'progress', label: 'Sort: Substage Progress' },
-                      { value: 'likes', label: 'Sort: Most Liked' },
-                    ]}
-                  />
+                  {isStageFiltered ? (
+                    <Dropdown
+                      size="sm"
+                      ariaLabel="Sort stage projects"
+                      value={stageSortBy}
+                      onChange={(next) => setStageSortBy(next as StageProjectSortOption)}
+                      className="flex-1 sm:flex-none sm:min-w-[12.5rem]"
+                      options={[
+                        { value: 'created-desc', label: 'Sort: Created (Newest)' },
+                        { value: 'created-asc', label: 'Sort: Created (Oldest)' },
+                        { value: 'name', label: 'Sort: Name (A–Z)' },
+                      ]}
+                    />
+                  ) : (
+                    <Dropdown
+                      size="sm"
+                      ariaLabel="Sort projects"
+                      value={sortBy}
+                      onChange={(next) => setSortBy(next as ProjectSortOption)}
+                      className="flex-1 sm:flex-none sm:min-w-[12.5rem]"
+                      options={[
+                        { value: 'sla-urgency', label: 'Sort: SLA Urgency' },
+                        { value: 'stage-order', label: 'Sort: Stage Order' },
+                        { value: 'name', label: 'Sort: Name (A–Z)' },
+                        { value: 'progress', label: 'Sort: Substage Progress' },
+                        { value: 'likes', label: 'Sort: Most Liked' },
+                      ]}
+                    />
+                  )}
 
                   <div
                     role="group"
@@ -867,6 +1061,286 @@ export function ProjectsView({
               </div>
 
               <div className="min-w-0 space-y-3.5">
+                {isStageFiltered ? (
+                  <>
+                    {stageProjectsLoading ? (
+                      <div
+                        role="status"
+                        aria-label="Loading projects in selected stage"
+                        className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5"
+                      >
+                        <ProjectCardSkeleton />
+                        <ProjectCardSkeleton />
+                        <ProjectCardSkeleton />
+                      </div>
+                    ) : stageProjectsError ? (
+                      <div
+                        role="alert"
+                        className="rounded-xl border border-breached-border bg-breached-bg px-4 py-3 text-body-sm text-breached-ink flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      >
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <span className="material-symbols-outlined text-body-lg shrink-0 mt-0.5">
+                            error
+                          </span>
+                          <span>{stageProjectsError}</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void loadProjectsForStage(selectedStageCode)}
+                          className="px-3 py-1.5 rounded-lg border border-breached-border bg-surface hover:bg-surface-subtle text-ink font-label text-label-sm font-semibold shrink-0 self-start sm:self-center transition-colors"
+                        >
+                          Retry
+                        </button>
+                      </div>
+                    ) : (stageProjects?.length ?? 0) === 0 ? (
+                      <EmptyState
+                        icon="folder_open"
+                        title="No projects in this stage"
+                        description={
+                          selectedApiStage
+                            ? `There are currently no projects in ${selectedApiStage.stageName}.`
+                            : 'There are currently no projects in this stage.'
+                        }
+                        actionLabel="Show all stages"
+                        onAction={handleShowAllStages}
+                      />
+                    ) : filteredStageProjects.length === 0 ? (
+                      <EmptyState
+                        icon="search_off"
+                        title="No matching projects in this stage"
+                        description="Try clearing your search query to view all projects in this stage."
+                        actionLabel="Clear search"
+                        onAction={() => onSearchChange('')}
+                      />
+                    ) : viewMode === 'cards' ? (
+                      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
+                        {filteredStageProjects.map((item) => {
+                          const stageLabel =
+                            item.stageName || selectedApiStage?.stageName || item.stageCode;
+                          const captainLabel = item.captainName ?? 'Not assigned';
+                          const fullProject = projectsById.get(item.id);
+                          const isSelected = Boolean(fullProject && item.id === selectedProjectId);
+
+                          return (
+                            <article
+                              key={item.id}
+                              tabIndex={fullProject ? 0 : undefined}
+                              role={fullProject ? 'button' : undefined}
+                              aria-pressed={fullProject ? isSelected : undefined}
+                              onClick={fullProject ? () => onSelectProject(item.id) : undefined}
+                              onKeyDown={
+                                fullProject
+                                  ? (e) => {
+                                      if (e.key === 'Enter' || e.key === ' ') {
+                                        e.preventDefault();
+                                        onSelectProject(item.id);
+                                      }
+                                    }
+                                  : undefined
+                              }
+                              className={`pm-card ${
+                                fullProject ? 'pm-card-interactive cursor-pointer' : ''
+                              } p-4 flex flex-col justify-between min-w-0 ${
+                                isSelected ? 'border-brand ring-2 ring-brand/30' : ''
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2 min-w-0">
+                                <StatusChip tone="brand" label={stageLabel} />
+                                {fullProject && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onSelectProject(item.id);
+                                    }}
+                                    aria-label={`Inspect ${item.projectName}`}
+                                    className="w-9 h-9 rounded-lg flex items-center justify-center text-brand-ink hover:bg-brand-tint transition-colors shrink-0"
+                                  >
+                                    <span className="material-symbols-outlined text-[19px]">
+                                      visibility
+                                    </span>
+                                  </button>
+                                )}
+                              </div>
+
+                              <div className="mt-2.5 min-w-0 space-y-2">
+                                <h3 className="font-headline text-title-md text-ink line-clamp-2">
+                                  {item.projectName}
+                                </h3>
+                                <p className="font-body text-[14px] leading-[1.48] md:text-body-sm text-ink-muted line-clamp-2">
+                                  {item.description || 'No description provided.'}
+                                </p>
+                              </div>
+
+                              <div className="mt-3 pt-2.5 border-t border-line flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 min-w-0">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <Avatar
+                                    name={item.captainName ?? '?'}
+                                    size="xs"
+                                    accent={item.captainName ? 'captain' : 'neutral'}
+                                  />
+                                  <span
+                                    className={`font-label text-label-sm font-medium truncate ${
+                                      item.captainName ? 'text-ink' : 'text-ink-muted'
+                                    }`}
+                                  >
+                                    {captainLabel}
+                                  </span>
+                                </div>
+
+                                <div className="flex items-center gap-3 text-ink-muted font-label text-label-sm tabular-nums shrink-0">
+                                  <span className="inline-flex items-center gap-1">
+                                    <span className="material-symbols-outlined text-[16px]">
+                                      groups
+                                    </span>
+                                    <span>
+                                      {item.memberCount}{' '}
+                                      {item.memberCount === 1 ? 'member' : 'members'}
+                                    </span>
+                                  </span>
+                                  <span className="inline-flex items-center gap-1">
+                                    <span className="material-symbols-outlined text-[15px]">
+                                      calendar_today
+                                    </span>
+                                    <span>{formatStageProjectDate(item.createdAt)}</span>
+                                  </span>
+                                </div>
+                              </div>
+                            </article>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="pm-card overflow-hidden stack-table-mobile">
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-left border-collapse">
+                            <thead className="bg-surface-subtle border-b border-line font-label text-label-sm text-ink-muted">
+                              <tr>
+                                <th className="py-2.5 px-3.5">Project</th>
+                                <th className="py-2.5 px-3.5">Stage</th>
+                                <th className="py-2.5 px-3.5">Captain</th>
+                                <th className="py-2.5 px-3.5">Members</th>
+                                <th className="py-2.5 px-3.5">Created</th>
+                                <th className="py-2.5 px-3.5 text-right">Actions</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-line font-body text-body-sm">
+                              {filteredStageProjects.map((item) => {
+                                const stageLabel =
+                                  item.stageName || selectedApiStage?.stageName || item.stageCode;
+                                const captainLabel = item.captainName ?? 'Not assigned';
+                                const fullProject = projectsById.get(item.id);
+                                const isSelected = Boolean(
+                                  fullProject && item.id === selectedProjectId,
+                                );
+
+                                return (
+                                  <tr
+                                    key={item.id}
+                                    onClick={
+                                      fullProject ? () => onSelectProject(item.id) : undefined
+                                    }
+                                    className={`transition-colors ${
+                                      fullProject ? 'cursor-pointer' : ''
+                                    } ${
+                                      isSelected
+                                        ? 'bg-nav-active-bg/50 border-l-2 border-l-brand'
+                                        : 'hover:bg-surface-subtle/60'
+                                    }`}
+                                  >
+                                    <td data-label="Project" className="py-3 px-3.5 min-w-[200px]">
+                                      {fullProject ? (
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            onSelectProject(item.id);
+                                          }}
+                                          className="font-label text-label-md font-semibold text-ink hover:text-brand-ink text-left block"
+                                        >
+                                          {item.projectName}
+                                        </button>
+                                      ) : (
+                                        <span className="font-label text-label-md font-semibold text-ink block">
+                                          {item.projectName}
+                                        </span>
+                                      )}
+                                      <p className="font-body text-label-sm text-ink-muted truncate max-w-xs">
+                                        {item.description || 'No description provided.'}
+                                      </p>
+                                    </td>
+                                    <td
+                                      data-label="Stage"
+                                      className="py-3 px-3.5 whitespace-nowrap"
+                                    >
+                                      <StatusChip tone="brand" label={stageLabel} />
+                                    </td>
+                                    <td
+                                      data-label="Captain"
+                                      className="py-3 px-3.5 whitespace-nowrap"
+                                    >
+                                      <div className="flex items-center gap-1.5 min-w-0">
+                                        <Avatar
+                                          name={item.captainName ?? '?'}
+                                          size="xs"
+                                          accent={item.captainName ? 'captain' : 'neutral'}
+                                        />
+                                        <span
+                                          className={`font-label text-label-sm truncate ${
+                                            item.captainName
+                                              ? 'text-ink font-medium'
+                                              : 'text-ink-muted'
+                                          }`}
+                                        >
+                                          {captainLabel}
+                                        </span>
+                                      </div>
+                                    </td>
+                                    <td
+                                      data-label="Members"
+                                      className="py-3 px-3.5 whitespace-nowrap tabular-nums text-ink-muted font-label text-label-sm"
+                                    >
+                                      {item.memberCount}
+                                    </td>
+                                    <td
+                                      data-label="Created"
+                                      className="py-3 px-3.5 whitespace-nowrap tabular-nums text-ink-muted font-label text-label-sm"
+                                    >
+                                      {formatStageProjectDate(item.createdAt)}
+                                    </td>
+                                    <td
+                                      data-label="Actions"
+                                      className="py-3 px-3.5 whitespace-nowrap text-right"
+                                      onClick={(e) => e.stopPropagation()}
+                                    >
+                                      {fullProject ? (
+                                        <button
+                                          type="button"
+                                          onClick={() => onSelectProject(item.id)}
+                                          aria-label={`Inspect ${item.projectName}`}
+                                          className="w-9 h-9 rounded-lg inline-flex items-center justify-center text-brand-ink hover:bg-brand-tint transition-colors"
+                                        >
+                                          <span className="material-symbols-outlined text-[19px]">
+                                            visibility
+                                          </span>
+                                        </button>
+                                      ) : (
+                                        <span className="text-ink-subtle font-label text-label-sm">
+                                          —
+                                        </span>
+                                      )}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <>
                 {projectsError && (
                   <div
                     role="alert"
@@ -1123,6 +1597,8 @@ export function ProjectsView({
                       </table>
                     </div>
                   </div>
+                )}
+                  </>
                 )}
               </div>
             </section>

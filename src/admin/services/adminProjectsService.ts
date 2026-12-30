@@ -13,6 +13,20 @@ import type {
 
 export const ADMIN_CAPTAIN_OPTIONS_ENDPOINT = '/api/auth/admin/project-captain-options';
 export const ADMIN_PROJECTS_ENDPOINT = '/api/auth/admin/projects';
+export const PROJECTS_BY_STAGE_ENDPOINT = '/api/auth/get-projects-by-stage';
+
+export interface StageProjectItem {
+  id: string;
+  projectName: string;
+  description: string;
+  currentStageId: string | number | null;
+  stageCode: string;
+  stageName: string;
+  createdBy: string | number | null;
+  createdAt: string | null;
+  memberCount: number;
+  captainName: string | null;
+}
 
 export const PROJECT_NAME_MAX_LENGTH = 255;
 export const PROJECT_DESCRIPTION_MAX_LENGTH = 5000;
@@ -665,19 +679,232 @@ export async function createAdminProject(
   }
 }
 
+const MAX_ADMIN_PROJECT_PAGES = 100;
+
+interface ParsedPaginationMeta {
+  page: number;
+  totalPages?: number;
+  total?: number;
+  limit?: number;
+  hasMore?: boolean;
+  nextPage?: number;
+  nextCursor?: string;
+}
+
+function toPositiveInt(value: unknown): number | undefined {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num < 1) return undefined;
+  return Math.trunc(num);
+}
+
+function toNonNegativeInt(value: unknown): number | undefined {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num < 0) return undefined;
+  return Math.trunc(num);
+}
+
+function extractProjectsPaginationMeta(
+  payload: unknown,
+  fallbackPage: number,
+): ParsedPaginationMeta {
+  const root =
+    payload && typeof payload === 'object' && !Array.isArray(payload)
+      ? (payload as Record<string, unknown>)
+      : null;
+  const source =
+    root?.pagination && typeof root.pagination === 'object' && !Array.isArray(root.pagination)
+      ? (root.pagination as Record<string, unknown>)
+      : root?.meta && typeof root.meta === 'object' && !Array.isArray(root.meta)
+        ? (root.meta as Record<string, unknown>)
+        : root;
+
+  if (!source) {
+    return { page: fallbackPage };
+  }
+
+  const page =
+    toPositiveInt(source.page ?? source.currentPage ?? source.current_page) ?? fallbackPage;
+  const totalPages = toPositiveInt(
+    source.totalPages ?? source.total_pages ?? source.pageCount ?? source.page_count,
+  );
+  const total = toNonNegativeInt(
+    source.total ?? source.totalCount ?? source.total_count ?? source.totalItems ?? source.total_items,
+  );
+  const limit = toPositiveInt(
+    source.limit ?? source.pageSize ?? source.page_size ?? source.perPage ?? source.per_page,
+  );
+  const rawHasMore =
+    source.hasMore ??
+    source.has_more ??
+    source.hasNext ??
+    source.has_next ??
+    source.hasNextPage ??
+    source.has_next_page;
+  const hasMore = typeof rawHasMore === 'boolean' ? rawHasMore : undefined;
+  const nextPage = toPositiveInt(source.nextPage ?? source.next_page);
+  const rawCursor = source.nextCursor ?? source.next_cursor;
+  const nextCursor =
+    typeof rawCursor === 'string' && rawCursor.trim() ? rawCursor.trim() : undefined;
+
+  return { page, totalPages, total, limit, hasMore, nextPage, nextCursor };
+}
+
+function buildNextProjectsPagePath(
+  meta: ParsedPaginationMeta,
+  lastBatchLength: number,
+  seenCursors: Set<string>,
+): string | null {
+  if (meta.nextCursor && !seenCursors.has(meta.nextCursor)) {
+    seenCursors.add(meta.nextCursor);
+    return `${ADMIN_PROJECTS_ENDPOINT}?cursor=${encodeURIComponent(meta.nextCursor)}`;
+  }
+
+  const limitParam = meta.limit ? `&limit=${encodeURIComponent(String(meta.limit))}` : '';
+
+  if (meta.nextPage && meta.nextPage > meta.page) {
+    return `${ADMIN_PROJECTS_ENDPOINT}?page=${encodeURIComponent(String(meta.nextPage))}${limitParam}`;
+  }
+
+  if (meta.totalPages && meta.page < meta.totalPages) {
+    return `${ADMIN_PROJECTS_ENDPOINT}?page=${encodeURIComponent(String(meta.page + 1))}${limitParam}`;
+  }
+
+  if (
+    meta.total !== undefined &&
+    meta.limit &&
+    lastBatchLength > 0 &&
+    meta.page * meta.limit < meta.total
+  ) {
+    return `${ADMIN_PROJECTS_ENDPOINT}?page=${encodeURIComponent(String(meta.page + 1))}${limitParam}`;
+  }
+
+  if (meta.hasMore === true && lastBatchLength > 0) {
+    return `${ADMIN_PROJECTS_ENDPOINT}?page=${encodeURIComponent(String(meta.page + 1))}${limitParam}`;
+  }
+
+  return null;
+}
+
+export function buildProjectsByStagePath(stageCode: string): string {
+  const cleaned = stageCode.trim();
+  if (!cleaned) {
+    throw new Error('Stage code is required to fetch projects by stage.');
+  }
+  return `${PROJECTS_BY_STAGE_ENDPOINT}/${encodeURIComponent(cleaned)}`;
+}
+
+export function normalizeProjectsByStageResponse(payload: unknown): StageProjectItem[] {
+  const record =
+    payload && typeof payload === 'object' && !Array.isArray(payload)
+      ? (payload as Record<string, unknown>)
+      : null;
+  const rawList = Array.isArray(payload)
+    ? payload
+    : Array.isArray(record?.projects)
+      ? record.projects
+      : [];
+
+  return rawList
+    .filter((entry): entry is Record<string, unknown> =>
+      Boolean(entry && typeof entry === 'object'),
+    )
+    .map((entry, idx) => {
+      const id = String(entry.id ?? `stage-proj-${idx + 1}`);
+      const projectName = String(entry.project_name ?? '').trim();
+      const description = String(entry.description ?? '').trim();
+      const rawStageId = entry.current_stage_id;
+      const currentStageId: string | number | null =
+        typeof rawStageId === 'number' || typeof rawStageId === 'string' ? rawStageId : null;
+      const stageCode = String(entry.stage_code ?? '').trim();
+      const stageName = String(entry.stage_name ?? '').trim();
+      const rawCreatedBy = entry.created_by;
+      const createdBy: string | number | null =
+        typeof rawCreatedBy === 'number' || typeof rawCreatedBy === 'string' ? rawCreatedBy : null;
+      const createdAt =
+        typeof entry.created_at === 'string' && entry.created_at.trim()
+          ? entry.created_at.trim()
+          : null;
+      const rawMemberCount = Number(entry.member_count ?? 0);
+      const memberCount =
+        Number.isFinite(rawMemberCount) && rawMemberCount >= 0 ? Math.trunc(rawMemberCount) : 0;
+      const rawCaptainName = entry.captain_name;
+      const captainName =
+        typeof rawCaptainName === 'string' && rawCaptainName.trim()
+          ? rawCaptainName.trim()
+          : null;
+
+      return {
+        id,
+        projectName,
+        description,
+        currentStageId,
+        stageCode,
+        stageName,
+        createdBy,
+        createdAt,
+        memberCount,
+        captainName,
+      };
+    });
+}
+
+export async function fetchProjectsByStage(
+  stageCode: string,
+  options?: { signal?: AbortSignal },
+): Promise<StageProjectItem[]> {
+  const endpointPath = buildProjectsByStagePath(stageCode);
+  try {
+    const payload = await apiRequest<unknown>(endpointPath, {
+      method: 'GET',
+      signal: options?.signal,
+    });
+    return normalizeProjectsByStageResponse(payload);
+  } catch (err) {
+    if (isAbortError(err)) throw err;
+    throw toAdminProjectsApiError(err, endpointPath);
+  }
+}
+
 export async function fetchAdminProjects(options?: {
   signal?: AbortSignal;
   knownStages?: readonly AdminWorkflowStage[];
 }): Promise<Project[]> {
+  const merged: Project[] = [];
+  const seenIds = new Set<string>();
+  const seenCursors = new Set<string>();
+  let nextPath: string | null = ADMIN_PROJECTS_ENDPOINT;
+  let pageNumber = 1;
+
   try {
-    const payload = await apiRequest<unknown>(ADMIN_PROJECTS_ENDPOINT, {
-      method: 'GET',
-      signal: options?.signal,
-    });
-    return normalizeAdminProjectsResponse(payload, options?.knownStages);
+    while (nextPath && pageNumber <= MAX_ADMIN_PROJECT_PAGES) {
+      const payload = await apiRequest<unknown>(nextPath, {
+        method: 'GET',
+        signal: options?.signal,
+      });
+      const batch = normalizeAdminProjectsResponse(payload, options?.knownStages);
+      let addedCount = 0;
+
+      for (const project of batch) {
+        if (!seenIds.has(project.id)) {
+          seenIds.add(project.id);
+          merged.push(project);
+          addedCount += 1;
+        }
+      }
+
+      if (pageNumber > 1 && addedCount === 0) {
+        break;
+      }
+
+      const meta = extractProjectsPaginationMeta(payload, pageNumber);
+      nextPath = buildNextProjectsPagePath(meta, batch.length, seenCursors);
+      pageNumber += 1;
+    }
+
+    return merged;
   } catch (err) {
     if (isAbortError(err)) throw err;
-    throw toAdminProjectsApiError(err, ADMIN_PROJECTS_ENDPOINT);
+    throw toAdminProjectsApiError(err, nextPath ?? ADMIN_PROJECTS_ENDPOINT);
   }
 }
 

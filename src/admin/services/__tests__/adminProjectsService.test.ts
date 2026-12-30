@@ -6,15 +6,19 @@ import {
   ADMIN_PROJECTS_ENDPOINT,
   AdminProjectsApiError,
   buildCreateAdminProjectPayload,
+  buildProjectsByStagePath,
   createAdminProject,
   fetchAdminProjects,
   fetchProjectCaptainOptions,
+  fetchProjectsByStage,
   formatCaptainOptionLabel,
   formatCreateStageOptionLabel,
   normalizeAdminProjectsResponse,
   normalizeCaptainOptionsResponse,
+  normalizeProjectsByStageResponse,
   PROJECT_DESCRIPTION_MAX_LENGTH,
   PROJECT_NAME_MAX_LENGTH,
+  PROJECTS_BY_STAGE_ENDPOINT,
   toAdminProjectsApiError,
   validateCreateAdminProjectInput,
 } from '../adminProjectsService.ts';
@@ -394,6 +398,184 @@ test('fetchProjectCaptainOptions, createAdminProject, and fetchAdminProjects cal
         err.status === 404 &&
         err.isRouteNotFound === true,
     );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('buildProjectsByStagePath encodes stage codes and rejects empty values', () => {
+  assert.equal(
+    buildProjectsByStagePath('PLANNING'),
+    `${PROJECTS_BY_STAGE_ENDPOINT}/PLANNING`,
+  );
+  assert.equal(
+    buildProjectsByStagePath('  Legal Review/v2  '),
+    `${PROJECTS_BY_STAGE_ENDPOINT}/Legal%20Review%2Fv2`,
+  );
+  assert.throws(() => buildProjectsByStagePath('   '), /Stage code is required/);
+});
+
+test('normalizeProjectsByStageResponse preserves returned fields and null captain_name', () => {
+  const result = normalizeProjectsByStageResponse({
+    projects: [
+      {
+        id: 12,
+        project_name: 'Support Copilot',
+        description: 'Answers Tier-1 support tickets.',
+        current_stage_id: 3,
+        stage_code: 'DESIGN',
+        stage_name: 'Design',
+        created_by: 4,
+        created_at: '2026-12-20T09:30:00.000Z',
+        member_count: 5,
+        captain_name: 'Aarav Mehta',
+      },
+      {
+        id: 13,
+        project_name: 'Policy Digest',
+        description: 'Summarizes weekly compliance memos.',
+        current_stage_id: 3,
+        stage_code: 'DESIGN',
+        stage_name: 'Design',
+        created_by: 4,
+        created_at: '2026-12-21T11:00:00.000Z',
+        member_count: 0,
+        captain_name: null,
+      },
+    ],
+  });
+
+  assert.equal(result.length, 2);
+  assert.deepEqual(result[0], {
+    id: '12',
+    projectName: 'Support Copilot',
+    description: 'Answers Tier-1 support tickets.',
+    currentStageId: 3,
+    stageCode: 'DESIGN',
+    stageName: 'Design',
+    createdBy: 4,
+    createdAt: '2026-12-20T09:30:00.000Z',
+    memberCount: 5,
+    captainName: 'Aarav Mehta',
+  });
+  assert.equal(result[1].captainName, null);
+  assert.equal(result[1].memberCount, 0);
+});
+
+test('fetchProjectsByStage calls GET /api/auth/get-projects-by-stage/{stageCode}', async () => {
+  const originalFetch = globalThis.fetch;
+  const requestedUrls: string[] = [];
+
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    requestedUrls.push(String(input));
+    return new Response(
+      JSON.stringify({
+        projects: [
+          {
+            id: 77,
+            project_name: 'Contract Reviewer',
+            description: 'Flags risky clauses.',
+            current_stage_id: 9,
+            stage_code: 'LEGAL_REVIEW',
+            stage_name: 'Legal Review',
+            created_by: 1,
+            created_at: '2026-12-25T10:00:00.000Z',
+            member_count: 3,
+            captain_name: null,
+          },
+        ],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  }) as typeof fetch;
+
+  try {
+    const items = await fetchProjectsByStage('LEGAL_REVIEW');
+    assert.equal(requestedUrls.length, 1);
+    assert.match(requestedUrls[0], /\/api\/auth\/get-projects-by-stage\/LEGAL_REVIEW$/);
+    assert.equal(items.length, 1);
+    assert.equal(items[0].projectName, 'Contract Reviewer');
+    assert.equal(items[0].captainName, null);
+    assert.equal(items[0].memberCount, 3);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('fetchAdminProjects fetches all pages for page-based and cursor-based pagination', async () => {
+  const originalFetch = globalThis.fetch;
+  const requestedUrls: string[] = [];
+
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    requestedUrls.push(url);
+
+    if (url.endsWith('/api/auth/admin/projects')) {
+      return new Response(
+        JSON.stringify({
+          projects: [
+            { id: 1, name: 'Project One', description: 'First', stageName: 'Initiation' },
+          ],
+          pagination: { page: 1, totalPages: 2, limit: 1 },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    if (url.includes('page=2')) {
+      return new Response(
+        JSON.stringify({
+          projects: [
+            { id: 1, name: 'Project One', description: 'Duplicate', stageName: 'Initiation' },
+            { id: 2, name: 'Project Two', description: 'Second', stageName: 'Planning' },
+          ],
+          pagination: { page: 2, totalPages: 2, limit: 1 },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    return new Response(JSON.stringify({ projects: [] }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }) as typeof fetch;
+
+  try {
+    const pageResults = await fetchAdminProjects();
+    assert.equal(pageResults.length, 2);
+    assert.deepEqual(pageResults.map((p) => p.id), ['1', '2']);
+    assert.equal(requestedUrls.length, 2);
+    assert.match(requestedUrls[0], /\/api\/auth\/admin\/projects$/);
+    assert.match(requestedUrls[1], /\/api\/auth\/admin\/projects\?page=2&limit=1$/);
+
+    const cursorUrls: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      cursorUrls.push(url);
+      if (!url.includes('cursor=')) {
+        return new Response(
+          JSON.stringify({
+            projects: [{ id: 10, name: 'Cursor One', description: 'A', stageName: 'Design' }],
+            nextCursor: 'abc+123',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          projects: [{ id: 11, name: 'Cursor Two', description: 'B', stageName: 'Testing' }],
+          nextCursor: null,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }) as typeof fetch;
+
+    const cursorResults = await fetchAdminProjects();
+    assert.equal(cursorResults.length, 2);
+    assert.deepEqual(cursorResults.map((p) => p.id), ['10', '11']);
+    assert.equal(cursorUrls.length, 2);
+    assert.match(cursorUrls[1], /\/api\/auth\/admin\/projects\?cursor=abc%2B123$/);
   } finally {
     globalThis.fetch = originalFetch;
   }
