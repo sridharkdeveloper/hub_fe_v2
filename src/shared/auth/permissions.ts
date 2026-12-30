@@ -289,10 +289,10 @@ export function resolveEffectiveAdminSession(params: {
   isDev?: boolean;
 }): RoleSession {
   const { realUser, persistedSession, isDev = isDevRoleSwitcherEnabled() } = params;
-  const fallbackName = realUser?.userName || realUser?.user_name || 'Admin';
-  const fallbackEmail = realUser?.email || realUser?.user_email || '';
+  const fallbackName = realUser?.userName?.trim() || realUser?.user_name?.trim() || 'Admin';
+  const fallbackEmail = realUser?.email?.trim() || realUser?.user_email?.trim() || '';
 
-  if (!isDev) {
+  if (!isDev || persistedSession.role === 'Admin' || !persistedSession.role) {
     return {
       role: isUserAdmin(realUser) ? 'Admin' : 'Member',
       userName: fallbackName,

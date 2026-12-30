@@ -328,7 +328,15 @@ function AdminConsoleWorkspace({ theme, onToggleTheme }: AdminConsoleWorkspacePr
   // Dev-only Role switcher (Admin / Captain / Member)
   const handleSwitchRole = (role: UserRole) => {
     if (!isDevRoleSwitcherEnabled()) return;
-    const preset = ROLE_PRESETS[role];
+    const preset: RoleSession =
+      role === 'Admin' && authUser
+        ? {
+            role: 'Admin',
+            userName: authUser.userName || authUser.user_name || 'Admin',
+            userEmail: authUser.email || authUser.user_email || '',
+            functionalTeam: devPersistedSession.functionalTeam || 'Spark Me',
+          }
+        : ROLE_PRESETS[role];
     dataService.saveSession(preset);
     setDevPersistedSession(preset);
     showToast(`Switched preview role to ${role} (${preset.userName})`, { tone: 'info' });

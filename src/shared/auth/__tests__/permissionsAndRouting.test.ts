@@ -216,6 +216,28 @@ test('effective admin session ignores persisted preview overrides when not in de
   assert.equal(prodResolved.userName, 'Alice Admin');
   assert.equal(canExecuteAdminMutation(activeAdmin, prodResolved), true);
   assert.equal(canExecuteAdminMutation(activeCaptain, prodResolved), false);
+
+  const devAdminResolved = resolveEffectiveAdminSession({
+    realUser: activeAdmin,
+    persistedSession: {
+      role: 'Admin',
+      userName: 'Priya Nair',
+      userEmail: 'priya.nair@liminalityglobal.com',
+      functionalTeam: 'Spark Me',
+    },
+    isDev: true,
+  });
+  assert.equal(devAdminResolved.role, 'Admin');
+  assert.equal(devAdminResolved.userName, 'Alice Admin');
+  assert.equal(devAdminResolved.userEmail, 'alice@company.com');
+
+  const devPreviewResolved = resolveEffectiveAdminSession({
+    realUser: activeAdmin,
+    persistedSession: captainPreviewSession,
+    isDev: true,
+  });
+  assert.equal(devPreviewResolved.role, 'Captain');
+  assert.equal(devPreviewResolved.userName, 'Fake Preview');
 });
 
 test('unified theme helpers persist and apply theme uniformly across user and admin keys', async () => {
