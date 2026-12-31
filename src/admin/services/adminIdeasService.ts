@@ -508,5 +508,83 @@ export async function fetchAdminIdeaDetail(
   }
 }
 
-export { isAbortError };
+export interface ToggleAdminIdeaLikeResult {
+  ideaId: string;
+  liked: boolean;
+  likeCount: number | null;
+}
 
+function toBooleanIfPresent(value: unknown): boolean | null {
+  if (typeof value === 'boolean') return value;
+  if (value === 1 || value === 'true') return true;
+  if (value === 0 || value === 'false') return false;
+  return null;
+}
+
+function toNonNegativeIntIfPresent(value: unknown): number | null {
+  if (value === undefined || value === null || value === '') return null;
+  const num = Number(value);
+  if (!Number.isFinite(num) || num < 0) return null;
+  return Math.trunc(num);
+}
+
+export function normalizeToggleIdeaLikeResponse(
+  payload: unknown,
+  fallbackIdeaId: string,
+): ToggleAdminIdeaLikeResult {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new Error('Invalid like response format.');
+  }
+  const root = payload as Record<string, unknown>;
+  if (root.success === false) {
+    throw new Error(
+      typeof root.message === 'string' && root.message.trim()
+        ? root.message.trim()
+        : 'Unable to update like.',
+    );
+  }
+  const rec =
+    root.data && typeof root.data === 'object' && !Array.isArray(root.data)
+      ? (root.data as Record<string, unknown>)
+      : root;
+
+  const liked = toBooleanIfPresent(
+    rec.liked ?? rec.likedByMe ?? rec.liked_by_me ?? rec.isLiked ?? rec.is_liked,
+  );
+  if (liked === null) {
+    throw new Error('Invalid like response: missing liked status.');
+  }
+
+  const likeCount = toNonNegativeIntIfPresent(
+    rec.likeCount ?? rec.likesCount ?? rec.like_count ?? rec.likes_count,
+  );
+  const rawIdeaId = rec.ideaId ?? rec.idea_id ?? rec.id;
+  const ideaId =
+    rawIdeaId !== undefined && rawIdeaId !== null && String(rawIdeaId).trim()
+      ? String(rawIdeaId).trim()
+      : fallbackIdeaId;
+
+  return { ideaId, liked, likeCount };
+}
+
+export async function toggleAdminIdeaLike(
+  ideaId: string,
+  options?: { signal?: AbortSignal },
+): Promise<ToggleAdminIdeaLikeResult> {
+  const endpoint = `${ADMIN_IDEA_DETAIL_ENDPOINT}/${encodeURIComponent(ideaId)}/like`;
+  try {
+    const payload = await apiRequest<unknown>(endpoint, {
+      method: 'POST',
+      signal: options?.signal,
+    });
+    return normalizeToggleIdeaLikeResponse(payload, ideaId);
+  } catch (err) {
+    if (isAbortError(err)) throw err;
+    if (err instanceof ApiClientError) {
+      throw new Error(err.message || 'Unable to update like.');
+    }
+    throw err instanceof Error ? err : new Error('Unable to update like.');
+  }
+}
+
+export { isAbortError };

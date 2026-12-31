@@ -29,6 +29,7 @@ import { ROLE_PRESETS, STAGES } from './data/seedData';
 import {
   fetchAdminIdeas,
   isAbortError as isAdminIdeasAbortError,
+  toggleAdminIdeaLike,
 } from './services/adminIdeasService';
 import {
   ADMIN_PROJECTS_ENDPOINT,
@@ -259,6 +260,7 @@ function AdminConsoleWorkspace({ theme, onToggleTheme }: AdminConsoleWorkspacePr
   const [adminIdeasLoading, setAdminIdeasLoading] = useState(true);
   const [adminIdeasError, setAdminIdeasError] = useState<string | null>(null);
   const adminIdeasAbortRef = useRef<AbortController | null>(null);
+  const likingIdeaIdsRef = useRef<Set<string>>(new Set());
 
   const canManageAdminStages = canActAsAdmin && session.role === 'Admin';
   const activeStages = appState.stages?.length ? appState.stages : STAGES;
@@ -981,6 +983,83 @@ function AdminConsoleWorkspace({ theme, onToggleTheme }: AdminConsoleWorkspacePr
     });
   };
 
+  const handleToggleIdeaLike = async (ideaId: string) => {
+    if (!assertCanExecuteAdminAction()) return;
+    if (likingIdeaIdsRef.current.has(ideaId)) return;
+
+    const currentIdea = adminIdeas?.find((item) => item.id === ideaId);
+    if (!currentIdea) return;
+
+    const prevLiked = Boolean(currentIdea.likedByMe);
+    const prevCount =
+      typeof currentIdea.likeCount === 'number'
+        ? currentIdea.likeCount
+        : currentIdea.votes;
+    const optimisticLiked = !prevLiked;
+    const optimisticCount = Math.max(0, prevCount + (optimisticLiked ? 1 : -1));
+
+    likingIdeaIdsRef.current.add(ideaId);
+    setAdminIdeas((prev) =>
+      prev
+        ? prev.map((item) =>
+            item.id === ideaId
+              ? {
+                  ...item,
+                  likedByMe: optimisticLiked,
+                  likeCount: optimisticCount,
+                  votes: optimisticCount,
+                }
+              : item,
+          )
+        : prev,
+    );
+
+    try {
+      const result = await toggleAdminIdeaLike(ideaId);
+      const nextCount =
+        result.likeCount !== null
+          ? result.likeCount
+          : result.liked === prevLiked
+            ? prevCount
+            : Math.max(0, prevCount + (result.liked ? 1 : -1));
+
+      setAdminIdeas((prev) =>
+        prev
+          ? prev.map((item) =>
+              item.id === ideaId
+                ? {
+                    ...item,
+                    likedByMe: result.liked,
+                    likeCount: nextCount,
+                    votes: nextCount,
+                  }
+                : item,
+            )
+          : prev,
+      );
+    } catch (err) {
+      setAdminIdeas((prev) =>
+        prev
+          ? prev.map((item) =>
+              item.id === ideaId
+                ? {
+                    ...item,
+                    likedByMe: prevLiked,
+                    likeCount: prevCount,
+                    votes: prevCount,
+                  }
+                : item,
+            )
+          : prev,
+      );
+      showToast(err instanceof Error ? err.message : 'Unable to update like.', {
+        tone: 'error',
+      });
+    } finally {
+      likingIdeaIdsRef.current.delete(ideaId);
+    }
+  };
+
   // Teams & Directory handlers
   const handleAddEmployee = (emp: Omit<DirectoryEmployee, 'id'>) => {
     if (!assertCanExecuteAdminAction()) return;
@@ -1283,7 +1362,7 @@ function AdminConsoleWorkspace({ theme, onToggleTheme }: AdminConsoleWorkspacePr
             onApproveIdea={handleApproveIdea}
             onArchiveIdea={handleArchiveIdea}
             onUnarchiveIdea={handleUnarchiveIdea}
-            onToggleLike={undefined}
+            onToggleLike={(ideaId) => void handleToggleIdeaLike(ideaId)}
             onOpenProject={(projectId) => openProjectById(projectId, 'ideas')}
             focusedIdeaId={focusedIdeaId}
             onClearFocusedIdea={() => setFocusedIdeaId(null)}

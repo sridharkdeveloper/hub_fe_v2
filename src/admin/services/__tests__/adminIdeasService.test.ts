@@ -9,6 +9,8 @@ import {
   mapStageToIdeaStatus,
   normalizeAdminIdeaDetailResponse,
   normalizeAdminIdeasResponse,
+  normalizeToggleIdeaLikeResponse,
+  toggleAdminIdeaLike,
 } from '../adminIdeasService.ts';
 
 test('mapStageToIdeaStatus maps backend stage strings to Idea Approvals tabs', () => {
@@ -406,6 +408,63 @@ test('fetchAdminIdeaDetail fetches detail and falls back to comments endpoint wh
       })) as typeof fetch;
 
     await assert.rejects(() => fetchAdminIdeaDetail('999'), /Idea not found/i);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('normalizeToggleIdeaLikeResponse handles nested, flat, and missing-count payloads', () => {
+  assert.deepEqual(
+    normalizeToggleIdeaLikeResponse(
+      { data: { ideaId: 65, liked: true, likeCount: 4 } },
+      '65',
+    ),
+    { ideaId: '65', liked: true, likeCount: 4 },
+  );
+
+  assert.deepEqual(
+    normalizeToggleIdeaLikeResponse({ likedByMe: false, likes_count: 3 }, '64'),
+    { ideaId: '64', liked: false, likeCount: 3 },
+  );
+
+  assert.deepEqual(
+    normalizeToggleIdeaLikeResponse({ data: { liked: true } }, '63'),
+    { ideaId: '63', liked: true, likeCount: null },
+  );
+
+  assert.throws(
+    () => normalizeToggleIdeaLikeResponse({ data: {} }, '63'),
+    /missing liked status/i,
+  );
+});
+
+test('toggleAdminIdeaLike sends POST /api/auth/idea/:id/like and propagates errors', async () => {
+  const originalFetch = globalThis.fetch;
+  let capturedUrl = '';
+  let capturedMethod = '';
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    capturedUrl = String(input);
+    capturedMethod = init?.method ?? 'GET';
+    return new Response(
+      JSON.stringify({ data: { ideaId: 65, liked: true, likeCount: 1 } }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  }) as typeof fetch;
+
+  try {
+    const result = await toggleAdminIdeaLike('65');
+    assert.match(capturedUrl, /\/api\/auth\/idea\/65\/like$/);
+    assert.equal(capturedMethod, 'POST');
+    assert.deepEqual(result, { ideaId: '65', liked: true, likeCount: 1 });
+
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ message: 'Unauthorized' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      })) as typeof fetch;
+
+    await assert.rejects(() => toggleAdminIdeaLike('65'), /Unauthorized/i);
   } finally {
     globalThis.fetch = originalFetch;
   }
