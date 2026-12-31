@@ -1023,7 +1023,7 @@ export function IdeaDetailModal({
                   ? 'lg:flex lg:w-full lg:flex-1'
                   : useResizableSplit
                     ? 'lg:flex lg:min-w-[320px]'
-                    : 'lg:flex lg:w-3/4 lg:flex-none'
+                    : 'lg:flex lg:flex-1 lg:min-w-0'
             } min-w-0 p-3 lg:p-3.5 flex-col lg:min-h-0`}
           >
             <div className="pm-card bg-surface border border-line rounded-xl flex flex-col flex-1 min-h-0 overflow-hidden">
@@ -1205,88 +1205,61 @@ export function IdeaDetailModal({
                   ? 'lg:flex lg:w-full lg:flex-1 lg:pl-3.5'
                   : useResizableSplit
                     ? 'lg:flex lg:flex-1 lg:min-w-[480px] lg:pl-0'
-                    : 'lg:flex lg:w-1/4 lg:min-w-[280px] lg:flex-none lg:pl-0'
+                    : 'lg:flex lg:w-1/4 lg:min-w-[390px] lg:flex-none lg:pl-0'
               } w-full min-w-0 p-3 lg:pt-3.5 lg:pr-3.5 lg:pb-3.5 flex-col lg:min-h-0`}
             >
               <div className="pm-card bg-surface border border-line rounded-xl flex flex-col flex-1 min-h-0 overflow-hidden">
-                <div className="shrink-0 flex items-center justify-between border-b border-line bg-surface">
-                  <div
-                    role="tablist"
-                    aria-label="Idea side panel sections"
-                    className="flex-1 min-w-0 flex items-center overflow-x-auto no-scrollbar"
-                  >
-                    {(
-                      [
-                        { id: 'attachments', label: 'Attachments', count: attachmentTabCount },
-                        { id: 'comments', label: 'Comments', count: commentTabCount },
-                        {
-                          id: 'history',
-                          label: 'Change Requests',
-                          count: historyTabCount,
-                        },
-                      ] as const
-                    ).map((tab) => {
-                      const active = activeTab === tab.id;
-                      return (
-                        <button
-                          key={tab.id}
-                          id={`idea-detail-tab-${tab.id}`}
-                          type="button"
-                          role="tab"
-                          aria-selected={active}
-                          aria-controls={`idea-detail-panel-${tab.id}`}
-                          onClick={() => {
-                            setActiveTab(tab.id);
-                            if (tab.id !== 'history') {
-                              setIsConversationExpanded(false);
-                            }
-                            if (tab.id === 'history' && isApiIdea) {
-                              loadHistory(idea.id, {
-                                silent: historyStatus === 'loaded',
-                              });
-                            }
-                          }}
-                          className={`shrink-0 inline-flex items-center justify-center gap-1.5 px-3 py-2.5 border-b-2 font-label text-label-sm whitespace-nowrap transition-colors ${
-                            active
-                              ? 'border-brand text-brand-ink font-semibold bg-brand-tint/20'
-                              : 'border-transparent text-ink-muted hover:text-ink hover:bg-surface-subtle'
-                          }`}
-                        >
-                          <span>{tab.label}</span>
-                          {tab.count !== null && (
-                            <span className="tabular-nums text-[11px] opacity-80">
-                              ({tab.count})
-                            </span>
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {activeTab === 'history' && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsExpanded(false);
-                        setIsConversationExpanded((prev) => !prev);
-                      }}
-                      aria-pressed={isConversationExpanded}
-                      aria-label={
-                        isConversationExpanded ? 'Return to split view' : 'Expand conversation'
-                      }
-                      title={
-                        isConversationExpanded ? 'Return to split view' : 'Expand conversation'
-                      }
-                      className="hidden lg:inline-flex shrink-0 items-center gap-1.5 mr-2.5 px-2.5 py-1 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink-muted hover:text-ink font-label text-label-sm font-medium transition-colors whitespace-nowrap"
-                    >
-                      <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-                        {isConversationExpanded ? 'close_fullscreen' : 'open_in_full'}
-                      </span>
-                      <span>
-                        {isConversationExpanded ? 'Split view' : 'Expand conversation'}
-                      </span>
-                    </button>
-                  )}
+                <div
+                  role="tablist"
+                  aria-label="Idea side panel sections"
+                  className="shrink-0 flex items-center border-b border-line bg-surface overflow-x-auto no-scrollbar"
+                >
+                  {(
+                    [
+                      { id: 'attachments', label: 'Attachments', count: attachmentTabCount },
+                      { id: 'comments', label: 'Comments', count: commentTabCount },
+                      {
+                        id: 'history',
+                        label: 'Change Requests',
+                        count: historyTabCount,
+                      },
+                    ] as const
+                  ).map((tab) => {
+                    const active = activeTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        id={`idea-detail-tab-${tab.id}`}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        aria-controls={`idea-detail-panel-${tab.id}`}
+                        onClick={() => {
+                          setActiveTab(tab.id);
+                          if (tab.id !== 'history') {
+                            setIsConversationExpanded(false);
+                          }
+                          if (tab.id === 'history' && isApiIdea) {
+                            loadHistory(idea.id, {
+                              silent: historyStatus === 'loaded',
+                            });
+                          }
+                        }}
+                        className={`flex-1 shrink-0 inline-flex items-center justify-center gap-1 px-2.5 py-2.5 border-b-2 font-label text-label-sm whitespace-nowrap transition-colors ${
+                          active
+                            ? 'border-brand text-brand-ink font-semibold bg-brand-tint/20'
+                            : 'border-transparent text-ink-muted hover:text-ink hover:bg-surface-subtle'
+                        }`}
+                      >
+                        <span>{tab.label}</span>
+                        {tab.count !== null && (
+                          <span className="tabular-nums text-[11px] opacity-80">
+                            ({tab.count})
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
                 </div>
 
                 <div
@@ -1693,19 +1666,48 @@ export function IdeaDetailModal({
                   )}
 
                   {activeTab === 'history' && (
-                    <IdeaHistoryChat
-                      isApiIdea={isApiIdea}
-                      isApprovedLocked={isApprovedLocked}
-                      isArchived={Boolean(idea.isArchived)}
-                      historyData={historyData}
-                      historyStatus={historyStatus}
-                      historyError={historyError}
-                      onRetry={() => setHistoryRetryToken((n) => n + 1)}
-                      onSendMessage={handleSendHistoryMessage}
-                      scrollSignal={historyScrollSignal}
-                      legacyStatusHistory={statusHistory}
-                      getIdeaStatusTone={getStatusTone}
-                    />
+                    <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+                      <div className="hidden lg:flex shrink-0 items-center justify-between gap-2 px-3 py-2 border-b border-line bg-surface-subtle/50">
+                        <span className="font-label text-label-sm font-medium text-ink-muted truncate">
+                          Conversation
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsExpanded(false);
+                            setIsConversationExpanded((prev) => !prev);
+                          }}
+                          aria-pressed={isConversationExpanded}
+                          aria-label={
+                            isConversationExpanded ? 'Return to split view' : 'Expand conversation'
+                          }
+                          title={
+                            isConversationExpanded ? 'Return to split view' : 'Expand conversation'
+                          }
+                          className="inline-flex shrink-0 items-center gap-1.5 px-2.5 py-1 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink-muted hover:text-ink font-label text-label-sm font-medium transition-colors whitespace-nowrap"
+                        >
+                          <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                            {isConversationExpanded ? 'close_fullscreen' : 'open_in_full'}
+                          </span>
+                          <span>
+                            {isConversationExpanded ? 'Split view' : 'Expand conversation'}
+                          </span>
+                        </button>
+                      </div>
+                      <IdeaHistoryChat
+                        isApiIdea={isApiIdea}
+                        isApprovedLocked={isApprovedLocked}
+                        isArchived={Boolean(idea.isArchived)}
+                        historyData={historyData}
+                        historyStatus={historyStatus}
+                        historyError={historyError}
+                        onRetry={() => setHistoryRetryToken((n) => n + 1)}
+                        onSendMessage={handleSendHistoryMessage}
+                        scrollSignal={historyScrollSignal}
+                        legacyStatusHistory={statusHistory}
+                        getIdeaStatusTone={getStatusTone}
+                      />
+                    </div>
                   )}
                 </div>
               </div>
