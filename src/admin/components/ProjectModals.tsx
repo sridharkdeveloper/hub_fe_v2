@@ -26,6 +26,12 @@ import {
   type SaveAdminStageItemInput,
 } from '../services/adminStagesService';
 import {
+  fetchAdminUsersList,
+  formatIsCaptainLabel,
+  isAbortError as isAdminUsersListAbortError,
+  type ApiDirectoryUser,
+} from '../services/adminUsersListService';
+import {
   DirectoryEmployee,
   GateApprover,
   IdeaItem,
@@ -1142,7 +1148,6 @@ interface ApproveIdeaModalProps {
 export function ApproveIdeaModal({
   isOpen,
   idea,
-  employees,
   projects,
   onClose,
   onConfirm,
@@ -1150,19 +1155,15 @@ export function ApproveIdeaModal({
   const [mode, setMode] = useState<'submitter' | 'other'>('submitter');
   const [chosenEmpId, setChosenEmpId] = useState('');
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
+  const [apiUsers, setApiUsers] = useState<ApiDirectoryUser[]>([]);
+  const [usersLoading, setUsersLoading] = useState(false);
+  const [usersError, setUsersError] = useState<string | null>(null);
+  const [usersRetryToken, setUsersRetryToken] = useState(0);
 
-  const activeEmployees = useMemo(
-    () => employees.filter((e) => !e.isArchived).sort((a, b) => a.name.localeCompare(b.name)),
-    [employees],
-  );
   const activeCountMap = useMemo(() => getActiveProjectCountsByEmail(projects), [projects]);
 
-  const submitterEmployee = useMemo(() => {
+  const submitterEmployee = useMemo<DirectoryEmployee | null>(() => {
     if (!idea) return null;
-    const found = activeEmployees.find(
-      (e) => e.email.toLowerCase() === idea.proposerEmail.toLowerCase(),
-    );
-    if (found) return found;
     return {
       id: `emp-sub-${idea.id}`,
       name: idea.proposerName,
@@ -1171,17 +1172,57 @@ export function ApproveIdeaModal({
       department: idea.proposerDepartment,
       functionalTeam: idea.proposerTeam,
     };
-  }, [idea, activeEmployees]);
+  }, [idea]);
 
   useEffect(() => {
     if (!isOpen || !idea) return;
     setMode('submitter');
-    const fallback =
-      activeEmployees.find((e) => e.email.toLowerCase() !== idea.proposerEmail.toLowerCase()) ||
-      activeEmployees[0];
-    setChosenEmpId(fallback?.id || '');
+    setChosenEmpId('');
     setConfirmDiscardOpen(false);
-  }, [isOpen, idea, activeEmployees]);
+  }, [isOpen, idea]);
+
+  useEffect(() => {
+    if (!isOpen || !idea) {
+      setApiUsers([]);
+      setUsersLoading(false);
+      setUsersError(null);
+      return;
+    }
+
+    const controller = new AbortController();
+    setUsersLoading(true);
+    setUsersError(null);
+    setApiUsers([]);
+
+    fetchAdminUsersList({ signal: controller.signal })
+      .then((users) => {
+        if (controller.signal.aborted) return;
+        setApiUsers(users);
+        setUsersLoading(false);
+        setChosenEmpId((prev) => {
+          if (prev && users.some((u) => u.id === prev)) return prev;
+          const submitterEmail = idea.proposerEmail.trim().toLowerCase();
+          const submitterName = idea.proposerName.trim().toLowerCase();
+          const fallback =
+            users.find((u) =>
+              submitterEmail && u.email
+                ? u.email.toLowerCase() !== submitterEmail
+                : u.user_name.trim().toLowerCase() !== submitterName,
+            ) ?? users[0];
+          return fallback?.id ?? '';
+        });
+      })
+      .catch((err) => {
+        if (controller.signal.aborted || isAdminUsersListAbortError(err)) return;
+        setApiUsers([]);
+        setUsersError(err instanceof Error ? err.message : 'Unable to load users.');
+        setUsersLoading(false);
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [isOpen, idea, usersRetryToken]);
 
   const isDirty = mode !== 'submitter';
 
@@ -1194,12 +1235,24 @@ export function ApproveIdeaModal({
 
   if (!idea) return null;
 
-  const chosenEmployee =
+  const selectedApiUser =
+    mode === 'other' ? apiUsers.find((u) => u.id === chosenEmpId) ?? null : null;
+
+  const chosenEmployee: DirectoryEmployee | null =
     mode === 'submitter'
       ? submitterEmployee
-      : activeEmployees.find((e) => e.id === chosenEmpId) || null;
+      : selectedApiUser
+        ? {
+            id: selectedApiUser.id,
+            name: selectedApiUser.user_name || '-',
+            role: formatIsCaptainLabel(selectedApiUser.is_captain),
+            email: selectedApiUser.email ?? '',
+            department: '-',
+            functionalTeam: idea.proposerTeam,
+          }
+        : null;
 
-  const captainActiveCount = chosenEmployee
+  const captainActiveCount = chosenEmployee?.email
     ? (activeCountMap.get(chosenEmployee.email.toLowerCase())?.length ?? 0)
     : 0;
 
@@ -1297,34 +1350,56 @@ export function ApproveIdeaModal({
               </p>
             </label>
             {mode === 'other' && (
-              <div onClick={(e) => e.stopPropagation()}>
+              <div className="space-y-2" onClick={(e) => e.stopPropagation()}>
                 <Dropdown
                   size="sm"
                   searchable
+                  loading={usersLoading}
+                  loadingText="Loading users..."
+                  error={usersError || false}
                   searchPlaceholder="Search verified team members..."
                   ariaLabel="Choose captain from directory"
                   value={chosenEmpId}
                   onChange={setChosenEmpId}
-                  emptyText="No active employees available"
+                  emptyText="No users found"
+                  noMatchesText="No users found"
                   options={(() => {
                     const dupNames = findDuplicateDropdownNames(
-                      activeEmployees.map((emp) => emp.name),
+                      apiUsers.map((u) => u.user_name || '-'),
                     );
-                    return activeEmployees.map((emp) => {
-                      const count = activeCountMap.get(emp.email.toLowerCase())?.length ?? 0;
+                    return apiUsers.map((user) => {
+                      const displayName = user.user_name || '-';
+                      const captainLabel = formatIsCaptainLabel(user.is_captain);
+                      const isDup = dupNames.has(displayName.trim().toLowerCase());
                       return {
-                        value: emp.id,
-                        label: emp.name,
-                        secondaryText: `${emp.functionalTeam} · ${count} active`,
-                        tertiaryText: dupNames.has(emp.name.trim().toLowerCase())
-                          ? emp.email
-                          : undefined,
-                        avatarName: emp.name,
-                        keywords: `${emp.email} ${emp.functionalTeam} ${emp.role}`,
+                        value: user.id,
+                        label: displayName,
+                        secondaryText: user.email
+                          ? `${captainLabel} · ${user.email}`
+                          : captainLabel,
+                        tertiaryText: isDup ? (user.email ?? '-') : undefined,
+                        avatarName: displayName,
+                        keywords: [user.user_name, user.email ?? ''].filter(Boolean).join(' '),
                       };
                     });
                   })()}
                 />
+
+                {usersError && (
+                  <div
+                    role="alert"
+                    className="rounded-lg border border-breached-border bg-breached-bg px-3 py-2 text-[12px] text-breached-ink flex items-center justify-between gap-2"
+                  >
+                    <span className="min-w-0 break-words">{usersError}</span>
+                    <button
+                      type="button"
+                      onClick={() => setUsersRetryToken((n) => n + 1)}
+                      className="px-2.5 py-1 rounded-md border border-breached-border bg-surface hover:bg-surface-subtle text-ink font-label text-label-sm font-semibold shrink-0 transition-colors"
+                    >
+                      Retry
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>

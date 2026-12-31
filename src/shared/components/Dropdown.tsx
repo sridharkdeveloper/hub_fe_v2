@@ -36,6 +36,7 @@ export interface DropdownProps {
   loadingText?: string;
   error?: boolean | string;
   emptyText?: string;
+  noMatchesText?: string;
   searchable?: boolean | 'auto';
   searchPlaceholder?: string;
   required?: boolean;
@@ -203,6 +204,7 @@ export const Dropdown = forwardRef<HTMLButtonElement, DropdownProps>(function Dr
     loadingText = 'Loading options...',
     error = false,
     emptyText = 'No options available',
+    noMatchesText = 'No matching options found',
     searchable = 'auto',
     searchPlaceholder = 'Search...',
     required = false,
@@ -630,7 +632,7 @@ export const Dropdown = forwardRef<HTMLButtonElement, DropdownProps>(function Dr
           </div>
         ) : filteredOptions.length === 0 ? (
           <div className="min-h-[44px] sm:min-h-[40px] px-3 py-3 text-center text-[13px] text-[var(--token-ink-muted,var(--text-muted))]">
-            {searchQuery.trim() ? 'No matching options found' : emptyText}
+            {searchQuery.trim() ? noMatchesText : emptyText}
           </div>
         ) : (
           filteredOptions.map((opt, idx) => {
