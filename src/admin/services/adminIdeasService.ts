@@ -478,22 +478,8 @@ export async function fetchAdminIdeaDetail(
     const detail = normalizeAdminIdeaDetailResponse(payload);
     if (!detail.comments) {
       try {
-        const commentsPayload = await apiRequest<unknown>(
-          `${endpoint}/comments?limit=100`,
-          { method: 'GET', signal: options?.signal },
-        );
-        const rec =
-          commentsPayload && typeof commentsPayload === 'object' && !Array.isArray(commentsPayload)
-            ? (commentsPayload as Record<string, unknown>)
-            : null;
-        const rawComments = Array.isArray(commentsPayload)
-          ? commentsPayload
-          : Array.isArray(rec?.data)
-            ? rec.data
-            : Array.isArray(rec?.comments)
-              ? rec.comments
-              : [];
-        detail.comments = normalizeDetailComments(rawComments);
+        const fetched = await fetchAdminIdeaComments(ideaId, { signal: options?.signal });
+        detail.comments = fetched.comments;
       } catch (commentErr) {
         if (isAbortError(commentErr)) throw commentErr;
       }
@@ -584,6 +570,156 @@ export async function toggleAdminIdeaLike(
       throw new Error(err.message || 'Unable to update like.');
     }
     throw err instanceof Error ? err : new Error('Unable to update like.');
+  }
+}
+
+export interface PostAdminIdeaCommentResult {
+  comment: NonNullable<IdeaItem['comments']>[number];
+  commentCount: number | null;
+}
+
+export async function fetchAdminIdeaComments(
+  ideaId: string,
+  options?: { signal?: AbortSignal },
+): Promise<{
+  comments: NonNullable<IdeaItem['comments']>;
+  commentCount: number | null;
+}> {
+  const endpoint = `${ADMIN_IDEA_DETAIL_ENDPOINT}/${encodeURIComponent(ideaId)}/comments?limit=100`;
+  try {
+    const payload = await apiRequest<unknown>(endpoint, {
+      method: 'GET',
+      signal: options?.signal,
+    });
+    const rec =
+      payload && typeof payload === 'object' && !Array.isArray(payload)
+        ? (payload as Record<string, unknown>)
+        : null;
+    const rawComments = Array.isArray(payload)
+      ? payload
+      : Array.isArray(rec?.data)
+        ? rec.data
+        : Array.isArray(rec?.comments)
+          ? rec.comments
+          : Array.isArray(rec?.items)
+            ? rec.items
+            : [];
+    // API returns newest first; show oldest first in thread order.
+    const comments = normalizeDetailComments(rawComments).reverse();
+    const commentCount = toNonNegativeIntIfPresent(
+      rec?.commentCount ?? rec?.commentsCount ?? rec?.comment_count ?? rec?.total,
+    );
+    return { comments, commentCount };
+  } catch (err) {
+    if (isAbortError(err)) throw err;
+    if (err instanceof ApiClientError) {
+      throw new Error(err.message || 'Unable to load comments.');
+    }
+    throw err instanceof Error ? err : new Error('Unable to load comments.');
+  }
+}
+
+export function normalizePostIdeaCommentResponse(
+  payload: unknown,
+  fallback: { body: string; authorName: string; authorEmail?: string },
+): PostAdminIdeaCommentResult {
+  const root =
+    payload && typeof payload === 'object' && !Array.isArray(payload)
+      ? (payload as Record<string, unknown>)
+      : {};
+  if (root.success === false) {
+    throw new Error(
+      typeof root.message === 'string' && root.message.trim()
+        ? root.message.trim()
+        : 'Unable to post comment.',
+    );
+  }
+  const rec =
+    root.data && typeof root.data === 'object' && !Array.isArray(root.data)
+      ? (root.data as Record<string, unknown>)
+      : root.comment && typeof root.comment === 'object' && !Array.isArray(root.comment)
+        ? (root.comment as Record<string, unknown>)
+        : root;
+
+  const authorObj =
+    rec.author && typeof rec.author === 'object' && !Array.isArray(rec.author)
+      ? (rec.author as Record<string, unknown>)
+      : null;
+
+  const rawId = rec.id ?? rec.commentId ?? rec.comment_id;
+  const id =
+    rawId !== undefined && rawId !== null && String(rawId).trim()
+      ? String(rawId).trim()
+      : `cmt-${Date.now()}`;
+
+  const rawAuthorName =
+    authorObj?.name ??
+    authorObj?.userName ??
+    authorObj?.user_name ??
+    rec.authorName ??
+    rec.author_name;
+  const authorName =
+    typeof rawAuthorName === 'string' && rawAuthorName.trim()
+      ? rawAuthorName.trim()
+      : fallback.authorName || 'Admin';
+
+  const rawEmail = authorObj?.email ?? rec.authorEmail ?? rec.author_email;
+  const authorEmail =
+    typeof rawEmail === 'string' && rawEmail.trim()
+      ? rawEmail.trim()
+      : fallback.authorEmail || undefined;
+
+  const rawBody = rec.body ?? rec.comment ?? rec.content ?? rec.text;
+  const body =
+    typeof rawBody === 'string' && rawBody.trim() ? rawBody.trim() : fallback.body;
+
+  const createdAt =
+    formatIsoDateOnly(rec.createdAt ?? rec.created_at) ||
+    new Date().toISOString().slice(0, 10);
+
+  const commentCount = toNonNegativeIntIfPresent(
+    root.commentCount ??
+      root.commentsCount ??
+      root.comment_count ??
+      rec.commentCount ??
+      rec.commentsCount ??
+      rec.comment_count,
+  );
+
+  return {
+    comment: { id, authorName, authorEmail, body, createdAt },
+    commentCount,
+  };
+}
+
+export async function postAdminIdeaComment(
+  ideaId: string,
+  body: string,
+  fallbackAuthor: { authorName: string; authorEmail?: string },
+  options?: { signal?: AbortSignal },
+): Promise<PostAdminIdeaCommentResult> {
+  const trimmed = body.trim();
+  if (!trimmed) {
+    throw new Error('Please enter a comment.');
+  }
+  const endpoint = `${ADMIN_IDEA_DETAIL_ENDPOINT}/${encodeURIComponent(ideaId)}/comments`;
+  try {
+    const payload = await apiRequest<unknown>(endpoint, {
+      method: 'POST',
+      body: { comment: trimmed },
+      signal: options?.signal,
+    });
+    return normalizePostIdeaCommentResponse(payload, {
+      body: trimmed,
+      authorName: fallbackAuthor.authorName,
+      authorEmail: fallbackAuthor.authorEmail,
+    });
+  } catch (err) {
+    if (isAbortError(err)) throw err;
+    if (err instanceof ApiClientError) {
+      throw new Error(err.message || 'Unable to post comment.');
+    }
+    throw err instanceof Error ? err : new Error('Unable to post comment.');
   }
 }
 

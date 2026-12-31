@@ -1055,6 +1055,7 @@ export function IdeaPipelineView({
         detailError={selectedIdeaId && !hasCachedDetail ? detailError : null}
         onRetryDetails={() => setDetailRetryToken((n) => n + 1)}
         sessionEmailLower={sessionEmailLower}
+        sessionUserName={session.userName}
         canReview={canReview}
         canCreateIdea={canCreateIdea}
         onClose={closeIdeaDetail}

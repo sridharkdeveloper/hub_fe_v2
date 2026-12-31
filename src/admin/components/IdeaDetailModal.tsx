@@ -5,6 +5,11 @@ import {
   listFiles,
   type AttachmentFile,
 } from '../../user/services/attachmentService';
+import {
+  fetchAdminIdeaComments,
+  isAbortError as isAdminIdeasAbortError,
+  postAdminIdeaComment,
+} from '../services/adminIdeasService';
 import type { IdeaItem, IdeaStatus } from '../types';
 import {
   AdminAttachmentPreviewModal,
@@ -25,6 +30,7 @@ interface IdeaDetailModalProps {
   detailError?: string | null;
   onRetryDetails?: () => void;
   sessionEmailLower: string;
+  sessionUserName?: string;
   canReview: boolean;
   canCreateIdea: boolean;
   onClose: () => void;
@@ -189,16 +195,26 @@ function FormattedBodyText({ value }: { value?: string | null }) {
 function DetailSection({
   heading,
   value,
+  accentColor,
+  icon,
   isFirst = false,
 }: {
   heading: string;
   value?: string | null;
+  accentColor: string;
+  icon: string;
   isFirst?: boolean;
 }) {
   return (
     <section className={isFirst ? 'pb-4' : 'py-4 border-t border-line'}>
-      <h4 className="font-label text-label-md font-semibold uppercase tracking-wide text-ink-muted mb-2">
-        {heading}
+      <h4
+        className="font-label text-label-md font-semibold uppercase tracking-wide mb-2 inline-flex items-center gap-1.5"
+        style={{ color: accentColor }}
+      >
+        <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+          {icon}
+        </span>
+        <span>{heading}</span>
       </h4>
       <FormattedBodyText value={value} />
     </section>
@@ -213,6 +229,7 @@ export function IdeaDetailModal({
   detailError = null,
   onRetryDetails,
   sessionEmailLower,
+  sessionUserName = 'Admin',
   canReview,
   canCreateIdea,
   onClose,
@@ -235,6 +252,16 @@ export function IdeaDetailModal({
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const [previewTarget, setPreviewTarget] = useState<AdminPreviewTarget | null>(null);
 
+  const [apiComments, setApiComments] = useState<NonNullable<IdeaItem['comments']>>([]);
+  const [commentsStatus, setCommentsStatus] = useState<'idle' | 'loading' | 'loaded' | 'error'>('idle');
+  const [commentsError, setCommentsError] = useState<string | null>(null);
+  const [commentsRetryToken, setCommentsRetryToken] = useState(0);
+  const [commentDraft, setCommentDraft] = useState('');
+  const [postingComment, setPostingComment] = useState(false);
+  const [postCommentError, setPostCommentError] = useState<string | null>(null);
+  const postingCommentRef = useRef(false);
+  const commentsEndRef = useRef<HTMLDivElement>(null);
+
   const isApiIdea = Boolean(idea && idea.rawStage !== undefined);
   const activeIdeaId = idea?.id ?? null;
 
@@ -245,7 +272,43 @@ export function IdeaDetailModal({
     setPreviewTarget(null);
     setDownloadError(null);
     setDownloadingKey(null);
+    setCommentDraft('');
+    setPostCommentError(null);
+    setPostingComment(false);
+    postingCommentRef.current = false;
   }, [isOpen, activeIdeaId]);
+
+  useEffect(() => {
+    if (!isOpen || !activeIdeaId || !isApiIdea) {
+      setApiComments([]);
+      setCommentsStatus('idle');
+      setCommentsError(null);
+      return;
+    }
+
+    const controller = new AbortController();
+    setApiComments([]);
+    setCommentsStatus('loading');
+    setCommentsError(null);
+
+    fetchAdminIdeaComments(activeIdeaId, { signal: controller.signal })
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        setApiComments(res.comments);
+        setCommentsStatus('loaded');
+      })
+      .catch((err) => {
+        if (controller.signal.aborted || isAdminIdeasAbortError(err)) return;
+        setCommentsError(
+          err instanceof Error ? err.message : 'Unable to load comments.',
+        );
+        setCommentsStatus('error');
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [isOpen, activeIdeaId, isApiIdea, commentsRetryToken]);
 
   useEffect(() => {
     if (!isOpen || !activeIdeaId || !isApiIdea) {
@@ -321,18 +384,56 @@ export function IdeaDetailModal({
 
   const fullDescription = (idea.fullDescription ?? idea.summary ?? '').trim();
   const mockAttachments = idea.attachments ?? [];
-  const comments = idea.comments ?? [];
+  const displayedComments = isApiIdea ? apiComments : (idea.comments ?? []);
   const statusHistory = idea.statusHistory ?? [];
   const attachmentTabCount: number | null = isApiIdea
     ? attachmentsStatus === 'loaded'
       ? apiAttachments.length
       : null
     : mockAttachments.length;
-  const commentCount = comments.length > 0 ? comments.length : (idea.commentCount ?? 0);
+  const commentTabCount: number | null = isApiIdea
+    ? commentsStatus === 'loaded'
+      ? apiComments.length
+      : null
+    : displayedComments.length;
   const showReviewButtons =
     !idea.isArchived &&
     canReview &&
     (idea.status === 'Submitted' || idea.status === 'Changes Requested');
+
+  const handlePostComment = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!isApiIdea || postingCommentRef.current || postingComment) return;
+    const trimmed = commentDraft.trim();
+    if (!trimmed) {
+      setPostCommentError('Please enter a comment.');
+      return;
+    }
+
+    postingCommentRef.current = true;
+    setPostingComment(true);
+    setPostCommentError(null);
+    try {
+      const result = await postAdminIdeaComment(idea.id, trimmed, {
+        authorName: sessionUserName,
+        authorEmail: sessionEmailLower || undefined,
+      });
+      setApiComments((prev) => [...prev, result.comment]);
+      setCommentsStatus('loaded');
+      setCommentsError(null);
+      setCommentDraft('');
+      window.requestAnimationFrame(() => {
+        commentsEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+      });
+    } catch (err) {
+      setPostCommentError(
+        err instanceof Error ? err.message : 'Unable to post comment.',
+      );
+    } finally {
+      postingCommentRef.current = false;
+      setPostingComment(false);
+    }
+  };
 
   const handleDownloadApiAttachment = async (file: AttachmentFile) => {
     const key = String(file.id);
@@ -540,19 +641,27 @@ export function IdeaDetailModal({
                 <DetailSection
                   heading="Full Description"
                   value={fullDescription}
+                  accentColor="var(--tone-teal)"
+                  icon="description"
                   isFirst
                 />
                 <DetailSection
                   heading="Problem Statement"
                   value={idea.problemStatement}
+                  accentColor="var(--tone-amber)"
+                  icon="report_problem"
                 />
                 <DetailSection
                   heading="Proposed Solution"
                   value={idea.proposedSolution}
+                  accentColor="var(--tone-blue)"
+                  icon="lightbulb"
                 />
                 <DetailSection
                   heading="Expected Benefits"
                   value={idea.expectedBenefits}
+                  accentColor="var(--tone-green)"
+                  icon="trending_up"
                 />
               </div>
             </div>
@@ -573,7 +682,7 @@ export function IdeaDetailModal({
                   {(
                     [
                       { id: 'attachments', label: 'Attachments', count: attachmentTabCount },
-                      { id: 'comments', label: 'Comments', count: commentCount },
+                      { id: 'comments', label: 'Comments', count: commentTabCount },
                       { id: 'history', label: 'History', count: statusHistory.length, ariaLabel: 'Status History' },
                     ] as const
                   ).map((tab) => {
@@ -609,7 +718,11 @@ export function IdeaDetailModal({
                   id={`idea-detail-panel-${activeTab}`}
                   role="tabpanel"
                   aria-labelledby={`idea-detail-tab-${activeTab}`}
-                  className="p-3 lg:flex-1 lg:min-h-0 lg:overflow-y-auto"
+                  className={
+                    activeTab === 'comments'
+                      ? 'flex-1 min-h-0 flex flex-col overflow-hidden'
+                      : 'p-3 lg:flex-1 lg:min-h-0 lg:overflow-y-auto'
+                  }
                 >
                   {activeTab === 'attachments' && (
                     <div className="space-y-2.5">
@@ -863,34 +976,145 @@ export function IdeaDetailModal({
                   )}
 
                   {activeTab === 'comments' && (
-                    comments.length === 0 ? (
-                      <p className="font-body text-body-sm text-ink-subtle italic py-2">
-                        {idea.commentCount
-                          ? `${idea.commentCount} ${idea.commentCount === 1 ? 'comment' : 'comments'} — details ${NOT_PROVIDED.toLowerCase()}.`
-                          : NOT_PROVIDED}
-                      </p>
-                    ) : (
-                      <ul className="divide-y divide-line">
-                        {comments.map((comment) => (
-                          <li key={comment.id} className="py-2.5 first:pt-0 last:pb-0 space-y-1">
-                            <div className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-1.5 min-w-0">
-                                <Avatar name={comment.authorName} size="xs" accent="neutral" />
-                                <span className="font-label text-label-sm font-semibold text-ink truncate">
-                                  {comment.authorName}
-                                </span>
-                              </div>
-                              <span className="font-label text-[11px] text-ink-muted tabular-nums shrink-0">
-                                {comment.createdAt || NOT_PROVIDED}
+                    <div className="flex-1 min-h-0 flex flex-col">
+                      <div className="flex-1 min-h-0 overflow-y-auto p-3">
+                        {isApiIdea && commentsStatus === 'loading' && (
+                          <div
+                            role="status"
+                            className="py-6 flex flex-col items-center justify-center gap-2 font-body text-body-sm text-ink-muted"
+                          >
+                            <span
+                              aria-hidden="true"
+                              className="w-5 h-5 rounded-full border-2 border-brand border-t-transparent animate-spin"
+                            />
+                            <span>Loading comments...</span>
+                          </div>
+                        )}
+
+                        {isApiIdea && commentsStatus === 'error' && (
+                          <div
+                            role="alert"
+                            className="rounded-xl border border-breached-border bg-breached-bg p-3.5 space-y-2.5 text-body-sm text-breached-ink"
+                          >
+                            <div className="flex items-start gap-2">
+                              <span
+                                className="material-symbols-outlined text-[18px] shrink-0 mt-0.5"
+                                aria-hidden="true"
+                              >
+                                error
+                              </span>
+                              <span className="min-w-0 break-words">
+                                {commentsError || 'Unable to load comments.'}
                               </span>
                             </div>
-                            <p className="font-body text-body-sm text-ink whitespace-pre-wrap break-words leading-relaxed">
-                              {comment.body}
+                            <button
+                              type="button"
+                              onClick={() => setCommentsRetryToken((n) => n + 1)}
+                              className="px-3 py-1.5 rounded-lg border border-breached-border bg-surface hover:bg-surface-subtle text-ink font-label text-label-sm font-semibold transition-colors"
+                            >
+                              Retry
+                            </button>
+                          </div>
+                        )}
+
+                        {(!isApiIdea || commentsStatus === 'loaded') &&
+                          displayedComments.length === 0 && (
+                            <p className="font-body text-body-sm text-ink-subtle py-4 text-center">
+                              No comments yet
                             </p>
-                          </li>
-                        ))}
-                      </ul>
-                    )
+                          )}
+
+                        {(!isApiIdea || commentsStatus === 'loaded') &&
+                          displayedComments.length > 0 && (
+                            <ul className="divide-y divide-line">
+                              {displayedComments.map((comment) => (
+                                <li
+                                  key={comment.id}
+                                  className="py-2.5 first:pt-0 last:pb-0 space-y-1"
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <div className="flex items-center gap-1.5 min-w-0">
+                                      <Avatar
+                                        name={comment.authorName}
+                                        size="xs"
+                                        accent="neutral"
+                                      />
+                                      <span className="font-label text-label-sm font-semibold text-ink truncate">
+                                        {comment.authorName}
+                                      </span>
+                                    </div>
+                                    <span className="font-label text-[11px] text-ink-muted tabular-nums shrink-0">
+                                      {comment.createdAt || NOT_PROVIDED}
+                                    </span>
+                                  </div>
+                                  <p className="font-body text-body-sm text-ink whitespace-pre-wrap break-words leading-relaxed">
+                                    {comment.body}
+                                  </p>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        <div ref={commentsEndRef} />
+                      </div>
+
+                      {isApiIdea && (
+                        <form
+                          onSubmit={(e) => void handlePostComment(e)}
+                          className="shrink-0 p-2.5 border-t border-line bg-surface space-y-2"
+                        >
+                          {postCommentError && (
+                            <p role="alert" className="font-body text-[12px] text-breached-ink">
+                              {postCommentError}
+                            </p>
+                          )}
+                          <textarea
+                            rows={2}
+                            value={commentDraft}
+                            disabled={postingComment}
+                            onChange={(e) => {
+                              setCommentDraft(e.target.value);
+                              if (postCommentError) setPostCommentError(null);
+                            }}
+                            onKeyDown={(e) => {
+                              if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                                e.preventDefault();
+                                void handlePostComment();
+                              }
+                            }}
+                            placeholder="Write a comment..."
+                            aria-label="Write a comment"
+                            className="w-full px-2.5 py-2 rounded-lg border border-line bg-surface-subtle text-body-sm text-ink placeholder:text-ink-subtle focus:border-brand focus:outline-none resize-none disabled:opacity-60"
+                          />
+                          <div className="flex items-center justify-end">
+                            <button
+                              type="submit"
+                              disabled={!commentDraft.trim() || postingComment}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-brand hover:bg-brand-hover text-brand-on font-label text-label-sm font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                            >
+                              {postingComment ? (
+                                <>
+                                  <span
+                                    aria-hidden="true"
+                                    className="w-3.5 h-3.5 rounded-full border-2 border-brand-on border-t-transparent animate-spin"
+                                  />
+                                  <span>Posting...</span>
+                                </>
+                              ) : (
+                                <>
+                                  <span
+                                    className="material-symbols-outlined text-[15px]"
+                                    aria-hidden="true"
+                                  >
+                                    send
+                                  </span>
+                                  <span>Post Comment</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        </form>
+                      )}
+                    </div>
                   )}
 
                   {activeTab === 'history' && (

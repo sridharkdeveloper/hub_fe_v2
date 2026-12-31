@@ -3,13 +3,16 @@ import assert from 'node:assert/strict';
 import {
   ADMIN_ALL_IDEAS_ENDPOINT,
   ADMIN_IDEA_DETAIL_ENDPOINT,
+  fetchAdminIdeaComments,
   fetchAdminIdeaDetail,
   fetchAdminIdeas,
   getIdeaStageCounts,
   mapStageToIdeaStatus,
   normalizeAdminIdeaDetailResponse,
   normalizeAdminIdeasResponse,
+  normalizePostIdeaCommentResponse,
   normalizeToggleIdeaLikeResponse,
+  postAdminIdeaComment,
   toggleAdminIdeaLike,
 } from '../adminIdeasService.ts';
 
@@ -465,6 +468,111 @@ test('toggleAdminIdeaLike sends POST /api/auth/idea/:id/like and propagates erro
       })) as typeof fetch;
 
     await assert.rejects(() => toggleAdminIdeaLike('65'), /Unauthorized/i);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('fetchAdminIdeaComments reverses newest-first list to oldest-first and propagates errors', async () => {
+  const originalFetch = globalThis.fetch;
+  let capturedUrl = '';
+
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    capturedUrl = String(input);
+    return new Response(
+      JSON.stringify({
+        data: [
+          { id: 2, author: { name: 'dinesh' }, comment: 'Second comment', createdAt: '2026-12-30T10:00:00Z' },
+          { id: 1, author: { name: 'sridhar' }, comment: 'First comment', createdAt: '2026-12-29T10:00:00Z' },
+        ],
+        commentCount: 2,
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  }) as typeof fetch;
+
+  try {
+    const res = await fetchAdminIdeaComments('58');
+    assert.match(capturedUrl, /\/api\/auth\/idea\/58\/comments\?limit=100$/);
+    assert.equal(res.commentCount, 2);
+    assert.deepEqual(
+      res.comments.map((c) => c.id),
+      ['1', '2'],
+    );
+
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ message: 'Forbidden' }), {
+        status: 403,
+        headers: { 'Content-Type': 'application/json' },
+      })) as typeof fetch;
+
+    await assert.rejects(() => fetchAdminIdeaComments('58'), /Forbidden/i);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('normalizePostIdeaCommentResponse and postAdminIdeaComment send { comment } and handle responses', async () => {
+  const fallbackMapped = normalizePostIdeaCommentResponse(
+    { data: { id: 99, createdAt: '2026-12-31T01:00:00Z' }, commentCount: 5 },
+    { body: 'Looks solid', authorName: 'sridhark', authorEmail: 'sridhark@liminalityglobal.com' },
+  );
+  assert.equal(fallbackMapped.commentCount, 5);
+  assert.equal(fallbackMapped.comment.id, '99');
+  assert.equal(fallbackMapped.comment.body, 'Looks solid');
+  assert.equal(fallbackMapped.comment.authorName, 'sridhark');
+  assert.equal(fallbackMapped.comment.createdAt, '2026-12-31');
+
+  const originalFetch = globalThis.fetch;
+  let capturedUrl = '';
+  let capturedMethod = '';
+  let capturedBody = '';
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    capturedUrl = String(input);
+    capturedMethod = init?.method ?? 'GET';
+    capturedBody = String(init?.body ?? '');
+    return new Response(
+      JSON.stringify({
+        data: {
+          id: 100,
+          comment: 'Approved soon',
+          author: { name: 'sridhark', email: 'sridhark@liminalityglobal.com' },
+          createdAt: '2026-12-31T02:00:00Z',
+        },
+        commentCount: 6,
+      }),
+      { status: 201, headers: { 'Content-Type': 'application/json' } },
+    );
+  }) as typeof fetch;
+
+  try {
+    const result = await postAdminIdeaComment('58', '  Approved soon  ', {
+      authorName: 'sridhark',
+      authorEmail: 'sridhark@liminalityglobal.com',
+    });
+    assert.match(capturedUrl, /\/api\/auth\/idea\/58\/comments$/);
+    assert.equal(capturedMethod, 'POST');
+    assert.deepEqual(JSON.parse(capturedBody), { comment: 'Approved soon' });
+    assert.equal(result.comment.id, '100');
+    assert.equal(result.comment.body, 'Approved soon');
+    assert.equal(result.commentCount, 6);
+
+    await assert.rejects(
+      () => postAdminIdeaComment('58', '   ', { authorName: 'sridhark' }),
+      /enter a comment/i,
+    );
+
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ message: 'Unable to save comment' }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json' },
+      })) as typeof fetch;
+
+    await assert.rejects(
+      () => postAdminIdeaComment('58', 'Retry test', { authorName: 'sridhark' }),
+      /Unable to save comment/i,
+    );
   } finally {
     globalThis.fetch = originalFetch;
   }
