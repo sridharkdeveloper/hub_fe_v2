@@ -1153,12 +1153,17 @@ export function ApproveIdeaModal({
   onConfirm,
 }: ApproveIdeaModalProps) {
   const [mode, setMode] = useState<'submitter' | 'other'>('submitter');
-  const [chosenEmpId, setChosenEmpId] = useState('');
+  const [selectedCaptainId, setSelectedCaptainId] = useState<string | null>(null);
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [apiUsers, setApiUsers] = useState<ApiDirectoryUser[]>([]);
   const [usersLoading, setUsersLoading] = useState(false);
   const [usersError, setUsersError] = useState<string | null>(null);
   const [usersRetryToken, setUsersRetryToken] = useState(0);
+
+  const captainDropdownRef = useRef<HTMLButtonElement>(null);
+  const shouldOpenDropdownRef = useRef(false);
+  const submittingRef = useRef(false);
 
   const activeCountMap = useMemo(() => getActiveProjectCountsByEmail(projects), [projects]);
 
@@ -1174,15 +1179,74 @@ export function ApproveIdeaModal({
     };
   }, [idea]);
 
-  useEffect(() => {
-    if (!isOpen || !idea) return;
-    setMode('submitter');
-    setChosenEmpId('');
-    setConfirmDiscardOpen(false);
-  }, [isOpen, idea]);
+  const eligibleApiUsers = useMemo(() => {
+    if (!idea) return [];
+    const submitterEmail = idea.proposerEmail.trim().toLowerCase();
+    const submitterName = idea.proposerName.trim().toLowerCase();
+    return apiUsers
+      .filter((user) => {
+        const userEmail = user.email?.trim().toLowerCase() ?? '';
+        const userName = user.user_name.trim().toLowerCase();
+        if (submitterEmail && userEmail) {
+          return userEmail !== submitterEmail;
+        }
+        if (submitterName && userName) {
+          return userName !== submitterName;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const nameCmp = (a.user_name || '-').localeCompare(b.user_name || '-', undefined, {
+          sensitivity: 'base',
+        });
+        if (nameCmp !== 0) return nameCmp;
+        return a.id.localeCompare(b.id);
+      });
+  }, [apiUsers, idea]);
+
+  const captainDropdownOptions = useMemo(() => {
+    const dupNames = findDuplicateDropdownNames(
+      eligibleApiUsers.map((u) => u.user_name || '-'),
+    );
+    return eligibleApiUsers.map((user) => {
+      const displayName = user.user_name || '-';
+      const captainLabel = formatIsCaptainLabel(user.is_captain);
+      const isDup = dupNames.has(displayName.trim().toLowerCase());
+      return {
+        value: user.id,
+        label: displayName,
+        secondaryText: user.email ? `${captainLabel} · ${user.email}` : captainLabel,
+        tertiaryText: isDup ? (user.email ?? '-') : undefined,
+        avatarName: displayName,
+        keywords: [user.user_name, user.email ?? ''].filter(Boolean).join(' '),
+      };
+    });
+  }, [eligibleApiUsers]);
+
+  const activeIdeaId = idea?.id ?? null;
 
   useEffect(() => {
-    if (!isOpen || !idea) {
+    if (!isOpen || !activeIdeaId) return;
+    setMode('submitter');
+    setSelectedCaptainId(null);
+    setConfirmDiscardOpen(false);
+    setIsSubmitting(false);
+    submittingRef.current = false;
+    shouldOpenDropdownRef.current = false;
+  }, [isOpen, activeIdeaId]);
+
+  useEffect(() => {
+    if (!isOpen || mode !== 'other' || !shouldOpenDropdownRef.current) return;
+    shouldOpenDropdownRef.current = false;
+    const frame = window.requestAnimationFrame(() => {
+      captainDropdownRef.current?.focus();
+      captainDropdownRef.current?.click();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [isOpen, mode]);
+
+  useEffect(() => {
+    if (!isOpen || !activeIdeaId) {
       setApiUsers([]);
       setUsersLoading(false);
       setUsersError(null);
@@ -1199,18 +1263,6 @@ export function ApproveIdeaModal({
         if (controller.signal.aborted) return;
         setApiUsers(users);
         setUsersLoading(false);
-        setChosenEmpId((prev) => {
-          if (prev && users.some((u) => u.id === prev)) return prev;
-          const submitterEmail = idea.proposerEmail.trim().toLowerCase();
-          const submitterName = idea.proposerName.trim().toLowerCase();
-          const fallback =
-            users.find((u) =>
-              submitterEmail && u.email
-                ? u.email.toLowerCase() !== submitterEmail
-                : u.user_name.trim().toLowerCase() !== submitterName,
-            ) ?? users[0];
-          return fallback?.id ?? '';
-        });
       })
       .catch((err) => {
         if (controller.signal.aborted || isAdminUsersListAbortError(err)) return;
@@ -1222,21 +1274,38 @@ export function ApproveIdeaModal({
     return () => {
       controller.abort();
     };
-  }, [isOpen, idea, usersRetryToken]);
+  }, [isOpen, activeIdeaId, usersRetryToken]);
 
-  const isDirty = mode !== 'submitter';
+  const selectSubmitterMode = () => {
+    shouldOpenDropdownRef.current = false;
+    setMode('submitter');
+    setSelectedCaptainId(null);
+  };
+
+  const selectOtherMode = () => {
+    if (mode !== 'other') {
+      setSelectedCaptainId(null);
+      shouldOpenDropdownRef.current = true;
+      setMode('other');
+    }
+  };
+
+  const isDirty = mode !== 'submitter' || selectedCaptainId !== null;
 
   useBeforeUnloadGuard(isOpen && Boolean(idea) && isDirty);
 
   const requestClose = useCallback(() => {
+    if (isSubmitting) return;
     if (isDirty) setConfirmDiscardOpen(true);
     else onClose();
-  }, [isDirty, onClose]);
+  }, [isDirty, isSubmitting, onClose]);
 
   if (!idea) return null;
 
   const selectedApiUser =
-    mode === 'other' ? apiUsers.find((u) => u.id === chosenEmpId) ?? null : null;
+    mode === 'other' && selectedCaptainId
+      ? eligibleApiUsers.find((u) => u.id === selectedCaptainId) ?? null
+      : null;
 
   const chosenEmployee: DirectoryEmployee | null =
     mode === 'submitter'
@@ -1252,16 +1321,34 @@ export function ApproveIdeaModal({
           }
         : null;
 
+  const needsCaptainSelection = mode === 'other' && !selectedApiUser;
   const captainActiveCount = chosenEmployee?.email
     ? (activeCountMap.get(chosenEmployee.email.toLowerCase())?.length ?? 0)
     : 0;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!chosenEmployee) return;
+    if (submittingRef.current || isSubmitting || !chosenEmployee) return;
+    submittingRef.current = true;
+    setIsSubmitting(true);
     setConfirmDiscardOpen(false);
-    onConfirm(idea, chosenEmployee);
-    onClose();
+    try {
+      const result: unknown = onConfirm(idea, chosenEmployee);
+      if (result && typeof (result as PromiseLike<unknown>).then === 'function') {
+        void Promise.resolve(result).finally(() => {
+          submittingRef.current = false;
+          setIsSubmitting(false);
+        });
+      } else {
+        onClose();
+        submittingRef.current = false;
+        setIsSubmitting(false);
+      }
+    } catch (err) {
+      submittingRef.current = false;
+      setIsSubmitting(false);
+      throw err;
+    }
   };
 
   return (
@@ -1273,23 +1360,24 @@ export function ApproveIdeaModal({
       subtitle={`Assign Project Captain for "${idea.title}"`}
       maxWidthClass="lg:max-w-lg"
       onClose={requestClose}
-      disableEscape={confirmDiscardOpen}
+      disableEscape={confirmDiscardOpen || isSubmitting}
       onSubmit={handleSubmit}
       footer={
         <>
           <button
             type="button"
+            disabled={isSubmitting}
             onClick={requestClose}
-            className="min-h-[44px] flex-1 sm:flex-none lg:min-h-0 px-4 py-2.5 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-label-lg transition-colors"
+            className="min-h-[44px] flex-1 sm:flex-none lg:min-h-0 px-4 py-2.5 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-label-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
             Cancel
           </button>
           <button
             type="submit"
-            disabled={!chosenEmployee}
-            className="min-h-[44px] flex-1 sm:flex-none lg:min-h-0 px-5 py-2.5 rounded-lg bg-brand hover:bg-brand-hover text-brand-on font-label text-label-lg transition-colors"
+            disabled={!chosenEmployee || isSubmitting}
+            className="min-h-[44px] flex-1 sm:flex-none lg:min-h-0 px-5 py-2.5 rounded-lg bg-brand hover:bg-brand-hover text-brand-on font-label text-label-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-brand"
           >
-            Approve & Launch Project
+            {isSubmitting ? 'Approving...' : 'Approve & Launch Project'}
           </button>
         </>
       }
@@ -1311,7 +1399,7 @@ export function ApproveIdeaModal({
             type="radio"
             name="captainMode"
             checked={mode === 'submitter'}
-            onChange={() => setMode('submitter')}
+            onChange={selectSubmitterMode}
             className="mt-1 accent-brand focus:ring-brand"
           />
           <div className="min-w-0">
@@ -1325,7 +1413,7 @@ export function ApproveIdeaModal({
         </label>
 
         <div
-          onClick={() => setMode('other')}
+          onClick={selectOtherMode}
           className={`flex items-start gap-3 p-3.5 rounded-xl border cursor-pointer transition-colors ${
             mode === 'other'
               ? 'border-brand bg-brand-tint/35'
@@ -1337,7 +1425,7 @@ export function ApproveIdeaModal({
             type="radio"
             name="captainMode"
             checked={mode === 'other'}
-            onChange={() => setMode('other')}
+            onChange={selectOtherMode}
             className="mt-1 accent-brand focus:ring-brand"
           />
           <div className="min-w-0 flex-1 space-y-2">
@@ -1352,38 +1440,27 @@ export function ApproveIdeaModal({
             {mode === 'other' && (
               <div className="space-y-2" onClick={(e) => e.stopPropagation()}>
                 <Dropdown
+                  ref={captainDropdownRef}
                   size="sm"
                   searchable
                   loading={usersLoading}
                   loadingText="Loading users..."
                   error={usersError || false}
+                  placeholder="Select a captain"
                   searchPlaceholder="Search verified team members..."
                   ariaLabel="Choose captain from directory"
-                  value={chosenEmpId}
-                  onChange={setChosenEmpId}
+                  value={selectedCaptainId ?? ''}
+                  onChange={(next) => setSelectedCaptainId(next || null)}
                   emptyText="No users found"
                   noMatchesText="No users found"
-                  options={(() => {
-                    const dupNames = findDuplicateDropdownNames(
-                      apiUsers.map((u) => u.user_name || '-'),
-                    );
-                    return apiUsers.map((user) => {
-                      const displayName = user.user_name || '-';
-                      const captainLabel = formatIsCaptainLabel(user.is_captain);
-                      const isDup = dupNames.has(displayName.trim().toLowerCase());
-                      return {
-                        value: user.id,
-                        label: displayName,
-                        secondaryText: user.email
-                          ? `${captainLabel} · ${user.email}`
-                          : captainLabel,
-                        tertiaryText: isDup ? (user.email ?? '-') : undefined,
-                        avatarName: displayName,
-                        keywords: [user.user_name, user.email ?? ''].filter(Boolean).join(' '),
-                      };
-                    });
-                  })()}
+                  options={captainDropdownOptions}
                 />
+
+                {needsCaptainSelection && !usersError && (
+                  <p role="alert" className="font-body text-[12px] text-risk-ink">
+                    Please select a captain
+                  </p>
+                )}
 
                 {usersError && (
                   <div
