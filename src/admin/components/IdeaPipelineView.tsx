@@ -38,10 +38,13 @@ interface IdeaPipelineViewProps {
   onApproveIdea: (idea: IdeaItem, captain: DirectoryEmployee) => void;
   onArchiveIdea: (ideaId: string) => void;
   onUnarchiveIdea: (ideaId: string) => void;
-  onToggleLike: (ideaId: string) => void;
+  onToggleLike?: (ideaId: string) => void;
   onOpenProject: (projectId: string) => void;
   focusedIdeaId?: string | null;
   onClearFocusedIdea?: () => void;
+  isLoading?: boolean;
+  error?: string | null;
+  onRetry?: () => void;
 }
 
 const STATUS_FILTERS: ('All' | IdeaStatus)[] = [
@@ -71,6 +74,9 @@ export function IdeaPipelineView({
   onOpenProject,
   focusedIdeaId = null,
   onClearFocusedIdea,
+  isLoading = false,
+  error = null,
+  onRetry,
 }: IdeaPipelineViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'All' | IdeaStatus>('All');
@@ -194,21 +200,29 @@ export function IdeaPipelineView({
   const q = searchQuery.trim().toLowerCase();
   const filteredIdeas = visibleIdeas.filter((idea) => {
     const matchesStatus = statusFilter === 'All' || idea.status === statusFilter;
+    const teamText = idea.rawStage !== undefined ? (idea.authorTeam ?? '') : idea.proposerTeam;
+    const collabMatch = (idea.collaborators ?? []).some((c) =>
+      c.name.toLowerCase().includes(q),
+    );
     const matchesQuery =
       !q ||
       idea.title.toLowerCase().includes(q) ||
       idea.summary.toLowerCase().includes(q) ||
       idea.domain.toLowerCase().includes(q) ||
       idea.proposerName.toLowerCase().includes(q) ||
-      idea.proposerTeam.toLowerCase().includes(q);
+      teamText.toLowerCase().includes(q) ||
+      (idea.rawStage?.toLowerCase().includes(q) ?? false) ||
+      collabMatch;
     return matchesStatus && matchesQuery;
   });
 
-  const awaitingDecision = ideas.filter((i) => !i.isArchived && i.status === 'Submitted').length;
-  const changesRequestedCount = ideas.filter(
-    (i) => !i.isArchived && i.status === 'Changes Requested',
+  const nonArchivedIdeas = ideas.filter((i) => !i.isArchived);
+  const awaitingDecision = nonArchivedIdeas.filter((i) => i.status === 'Submitted').length;
+  const changesRequestedCount = nonArchivedIdeas.filter(
+    (i) => i.status === 'Changes Requested',
   ).length;
-  const approvedCount = ideas.filter((i) => !i.isArchived && i.status === 'Approved').length;
+  const approvedCount = nonArchivedIdeas.filter((i) => i.status === 'Approved').length;
+  const hasCountsReady = !(isLoading && ideas.length === 0) && !(error && ideas.length === 0);
 
   const canReview = session.role === 'Admin' && canExecuteAdminActions;
   const sessionEmailLower = session.userEmail.trim().toLowerCase();
@@ -291,9 +305,16 @@ export function IdeaPipelineView({
         >
           <div>
             <p className="font-label text-label-md text-ink-muted">Awaiting Approval</p>
-            <p className="font-headline text-headline-lg text-ink tabular-nums mt-1">
-              {awaitingDecision}
-            </p>
+            {isLoading && ideas.length === 0 ? (
+              <div
+                aria-hidden="true"
+                className="h-8 w-12 rounded-md bg-surface-subtle animate-pulse mt-1"
+              />
+            ) : (
+              <p className="font-headline text-headline-lg text-ink tabular-nums mt-1">
+                {hasCountsReady ? awaitingDecision : '—'}
+              </p>
+            )}
           </div>
           <div className="w-11 h-11 rounded-lg bg-track-bg border border-track-border text-track-ink flex items-center justify-center">
             <span className="material-symbols-outlined text-headline-md">pending_actions</span>
@@ -308,9 +329,16 @@ export function IdeaPipelineView({
         >
           <div>
             <p className="font-label text-label-md text-ink-muted">Changes Requested</p>
-            <p className="font-headline text-headline-lg text-ink tabular-nums mt-1">
-              {changesRequestedCount}
-            </p>
+            {isLoading && ideas.length === 0 ? (
+              <div
+                aria-hidden="true"
+                className="h-8 w-12 rounded-md bg-surface-subtle animate-pulse mt-1"
+              />
+            ) : (
+              <p className="font-headline text-headline-lg text-ink tabular-nums mt-1">
+                {hasCountsReady ? changesRequestedCount : '—'}
+              </p>
+            )}
           </div>
           <div className="w-11 h-11 rounded-lg bg-risk-bg border border-risk-border text-risk-ink flex items-center justify-center">
             <span className="material-symbols-outlined text-headline-md">rate_review</span>
@@ -325,9 +353,16 @@ export function IdeaPipelineView({
         >
           <div>
             <p className="font-label text-label-md text-ink-muted">Approved &amp; Promoted</p>
-            <p className="font-headline text-headline-lg text-ink tabular-nums mt-1">
-              {approvedCount}
-            </p>
+            {isLoading && ideas.length === 0 ? (
+              <div
+                aria-hidden="true"
+                className="h-8 w-12 rounded-md bg-surface-subtle animate-pulse mt-1"
+              />
+            ) : (
+              <p className="font-headline text-headline-lg text-ink tabular-nums mt-1">
+                {hasCountsReady ? approvedCount : '—'}
+              </p>
+            )}
           </div>
           <div className="w-11 h-11 rounded-lg bg-done-bg border border-done-border text-done-ink flex items-center justify-center">
             <span className="material-symbols-outlined text-headline-md">rocket_launch</span>
@@ -364,7 +399,7 @@ export function IdeaPipelineView({
                     : 'bg-surface border border-line text-ink-muted hover:text-ink'
                 }`}
               >
-                {status} ({count})
+                {status} ({hasCountsReady ? count : '—'})
               </button>
             );
           })}
@@ -386,7 +421,11 @@ export function IdeaPipelineView({
             </button>
           )}
           <span className="font-label text-label-sm text-ink-muted tabular-nums">
-            {filteredIdeas.length} {filteredIdeas.length === 1 ? 'idea' : 'ideas'}
+            {isLoading && ideas.length === 0
+              ? 'Loading...'
+              : error && ideas.length === 0
+                ? '—'
+                : `${filteredIdeas.length} ${filteredIdeas.length === 1 ? 'idea' : 'ideas'}`}
           </span>
         </div>
       </div>
@@ -401,41 +440,98 @@ export function IdeaPipelineView({
         </div>
       )}
 
+      {error && (
+        <div
+          role="alert"
+          className="rounded-xl border border-breached-border bg-breached-bg px-4 py-3 text-body-sm text-breached-ink flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        >
+          <div className="flex items-start gap-2.5 min-w-0">
+            <span className="material-symbols-outlined text-body-lg shrink-0 mt-0.5">
+              error
+            </span>
+            <span>{error}</span>
+          </div>
+          {onRetry && (
+            <button
+              type="button"
+              onClick={onRetry}
+              className="px-3 py-1.5 rounded-lg border border-breached-border bg-surface hover:bg-surface-subtle text-ink font-label text-label-sm font-semibold shrink-0 self-start sm:self-center transition-colors"
+            >
+              Retry
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Ideas Grid */}
-      {filteredIdeas.length === 0 ? (
-        <EmptyState
-          icon="lightbulb"
-          title="No ideas in this view"
-          description={
-            canCreateIdea
-              ? 'Submit a new AI initiative idea or clear your active filter.'
-              : 'No ideas match your active filter.'
-          }
-          actionLabel={
-            statusFilter !== 'All' || searchQuery || showArchived
-              ? 'Reset Filters'
-              : canCreateIdea
-                ? 'Submit Idea'
-                : undefined
-          }
-          onAction={
-            statusFilter !== 'All' || searchQuery || showArchived
-              ? () => {
-                  setStatusFilter('All');
-                  setSearchQuery('');
-                  setShowArchived(false);
-                }
-              : canCreateIdea
-                ? openSubmitModal
-                : undefined
-          }
-        />
+      {isLoading && ideas.length === 0 ? (
+        <div
+          role="status"
+          aria-label="Loading ideas"
+          className="grid grid-cols-1 lg:grid-cols-2 gap-3"
+        >
+          {Array.from({ length: 4 }).map((_, idx) => (
+            <div key={idx} className="pm-card p-4 space-y-3 animate-pulse">
+              <div className="flex items-center justify-between gap-2">
+                <div className="h-5 w-40 rounded bg-surface-subtle" />
+                <div className="h-7 w-12 rounded-lg bg-surface-subtle" />
+              </div>
+              <div className="h-5 w-3/4 rounded bg-surface-subtle" />
+              <div className="space-y-1.5">
+                <div className="h-3.5 w-full rounded bg-surface-subtle" />
+                <div className="h-3.5 w-5/6 rounded bg-surface-subtle" />
+              </div>
+              <div className="pt-3 border-t border-line flex items-center justify-between">
+                <div className="h-4 w-32 rounded bg-surface-subtle" />
+                <div className="h-7 w-24 rounded-lg bg-surface-subtle" />
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : filteredIdeas.length === 0 ? (
+        error ? null : (
+          <EmptyState
+            icon="lightbulb"
+            title="No ideas in this view"
+            description={
+              canCreateIdea
+                ? 'Submit a new AI initiative idea or clear your active filter.'
+                : 'No ideas match your active filter.'
+            }
+            actionLabel={
+              statusFilter !== 'All' || searchQuery || showArchived
+                ? 'Reset Filters'
+                : canCreateIdea
+                  ? 'Submit Idea'
+                  : undefined
+            }
+            onAction={
+              statusFilter !== 'All' || searchQuery || showArchived
+                ? () => {
+                    setStatusFilter('All');
+                    setSearchQuery('');
+                    setShowArchived(false);
+                  }
+                : canCreateIdea
+                  ? openSubmitModal
+                  : undefined
+            }
+          />
+        )
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
           {filteredIdeas.map((idea) => {
             const likedBy = Array.isArray(idea.likedBy) ? idea.likedBy : [];
-            const isLiked = likedBy.includes(sessionEmailLower);
-            const isOwner = idea.proposerEmail.trim().toLowerCase() === sessionEmailLower;
+            const likeCount =
+              typeof idea.likeCount === 'number' ? idea.likeCount : likedBy.length;
+            const isLiked =
+              typeof idea.likedByMe === 'boolean'
+                ? idea.likedByMe
+                : Boolean(sessionEmailLower && likedBy.includes(sessionEmailLower));
+            const trimmedEmail = idea.proposerEmail.trim().toLowerCase();
+            const isOwner = Boolean(
+              idea.isMine || (trimmedEmail && trimmedEmail === sessionEmailLower),
+            );
             const isAdmin = canReview;
             const restoredStatus = idea.archivedFromStatus || idea.status;
             const isApprovedLocked =
@@ -444,6 +540,14 @@ export function IdeaPipelineView({
             const canUnarchive =
               Boolean(idea.isArchived) &&
               (isAdmin || (isOwner && !isApprovedLocked));
+
+            const displayTeam =
+              idea.rawStage !== undefined ? idea.authorTeam : idea.proposerTeam;
+            const hasApiMeta =
+              idea.commentCount !== undefined ||
+              idea.fileCount !== undefined ||
+              idea.collaboratorCount !== undefined ||
+              idea.collaborationOpen;
 
             const ideaTone: StatusTone =
               idea.status === 'Approved'
@@ -468,25 +572,65 @@ export function IdeaPipelineView({
                       <div className="flex flex-wrap items-center gap-2 text-label-sm font-label text-ink-muted">
                         <StatusChip tone={ideaTone} label={idea.status} />
                         {idea.isArchived && <StatusChip tone="hold" label="Archived" />}
-                        <span>{idea.domain}</span>
-                        <span aria-hidden="true">·</span>
-                        <span>{idea.proposerTeam}</span>
-                        <span aria-hidden="true">·</span>
-                        <span className="tabular-nums">{idea.createdAt}</span>
+                        {idea.domain && <span>{idea.domain}</span>}
+                        {idea.domain && (displayTeam || idea.createdAt) && (
+                          <span aria-hidden="true">·</span>
+                        )}
+                        {displayTeam && <span>{displayTeam}</span>}
+                        {displayTeam && idea.createdAt && <span aria-hidden="true">·</span>}
+                        {idea.createdAt && <span className="tabular-nums">{idea.createdAt}</span>}
                       </div>
                       <h2 className="font-headline text-title-md text-ink pt-0.5">{idea.title}</h2>
                     </div>
 
                     <LikeButton
                       liked={isLiked}
-                      count={likedBy.length}
+                      count={likeCount}
                       labelContext={idea.title}
-                      onToggle={() => onToggleLike(idea.id)}
+                      onToggle={onToggleLike ? () => onToggleLike(idea.id) : undefined}
+                      disabled={!onToggleLike}
                       size="sm"
                     />
                   </div>
 
                   <p className="font-body text-body-sm text-ink-muted">{idea.summary}</p>
+
+                  {hasApiMeta && (
+                    <div className="flex flex-wrap items-center gap-3 font-label text-label-sm text-ink-muted tabular-nums">
+                      {idea.commentCount !== undefined && (
+                        <span className="inline-flex items-center gap-1">
+                          <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                            chat_bubble
+                          </span>
+                          <span>{idea.commentCount}</span>
+                        </span>
+                      )}
+                      {idea.fileCount !== undefined && (
+                        <span className="inline-flex items-center gap-1">
+                          <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                            attach_file
+                          </span>
+                          <span>{idea.fileCount}</span>
+                        </span>
+                      )}
+                      {idea.collaboratorCount !== undefined && (
+                        <span className="inline-flex items-center gap-1">
+                          <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                            group
+                          </span>
+                          <span>
+                            {idea.collaboratorCount}{' '}
+                            {idea.collaboratorCount === 1 ? 'collaborator' : 'collaborators'}
+                          </span>
+                        </span>
+                      )}
+                      {idea.collaborationOpen && (
+                        <span className="inline-flex items-center gap-1 text-brand-ink font-medium">
+                          Collaboration open
+                        </span>
+                      )}
+                    </div>
+                  )}
 
                   {idea.reviewReason && (
                     <div
@@ -518,8 +662,13 @@ export function IdeaPipelineView({
 
                 <div className="pt-3 border-t border-line flex flex-wrap items-center justify-between gap-3">
                   <p className="font-body text-body-sm text-ink-muted">
-                    Owner: <strong className="text-ink font-medium">{idea.proposerName}</strong> ·{' '}
-                    <span className="text-[12px]">{idea.proposerEmail}</span>
+                    Owner: <strong className="text-ink font-medium">{idea.proposerName}</strong>
+                    {idea.proposerEmail && (
+                      <>
+                        {' '}
+                        · <span className="text-[12px]">{idea.proposerEmail}</span>
+                      </>
+                    )}
                   </p>
 
                   <div className="flex flex-wrap items-center gap-2">

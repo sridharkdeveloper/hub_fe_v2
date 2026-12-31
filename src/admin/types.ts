@@ -131,6 +131,17 @@ export interface IdeaItem {
   promotedProjectId?: string;
   votes: number;
   likedBy: string[];
+  rawStage?: string;
+  authorTeam?: FunctionalTeamId;
+  likeCount?: number;
+  likedByMe?: boolean;
+  commentCount?: number;
+  fileCount?: number;
+  collaborationOpen?: boolean;
+  collaboratorCount?: number;
+  collaborators?: Array<{ id: string | number; name: string }>;
+  isCollaborator?: boolean;
+  isMine?: boolean;
   createdAt: string;
   isArchived?: boolean;
   archivedAt?: string;

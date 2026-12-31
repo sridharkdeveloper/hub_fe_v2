@@ -27,6 +27,10 @@ import { AppHeader } from './components/AppHeader';
 import { WorkflowSettingsView } from './components/WorkflowSettingsView';
 import { ROLE_PRESETS, STAGES } from './data/seedData';
 import {
+  fetchAdminIdeas,
+  isAbortError as isAdminIdeasAbortError,
+} from './services/adminIdeasService';
+import {
   ADMIN_PROJECTS_ENDPOINT,
   AdminProjectsApiError,
   createAdminProject,
@@ -251,6 +255,11 @@ function AdminConsoleWorkspace({ theme, onToggleTheme }: AdminConsoleWorkspacePr
   const [adminProjectsError, setAdminProjectsError] = useState<string | null>(null);
   const adminProjectsAbortRef = useRef<AbortController | null>(null);
 
+  const [adminIdeas, setAdminIdeas] = useState<IdeaItem[] | null>(null);
+  const [adminIdeasLoading, setAdminIdeasLoading] = useState(true);
+  const [adminIdeasError, setAdminIdeasError] = useState<string | null>(null);
+  const adminIdeasAbortRef = useRef<AbortController | null>(null);
+
   const canManageAdminStages = canActAsAdmin && session.role === 'Admin';
   const activeStages = appState.stages?.length ? appState.stages : STAGES;
   const allowedDomains = appState.settings.allowedDomains?.length
@@ -332,14 +341,40 @@ function AdminConsoleWorkspace({ theme, onToggleTheme }: AdminConsoleWorkspacePr
     }
   }, []);
 
+  const loadAdminIdeas = useCallback(async () => {
+    adminIdeasAbortRef.current?.abort();
+    const controller = new AbortController();
+    adminIdeasAbortRef.current = controller;
+
+    setAdminIdeasLoading(true);
+    setAdminIdeasError(null);
+
+    try {
+      const ideasList = await fetchAdminIdeas({ signal: controller.signal });
+      if (adminIdeasAbortRef.current !== controller) return;
+      setAdminIdeas(ideasList);
+    } catch (err) {
+      if (adminIdeasAbortRef.current !== controller || isAdminIdeasAbortError(err)) return;
+      setAdminIdeasError(
+        err instanceof Error && err.message ? err.message : 'Unable to load ideas.',
+      );
+    } finally {
+      if (adminIdeasAbortRef.current === controller) {
+        setAdminIdeasLoading(false);
+      }
+    }
+  }, []);
+
   useEffect(() => {
     void loadAdminStages();
     void loadAdminProjects();
+    void loadAdminIdeas();
     return () => {
       adminStagesAbortRef.current?.abort();
       adminProjectsAbortRef.current?.abort();
+      adminIdeasAbortRef.current?.abort();
     };
-  }, [loadAdminStages, loadAdminProjects]);
+  }, [loadAdminStages, loadAdminProjects, loadAdminIdeas]);
 
   useEffect(() => {
     let active = true;
@@ -512,7 +547,7 @@ function AdminConsoleWorkspace({ theme, onToggleTheme }: AdminConsoleWorkspacePr
     const lateCount = visibleProjects.filter(
       (p) => getProjectSlaMetrics(p, adminStageDefinitions).isLate,
     ).length;
-    const pendingIdeas = appState.ideas.filter(
+    const pendingIdeas = (adminIdeas ?? []).filter(
       (i) => !i.isArchived && i.status === 'Submitted',
     ).length;
     const pendingBugMeDocs = appState.documents.filter(
@@ -520,11 +555,17 @@ function AdminConsoleWorkspace({ theme, onToggleTheme }: AdminConsoleWorkspacePr
     ).length;
     return {
       overview: lateCount,
-      ideas: pendingIdeas,
+      ...(adminIdeas !== null ? { ideas: pendingIdeas } : {}),
       ...(adminProjects !== null ? { projects: visibleProjects.length } : {}),
       documents: pendingBugMeDocs,
     };
-  }, [adminProjects, apiProjectsList, appState.ideas, appState.documents, adminStageDefinitions]);
+  }, [
+    adminIdeas,
+    adminProjects,
+    apiProjectsList,
+    appState.documents,
+    adminStageDefinitions,
+  ]);
 
   const editingProject = useMemo(
     () => apiProjectsList.find((p) => p.id === editingProjectId) || null,
@@ -890,85 +931,54 @@ function AdminConsoleWorkspace({ theme, onToggleTheme }: AdminConsoleWorkspacePr
     }
   };
 
-  // Ideas handlers
+  // Ideas handlers (mutations not connected to backend APIs yet)
   const handleSubmitIdea = (
-    ideaInput: Omit<IdeaItem, 'id' | 'status' | 'votes' | 'likedBy' | 'createdAt'>,
+    _ideaInput: Omit<IdeaItem, 'id' | 'status' | 'votes' | 'likedBy' | 'createdAt'>,
   ) => {
-    const { state, idea } = dataService.submitIdea(appState, ideaInput);
-    setAppState(state);
-    showToast(`Submitted idea "${idea.title}"`);
+    showToast('Submitting ideas from Admin is not connected to a backend API yet.', {
+      tone: 'warning',
+    });
   };
 
   const handleReviewIdeaWithReason = (
-    ideaId: string,
+    _ideaId: string,
     status: Extract<IdeaStatus, 'Changes Requested' | 'Rejected'>,
-    reason: string,
+    _reason: string,
   ) => {
     if (!assertCanExecuteAdminAction()) return;
-    const next = dataService.reviewIdeaWithReason(appState, {
-      ideaId,
-      status,
-      reason,
-      actor: session,
+    showToast(
+      status === 'Rejected'
+        ? 'Rejecting ideas is not connected to a backend API yet.'
+        : 'Requesting changes on ideas is not connected to a backend API yet.',
+      { tone: 'warning' },
+    );
+  };
+
+  const handleResubmitIdea = (_ideaId: string) => {
+    showToast('Resubmitting ideas is not connected to a backend API yet.', {
+      tone: 'warning',
     });
-    setAppState(next);
-    showToast(`Idea marked ${status}`, { tone: 'warning' });
   };
 
-  const handleResubmitIdea = (ideaId: string) => {
-    const next = dataService.resubmitIdea(appState, ideaId);
-    setAppState(next);
-    showToast('Idea resubmitted for approval');
-  };
-
-  const handleApproveIdea = (idea: IdeaItem, captain: DirectoryEmployee) => {
+  const handleApproveIdea = (_idea: IdeaItem, _captain: DirectoryEmployee) => {
     if (!assertCanExecuteAdminAction()) return;
-    const { state, project } = dataService.approveIdeaToProject(appState, {
-      idea,
-      captain,
-      actor: session,
+    showToast('Approving ideas is not connected to a backend API yet.', {
+      tone: 'warning',
     });
-    setAppState(state);
-    setProjectReturnState(null);
-    setSelectedProjectId(project.id);
-    setStatusFilter('all');
-    setActiveNav('projects');
-    showToast(`Approved "${idea.title}" → Launched Stage 1 project (Captain: ${captain.name})`);
   };
 
-  const handleArchiveIdea = (ideaId: string) => {
+  const handleArchiveIdea = (_ideaId: string) => {
     if (!assertCanExecuteAdminAction()) return;
-    const res = dataService.archiveIdea(appState, { ideaId, actor: session });
-    if (res.error) {
-      setErrorDialog({
-        title: 'Cannot Archive Idea',
-        message: res.error,
-      });
-      return;
-    }
-    setAppState(res.state);
-    showToast('Idea archived', { tone: 'warning' });
+    showToast('Archiving ideas is not connected to a backend API yet.', {
+      tone: 'warning',
+    });
   };
 
-  const handleUnarchiveIdea = (ideaId: string) => {
+  const handleUnarchiveIdea = (_ideaId: string) => {
     if (!assertCanExecuteAdminAction()) return;
-    const target = appState.ideas.find((i) => i.id === ideaId);
-    const restoredStatus = target?.archivedFromStatus || target?.status || 'Submitted';
-    const res = dataService.unarchiveIdea(appState, { ideaId, actor: session });
-    if (res.error) {
-      setErrorDialog({
-        title: 'Cannot Unarchive Idea',
-        message: res.error,
-      });
-      return;
-    }
-    setAppState(res.state);
-    showToast(`Idea restored to ${restoredStatus}`);
-  };
-
-  const handleToggleIdeaLike = (ideaId: string) => {
-    const next = dataService.toggleIdeaLike(appState, ideaId, session.userEmail);
-    setAppState(next);
+    showToast('Restoring archived ideas is not connected to a backend API yet.', {
+      tone: 'warning',
+    });
   };
 
   // Teams & Directory handlers
@@ -1256,9 +1266,12 @@ function AdminConsoleWorkspace({ theme, onToggleTheme }: AdminConsoleWorkspacePr
 
         {activeNav === 'ideas' && (
           <IdeaPipelineView
-            ideas={appState.ideas}
+            ideas={adminIdeas ?? []}
+            isLoading={adminIdeasLoading}
+            error={adminIdeasError}
+            onRetry={() => void loadAdminIdeas()}
             employees={appState.employees}
-            projects={appState.projects}
+            projects={apiProjectsList}
             allowedDomains={allowedDomains}
             session={session}
             canCreateIdea={permissions.canCreateIdea}
@@ -1270,7 +1283,7 @@ function AdminConsoleWorkspace({ theme, onToggleTheme }: AdminConsoleWorkspacePr
             onApproveIdea={handleApproveIdea}
             onArchiveIdea={handleArchiveIdea}
             onUnarchiveIdea={handleUnarchiveIdea}
-            onToggleLike={handleToggleIdeaLike}
+            onToggleLike={undefined}
             onOpenProject={(projectId) => openProjectById(projectId, 'ideas')}
             focusedIdeaId={focusedIdeaId}
             onClearFocusedIdea={() => setFocusedIdeaId(null)}
