@@ -21,6 +21,7 @@ import { isDevRoleSwitcherEnabled } from '../../shared/auth/permissions';
 import { ApproveIdeaModal, ReasonModal } from './ProjectModals';
 import { ConfirmDialogModal } from './DialogModals';
 import { IdeaDetailModal } from './IdeaDetailModal';
+import { RequestChangesModal } from './RequestChangesModal';
 import { fetchAdminIdeaDetail, isAbortError } from '../services/adminIdeasService';
 
 interface IdeaPipelineViewProps {
@@ -123,6 +124,7 @@ export function IdeaPipelineView({
     idea: IdeaItem;
     status: Extract<IdeaStatus, 'Changes Requested' | 'Rejected'>;
   } | null>(null);
+  const [requestChangesTarget, setRequestChangesTarget] = useState<IdeaItem | null>(null);
   const [approveTarget, setApproveTarget] = useState<IdeaItem | null>(null);
   const [selectedIdeaId, setSelectedIdeaId] = useState<string | null>(null);
   const [detailCache, setDetailCache] = useState<Record<string, Partial<IdeaItem>>>({});
@@ -837,9 +839,13 @@ export function IdeaPipelineView({
 
                           <button
                             type="button"
-                            onClick={() =>
-                              setReasonTarget({ idea, status: 'Changes Requested' })
-                            }
+                            onClick={() => {
+                              if (idea.rawStage !== undefined) {
+                                setRequestChangesTarget(idea);
+                              } else {
+                                setReasonTarget({ idea, status: 'Changes Requested' });
+                              }
+                            }}
                             className="px-3 py-1.5 rounded-lg border border-risk-border text-risk-ink hover:bg-risk-bg font-label text-label-sm font-semibold transition-colors whitespace-nowrap"
                           >
                             Request Changes
@@ -1073,7 +1079,7 @@ export function IdeaPipelineView({
       <IdeaDetailModal
         idea={selectedIdea}
         isOpen={Boolean(selectedIdea)}
-        isBlockedByChildModal={Boolean(reasonTarget || approveTarget)}
+        isBlockedByChildModal={Boolean(reasonTarget || requestChangesTarget || approveTarget)}
         isLoadingDetails={Boolean(selectedIdeaId && detailLoadingId === selectedIdeaId)}
         detailError={selectedIdeaId && !hasCachedDetail ? detailError : null}
         onRetryDetails={() => setDetailRetryToken((n) => n + 1)}
@@ -1134,6 +1140,23 @@ export function IdeaPipelineView({
         projects={projects}
         onClose={() => setApproveTarget(null)}
         onConfirm={(idea, captain) => onApproveIdea(idea, captain)}
+      />
+
+      <RequestChangesModal
+        isOpen={Boolean(requestChangesTarget)}
+        idea={requestChangesTarget}
+        fallbackSenderName={session.userName}
+        onClose={() => setRequestChangesTarget(null)}
+        onSuccess={(_created, message) => {
+          if (!requestChangesTarget) return;
+          onIdeaStatusUpdated?.(
+            requestChangesTarget.id,
+            'Changes Requested',
+            'CHANGES_REQUESTED',
+            message,
+          );
+          onNotify?.('Change request sent.', 'success');
+        }}
       />
     </div>
   );

@@ -6,12 +6,12 @@ import {
   type AttachmentFile,
 } from '../../user/services/attachmentService';
 import {
-  createIdeaChangeRequest,
   fetchAdminIdeaComments,
   fetchIdeaHistory,
   isAbortError as isAdminIdeasAbortError,
   postAdminIdeaComment,
   resolveAdminIdea,
+  type CreateIdeaChangeRequestResult,
 } from '../services/adminIdeasService';
 import type { IdeaChangeRequestHistory, IdeaItem, IdeaStatus } from '../types';
 import {
@@ -22,8 +22,8 @@ import {
   type AdminPreviewTarget,
 } from './AdminAttachmentPreviewModal';
 import { Avatar, StatusChip, type StatusTone } from './DesignPrimitives';
-import { ConfirmDialogModal } from './DialogModals';
 import { LikeButton } from './LikeButton';
+import { RequestChangesModal } from './RequestChangesModal';
 
 interface IdeaDetailModalProps {
   idea: IdeaItem | null;
@@ -102,9 +102,6 @@ function formatBannerDate(raw?: string | null): string {
     year: 'numeric',
   }).format(parsed);
 }
-
-const REQUEST_CHANGES_MIN_HEIGHT_PX = 200;
-const REQUEST_CHANGES_MAX_HEIGHT_PX = 380;
 
 type TextBlock =
   | { kind: 'paragraph'; text: string }
@@ -302,12 +299,6 @@ export function IdeaDetailModal({
   const historyAbortRef = useRef<AbortController | null>(null);
 
   const [requestChangesOpen, setRequestChangesOpen] = useState(false);
-  const [requestChangesMessage, setRequestChangesMessage] = useState('');
-  const [requestChangesSubmitting, setRequestChangesSubmitting] = useState(false);
-  const [requestChangesError, setRequestChangesError] = useState<string | null>(null);
-  const [confirmDiscardRequestOpen, setConfirmDiscardRequestOpen] = useState(false);
-  const requestChangesSubmittingRef = useRef(false);
-  const requestChangesInputRef = useRef<HTMLTextAreaElement>(null);
 
   const [resolveConfirmOpen, setResolveConfirmOpen] = useState(false);
   const [resolveSubmitting, setResolveSubmitting] = useState(false);
@@ -332,11 +323,6 @@ export function IdeaDetailModal({
     setCheckingRequests(false);
     setNoRequestsOpen(false);
     setRequestChangesOpen(false);
-    setRequestChangesMessage('');
-    setRequestChangesError(null);
-    setRequestChangesSubmitting(false);
-    setConfirmDiscardRequestOpen(false);
-    requestChangesSubmittingRef.current = false;
     setResolveConfirmOpen(false);
     setResolveError(null);
     setResolveSubmitting(false);
@@ -394,27 +380,6 @@ export function IdeaDetailModal({
       historyAbortRef.current = null;
     };
   }, [isOpen, activeIdeaId, isApiIdea]);
-
-  useEffect(() => {
-    if (!requestChangesOpen) return;
-    const frame = window.requestAnimationFrame(() => {
-      requestChangesInputRef.current?.focus();
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [requestChangesOpen]);
-
-  useEffect(() => {
-    if (!requestChangesOpen) return;
-    const el = requestChangesInputRef.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    const nextHeight = Math.max(
-      REQUEST_CHANGES_MIN_HEIGHT_PX,
-      Math.min(el.scrollHeight, REQUEST_CHANGES_MAX_HEIGHT_PX),
-    );
-    el.style.height = `${nextHeight}px`;
-    el.style.overflowY = el.scrollHeight > REQUEST_CHANGES_MAX_HEIGHT_PX ? 'auto' : 'hidden';
-  }, [requestChangesOpen, requestChangesMessage]);
 
   useEffect(() => {
     if (!resolveConfirmOpen) return;
@@ -496,23 +461,12 @@ export function IdeaDetailModal({
     return () => window.cancelAnimationFrame(frame);
   }, [isOpen, activeIdeaId]);
 
-  const attemptCloseRequestChanges = () => {
-    if (requestChangesSubmittingRef.current) return;
-    if (requestChangesMessage.trim().length > 0) {
-      setConfirmDiscardRequestOpen(true);
-      return;
-    }
-    setRequestChangesOpen(false);
-    setRequestChangesError(null);
-  };
-
   useEffect(() => {
     if (
       !isOpen ||
       isBlockedByChildModal ||
       previewTarget ||
       requestChangesOpen ||
-      confirmDiscardRequestOpen ||
       resolveConfirmOpen ||
       noRequestsOpen
     ) {
@@ -531,7 +485,6 @@ export function IdeaDetailModal({
     isBlockedByChildModal,
     previewTarget,
     requestChangesOpen,
-    confirmDiscardRequestOpen,
     resolveConfirmOpen,
     noRequestsOpen,
     onClose,
@@ -548,23 +501,6 @@ export function IdeaDetailModal({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [noRequestsOpen]);
-
-  useEffect(() => {
-    if (!requestChangesOpen || confirmDiscardRequestOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !requestChangesSubmittingRef.current) {
-        e.preventDefault();
-        if (requestChangesMessage.trim().length > 0) {
-          setConfirmDiscardRequestOpen(true);
-        } else {
-          setRequestChangesOpen(false);
-          setRequestChangesError(null);
-        }
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [requestChangesOpen, confirmDiscardRequestOpen, requestChangesMessage]);
 
   useEffect(() => {
     if (!resolveConfirmOpen) return;
@@ -677,66 +613,43 @@ export function IdeaDetailModal({
     handleOpenChangeRequests();
   };
 
-  const handleSubmitRequestChanges = async (e?: React.FormEvent) => {
-    e?.preventDefault();
-    if (requestChangesSubmittingRef.current || requestChangesSubmitting) return;
-    const trimmed = requestChangesMessage.trim();
-    if (!trimmed) {
-      setRequestChangesError('Please enter the changes requested.');
-      return;
-    }
-
-    requestChangesSubmittingRef.current = true;
-    setRequestChangesSubmitting(true);
-    setRequestChangesError(null);
-    try {
-      const created = await createIdeaChangeRequest(idea.id, trimmed, {
-        fallbackSenderName: sessionUserName,
+  const handleRequestChangesSuccess = (
+    created: CreateIdeaChangeRequestResult,
+    trimmed: string,
+  ) => {
+    if (created.changeRequestId) {
+      setHistoryData((prev) => {
+        const base: IdeaChangeRequestHistory = prev ?? {
+          ideaId: idea.id,
+          historyCount: 0,
+          requestCount: 0,
+          requests: [],
+        };
+        const exists = base.requests.some((r) => r.id === created.changeRequestId);
+        if (exists) return base;
+        const initialMessages = created.message ? [created.message] : [];
+        return {
+          ...base,
+          requestCount: base.requestCount + 1,
+          historyCount: base.historyCount + initialMessages.length,
+          requests: [
+            ...base.requests,
+            {
+              id: created.changeRequestId,
+              requestNumber: created.requestNumber,
+              status: created.status,
+              createdAt: created.message?.createdAt ?? new Date().toISOString(),
+              createdBy: { id: created.message?.senderUserId ?? '', name: sessionUserName },
+              messages: initialMessages,
+            },
+          ],
+        };
       });
-      if (created.changeRequestId) {
-        setHistoryData((prev) => {
-          const base: IdeaChangeRequestHistory = prev ?? {
-            ideaId: idea.id,
-            historyCount: 0,
-            requestCount: 0,
-            requests: [],
-          };
-          const exists = base.requests.some((r) => r.id === created.changeRequestId);
-          if (exists) return base;
-          const initialMessages = created.message ? [created.message] : [];
-          return {
-            ...base,
-            requestCount: base.requestCount + 1,
-            historyCount: base.historyCount + initialMessages.length,
-            requests: [
-              ...base.requests,
-              {
-                id: created.changeRequestId,
-                requestNumber: created.requestNumber,
-                status: created.status,
-                createdAt: created.message?.createdAt ?? new Date().toISOString(),
-                createdBy: { id: created.message?.senderUserId ?? '', name: sessionUserName },
-                messages: initialMessages,
-              },
-            ],
-          };
-        });
-        setHistoryStatus('loaded');
-      }
-      onIdeaStatusUpdated?.(idea.id, 'Changes Requested', 'CHANGES_REQUESTED', trimmed);
-      setRequestChangesOpen(false);
-      setConfirmDiscardRequestOpen(false);
-      setRequestChangesMessage('');
-      loadHistory(idea.id, { silent: Boolean(created.changeRequestId) });
-      onNotify?.('Change request sent.', 'success');
-    } catch (err) {
-      setRequestChangesError(
-        err instanceof Error ? err.message : 'Unable to create change request.',
-      );
-    } finally {
-      requestChangesSubmittingRef.current = false;
-      setRequestChangesSubmitting(false);
+      setHistoryStatus('loaded');
     }
+    onIdeaStatusUpdated?.(idea.id, 'Changes Requested', 'CHANGES_REQUESTED', trimmed);
+    loadHistory(idea.id, { silent: Boolean(created.changeRequestId) });
+    onNotify?.('Change request sent.', 'success');
   };
 
   const handleConfirmResolve = async () => {
@@ -1572,8 +1485,6 @@ export function IdeaDetailModal({
                   type="button"
                   onClick={() => {
                     if (isApiIdea) {
-                      setRequestChangesMessage('');
-                      setRequestChangesError(null);
                       setRequestChangesOpen(true);
                     } else {
                       onRequestReason(idea, 'Changes Requested');
@@ -1704,8 +1615,6 @@ export function IdeaDetailModal({
                 onClick={() => {
                   setNoRequestsOpen(false);
                   if (isApiIdea) {
-                    setRequestChangesMessage('');
-                    setRequestChangesError(null);
                     setRequestChangesOpen(true);
                   } else {
                     onRequestReason(idea, 'Changes Requested');
@@ -1721,127 +1630,12 @@ export function IdeaDetailModal({
       </div>
     )}
 
-    {requestChangesOpen && (
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="requestChangesDialogTitle"
-        className="fixed inset-0 z-[60] bg-backdrop backdrop-blur-sm flex items-center justify-center p-4"
-        onClick={attemptCloseRequestChanges}
-      >
-        <form
-          onSubmit={(e) => void handleSubmitRequestChanges(e)}
-          onClick={(e) => e.stopPropagation()}
-          className="pm-modal-surface w-full max-w-[640px] max-h-[90vh] flex flex-col rounded-xl p-6 space-y-4 overflow-y-auto"
-        >
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <h3
-                id="requestChangesDialogTitle"
-                className="font-headline text-title-md text-ink"
-              >
-                Request Changes
-              </h3>
-              <p
-                className="font-label text-label-sm font-semibold text-ink truncate mt-1"
-                title={idea.title}
-              >
-                {idea.title}
-              </p>
-              <p className="font-body text-body-sm text-ink-muted mt-1">
-                The submitter will be notified and can edit the idea and reply in this thread.
-              </p>
-            </div>
-            <button
-              type="button"
-              disabled={requestChangesSubmitting}
-              onClick={attemptCloseRequestChanges}
-              aria-label="Close request changes dialog"
-              className="shrink-0 w-8 h-8 inline-flex items-center justify-center rounded-lg text-ink-muted hover:text-ink hover:bg-surface-subtle transition-colors disabled:opacity-50"
-            >
-              <span className="material-symbols-outlined text-[20px]">close</span>
-            </button>
-          </div>
-
-          <div className="space-y-1.5">
-            <label
-              htmlFor="requestChangesMessageInput"
-              className="block font-label text-label-sm font-semibold text-ink"
-            >
-              Message to submitter
-            </label>
-            <textarea
-              ref={requestChangesInputRef}
-              id="requestChangesMessageInput"
-              rows={8}
-              value={requestChangesMessage}
-              disabled={requestChangesSubmitting}
-              onChange={(e) => {
-                setRequestChangesMessage(e.target.value);
-                if (requestChangesError) setRequestChangesError(null);
-              }}
-              onKeyDown={(e) => {
-                if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-                  e.preventDefault();
-                  if (requestChangesMessage.trim() && !requestChangesSubmittingRef.current) {
-                    void handleSubmitRequestChanges();
-                  }
-                }
-              }}
-              placeholder="Describe the changes or clarifications needed..."
-              className="w-full min-h-[200px] px-3.5 py-2.5 rounded-lg border border-line bg-surface-subtle text-body-sm leading-relaxed text-ink placeholder:text-ink-subtle focus:border-brand focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/30 resize-none disabled:opacity-60"
-            />
-            <p className="font-body text-[12px] text-ink-subtle">
-              Press Ctrl+Enter (Cmd+Enter on Mac) to send. Enter adds a new line.
-            </p>
-            {requestChangesError && (
-              <p role="alert" className="font-body text-[12px] text-breached-ink">
-                {requestChangesError}
-              </p>
-            )}
-          </div>
-
-          <div className="flex items-center justify-end gap-2 pt-1">
-            <button
-              type="button"
-              disabled={requestChangesSubmitting}
-              onClick={attemptCloseRequestChanges}
-              className="px-4 py-2 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-label-md transition-colors disabled:opacity-50"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={!requestChangesMessage.trim() || requestChangesSubmitting}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-risk-border bg-risk-bg text-risk-ink hover:opacity-90 font-label text-label-md font-semibold transition-opacity disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {requestChangesSubmitting && (
-                <span
-                  aria-hidden="true"
-                  className="w-3.5 h-3.5 rounded-full border-2 border-current border-t-transparent animate-spin"
-                />
-              )}
-              <span>{requestChangesSubmitting ? 'Sending...' : 'Send Change Request'}</span>
-            </button>
-          </div>
-        </form>
-      </div>
-    )}
-
-    <ConfirmDialogModal
-      isOpen={confirmDiscardRequestOpen}
-      zIndexClass="z-[70]"
-      title="Discard change request?"
-      message="Your message hasn't been sent yet. If you close this dialog, your typed text will be lost."
-      confirmLabel="Discard"
-      cancelLabel="Keep editing"
-      onCancel={() => setConfirmDiscardRequestOpen(false)}
-      onConfirm={() => {
-        setConfirmDiscardRequestOpen(false);
-        setRequestChangesOpen(false);
-        setRequestChangesMessage('');
-        setRequestChangesError(null);
-      }}
+    <RequestChangesModal
+      isOpen={requestChangesOpen}
+      idea={idea}
+      fallbackSenderName={sessionUserName}
+      onClose={() => setRequestChangesOpen(false)}
+      onSuccess={handleRequestChangesSuccess}
     />
 
     {resolveConfirmOpen && (
