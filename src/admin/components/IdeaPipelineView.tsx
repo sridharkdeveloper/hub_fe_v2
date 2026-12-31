@@ -1,6 +1,8 @@
 import { PageHeader } from './PageHeader';
 import React, { useCallback, useRef, useEffect, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { Dropdown } from '../../shared/components/Dropdown';
+import { buildAdminIdeaChangeRequestsPath, ROUTES } from '../../shared/routing/routes';
 import {
   DirectoryEmployee,
   FunctionalTeamId,
@@ -89,6 +91,8 @@ export function IdeaPipelineView({
   error = null,
   onRetry,
 }: IdeaPipelineViewProps) {
+  const navigate = useNavigate();
+  const location = useLocation();
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'All' | IdeaStatus>('All');
   const filterBarRef = useRef<HTMLDivElement>(null);
@@ -304,6 +308,16 @@ export function IdeaPipelineView({
     });
     return () => window.cancelAnimationFrame(frame);
   }, [focusedIdeaId]);
+
+  useEffect(() => {
+    const state = location.state as { reopenIdeaId?: string } | null;
+    const reopenId = state?.reopenIdeaId;
+    if (!reopenId) return;
+    setDetailError(null);
+    lastTriggerIdeaIdRef.current = reopenId;
+    setSelectedIdeaId(reopenId);
+    navigate(location.pathname, { replace: true, state: null });
+  }, [location.state, location.pathname, navigate]);
 
   const visibleIdeas = ideas.filter((i) => (showArchived ? Boolean(i.isArchived) : !i.isArchived));
   const archivedCount = ideas.filter((i) => Boolean(i.isArchived)).length;
@@ -1075,6 +1089,11 @@ export function IdeaPipelineView({
         onOpenProject={onOpenProject}
         onArchive={onArchiveIdea}
         onUnarchive={onUnarchiveIdea}
+        onOpenChangeRequests={(idea) =>
+          navigate(buildAdminIdeaChangeRequestsPath(idea.id), {
+            state: { idea, returnTo: ROUTES.admin.ideaApprovals },
+          })
+        }
         onIdeaStatusUpdated={onIdeaStatusUpdated}
         onNotify={onNotify}
       />

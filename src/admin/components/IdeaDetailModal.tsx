@@ -11,7 +11,6 @@ import {
   fetchIdeaHistory,
   isAbortError as isAdminIdeasAbortError,
   postAdminIdeaComment,
-  postChangeRequestMessage,
   resolveAdminIdea,
 } from '../services/adminIdeasService';
 import type { IdeaChangeRequestHistory, IdeaItem, IdeaStatus } from '../types';
@@ -24,7 +23,6 @@ import {
 } from './AdminAttachmentPreviewModal';
 import { Avatar, StatusChip, type StatusTone } from './DesignPrimitives';
 import { ConfirmDialogModal } from './DialogModals';
-import { IdeaHistoryChat } from './IdeaHistoryChat';
 import { LikeButton } from './LikeButton';
 
 interface IdeaDetailModalProps {
@@ -51,6 +49,7 @@ interface IdeaDetailModalProps {
   onArchive: (ideaId: string) => void;
   onUnarchive: (ideaId: string) => void;
   onEditIdea?: (idea: IdeaItem) => void;
+  onOpenChangeRequests?: (idea: IdeaItem) => void;
   onIdeaStatusUpdated?: (
     ideaId: string,
     status: IdeaStatus,
@@ -60,7 +59,7 @@ interface IdeaDetailModalProps {
   onNotify?: (message: string, tone?: 'success' | 'error' | 'warning' | 'info') => void;
 }
 
-type SidePanelTab = 'attachments' | 'comments' | 'history';
+type SidePanelTab = 'attachments' | 'comments';
 
 const NOT_PROVIDED = 'Not provided';
 const BULLET_LINE_RE = /^\s*(?:[-*•])\s+(.+)$/;
@@ -104,9 +103,6 @@ function formatBannerDate(raw?: string | null): string {
   }).format(parsed);
 }
 
-const MIN_LEFT_SPLIT_PX = 320;
-const MIN_RIGHT_SPLIT_PX = 480;
-const DEFAULT_SPLIT_RATIO = 50;
 const REQUEST_CHANGES_MIN_HEIGHT_PX = 200;
 const REQUEST_CHANGES_MAX_HEIGHT_PX = 380;
 
@@ -273,17 +269,13 @@ export function IdeaDetailModal({
   onArchive,
   onUnarchive,
   onEditIdea,
+  onOpenChangeRequests,
   onIdeaStatusUpdated,
   onNotify,
 }: IdeaDetailModalProps) {
   const closeBtnRef = useRef<HTMLButtonElement>(null);
-  const splitContainerRef = useRef<HTMLDivElement>(null);
   const [activeTab, setActiveTab] = useState<SidePanelTab>('attachments');
-  const [mobilePane, setMobilePane] = useState<'details' | 'panel'>('details');
   const [isExpanded, setIsExpanded] = useState(false);
-  const [isConversationExpanded, setIsConversationExpanded] = useState(false);
-  const [splitRatio, setSplitRatio] = useState(DEFAULT_SPLIT_RATIO);
-  const [isResizingSplit, setIsResizingSplit] = useState(false);
   const [apiAttachments, setApiAttachments] = useState<AttachmentFile[]>([]);
   const [attachmentsStatus, setAttachmentsStatus] = useState<'idle' | 'loading' | 'loaded' | 'error'>('idle');
   const [attachmentsError, setAttachmentsError] = useState<string | null>(null);
@@ -305,8 +297,8 @@ export function IdeaDetailModal({
   const [historyData, setHistoryData] = useState<IdeaChangeRequestHistory | null>(null);
   const [historyStatus, setHistoryStatus] = useState<'idle' | 'loading' | 'loaded' | 'error'>('idle');
   const [historyError, setHistoryError] = useState<string | null>(null);
-  const [historyRetryToken, setHistoryRetryToken] = useState(0);
-  const [historyScrollSignal, setHistoryScrollSignal] = useState(0);
+  const [checkingRequests, setCheckingRequests] = useState(false);
+  const [noRequestsOpen, setNoRequestsOpen] = useState(false);
   const historyAbortRef = useRef<AbortController | null>(null);
 
   const [requestChangesOpen, setRequestChangesOpen] = useState(false);
@@ -329,11 +321,7 @@ export function IdeaDetailModal({
   useEffect(() => {
     if (!isOpen) return;
     setActiveTab('attachments');
-    setMobilePane('details');
     setIsExpanded(false);
-    setIsConversationExpanded(false);
-    setSplitRatio(DEFAULT_SPLIT_RATIO);
-    setIsResizingSplit(false);
     setPreviewTarget(null);
     setDownloadError(null);
     setDownloadingKey(null);
@@ -341,7 +329,8 @@ export function IdeaDetailModal({
     setPostCommentError(null);
     setPostingComment(false);
     postingCommentRef.current = false;
-    setHistoryScrollSignal(0);
+    setCheckingRequests(false);
+    setNoRequestsOpen(false);
     setRequestChangesOpen(false);
     setRequestChangesMessage('');
     setRequestChangesError(null);
@@ -354,10 +343,7 @@ export function IdeaDetailModal({
     resolveSubmittingRef.current = false;
   }, [isOpen, activeIdeaId]);
 
-  const loadHistory = (
-    ideaId: string,
-    options?: { silent?: boolean; scrollToBottom?: boolean },
-  ) => {
+  const loadHistory = (ideaId: string, options?: { silent?: boolean }) => {
     historyAbortRef.current?.abort();
     const controller = new AbortController();
     historyAbortRef.current = controller;
@@ -373,15 +359,12 @@ export function IdeaDetailModal({
         setHistoryData(res);
         setHistoryStatus('loaded');
         setHistoryError(null);
-        if (options?.scrollToBottom) {
-          setHistoryScrollSignal((n) => n + 1);
-        }
       })
       .catch((err) => {
         if (controller.signal.aborted || isAdminIdeasAbortError(err)) return;
         if (!options?.silent) {
           setHistoryError(
-            err instanceof Error ? err.message : 'Unable to load change-request history.',
+            err instanceof Error ? err.message : 'Unable to load change requests.',
           );
           setHistoryStatus('error');
         }
@@ -410,7 +393,7 @@ export function IdeaDetailModal({
       historyAbortRef.current?.abort();
       historyAbortRef.current = null;
     };
-  }, [isOpen, activeIdeaId, isApiIdea, historyRetryToken]);
+  }, [isOpen, activeIdeaId, isApiIdea]);
 
   useEffect(() => {
     if (!requestChangesOpen) return;
@@ -432,42 +415,6 @@ export function IdeaDetailModal({
     el.style.height = `${nextHeight}px`;
     el.style.overflowY = el.scrollHeight > REQUEST_CHANGES_MAX_HEIGHT_PX ? 'auto' : 'hidden';
   }, [requestChangesOpen, requestChangesMessage]);
-
-  useEffect(() => {
-    if (!isResizingSplit) return;
-
-    const handlePointerMove = (e: PointerEvent) => {
-      const container = splitContainerRef.current;
-      if (!container) return;
-      const rect = container.getBoundingClientRect();
-      if (rect.width <= 0) return;
-      const rawLeftPx = e.clientX - rect.left;
-      const minLeft = MIN_LEFT_SPLIT_PX;
-      const maxLeft = Math.max(minLeft, rect.width - MIN_RIGHT_SPLIT_PX);
-      const clampedLeftPx = Math.min(maxLeft, Math.max(minLeft, rawLeftPx));
-      setSplitRatio((clampedLeftPx / rect.width) * 100);
-    };
-
-    const handlePointerUp = () => {
-      setIsResizingSplit(false);
-    };
-
-    const prevUserSelect = document.body.style.userSelect;
-    const prevCursor = document.body.style.cursor;
-    document.body.style.userSelect = 'none';
-    document.body.style.cursor = 'col-resize';
-
-    window.addEventListener('pointermove', handlePointerMove);
-    window.addEventListener('pointerup', handlePointerUp);
-    window.addEventListener('pointercancel', handlePointerUp);
-    return () => {
-      document.body.style.userSelect = prevUserSelect;
-      document.body.style.cursor = prevCursor;
-      window.removeEventListener('pointermove', handlePointerMove);
-      window.removeEventListener('pointerup', handlePointerUp);
-      window.removeEventListener('pointercancel', handlePointerUp);
-    };
-  }, [isResizingSplit]);
 
   useEffect(() => {
     if (!resolveConfirmOpen) return;
@@ -566,7 +513,8 @@ export function IdeaDetailModal({
       previewTarget ||
       requestChangesOpen ||
       confirmDiscardRequestOpen ||
-      resolveConfirmOpen
+      resolveConfirmOpen ||
+      noRequestsOpen
     ) {
       return;
     }
@@ -585,8 +533,21 @@ export function IdeaDetailModal({
     requestChangesOpen,
     confirmDiscardRequestOpen,
     resolveConfirmOpen,
+    noRequestsOpen,
     onClose,
   ]);
+
+  useEffect(() => {
+    if (!noRequestsOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setNoRequestsOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [noRequestsOpen]);
 
   useEffect(() => {
     if (!requestChangesOpen || confirmDiscardRequestOpen) return;
@@ -640,7 +601,6 @@ export function IdeaDetailModal({
   const fullDescription = (idea.fullDescription ?? idea.summary ?? '').trim();
   const mockAttachments = idea.attachments ?? [];
   const displayedComments = isApiIdea ? apiComments : (idea.comments ?? []);
-  const statusHistory = idea.statusHistory ?? [];
   const attachmentTabCount: number | null = isApiIdea
     ? attachmentsStatus === 'loaded'
       ? apiAttachments.length
@@ -651,11 +611,11 @@ export function IdeaDetailModal({
       ? apiComments.length
       : null
     : displayedComments.length;
-  const historyTabCount: number | null = isApiIdea
+  const changeRequestCount: number | null = isApiIdea
     ? historyStatus === 'loaded' && historyData
       ? historyData.historyCount
       : null
-    : statusHistory.length;
+    : null;
   const hasChangeRequests =
     isApiIdea && historyStatus === 'loaded' && (historyData?.requests.length ?? 0) > 0;
   const latestChangeRequest = hasChangeRequests
@@ -666,7 +626,7 @@ export function IdeaDetailModal({
   const changeRequestedDateLabel = formatBannerDate(
     latestChangeRequest?.createdAt || idea.reviewedAt,
   );
-  const useResizableSplit = hasChangeRequests && !isExpanded && !isConversationExpanded;
+  const canSeeChangeRequestsButton = isApiIdea && (canReview || isOwner);
   const normalizedRawStage = (idea.rawStage ?? '').trim().toUpperCase();
   const isSubmittedStage = isApiIdea
     ? normalizedRawStage === 'SUBMITTED' || normalizedRawStage === 'PENDING_APPROVAL'
@@ -678,55 +638,43 @@ export function IdeaDetailModal({
     canReview &&
     (idea.status === 'Submitted' || idea.status === 'Changes Requested');
 
-  const handleOpenConversation = () => {
-    setActiveTab('history');
-    setMobilePane('panel');
-    setIsExpanded(false);
-    if (isApiIdea) {
-      loadHistory(idea.id, { silent: historyStatus === 'loaded' });
-    }
-  };
-
-  const handleDividerKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-    e.preventDefault();
-    const step = e.shiftKey ? 5 : 2;
-    const containerWidth = splitContainerRef.current?.getBoundingClientRect().width ?? 0;
-    setSplitRatio((prev) => {
-      const next = e.key === 'ArrowLeft' ? prev - step : prev + step;
-      if (containerWidth > 0) {
-        const minPct = (MIN_LEFT_SPLIT_PX / containerWidth) * 100;
-        const maxPct = Math.max(minPct, ((containerWidth - MIN_RIGHT_SPLIT_PX) / containerWidth) * 100);
-        return Math.min(maxPct, Math.max(minPct, next));
+  const handleOpenChangeRequests = () => {
+    if (!isApiIdea || checkingRequests) return;
+    if (historyStatus === 'loaded') {
+      if ((historyData?.requests.length ?? 0) > 0) {
+        onOpenChangeRequests?.(idea);
+      } else {
+        setNoRequestsOpen(true);
       }
-      return Math.min(70, Math.max(30, next));
-    });
+      return;
+    }
+
+    setCheckingRequests(true);
+    fetchIdeaHistory(idea.id)
+      .then((res) => {
+        setHistoryData(res);
+        setHistoryStatus('loaded');
+        setHistoryError(null);
+        if (res.requests.length > 0) {
+          onOpenChangeRequests?.(idea);
+        } else {
+          setNoRequestsOpen(true);
+        }
+      })
+      .catch((err) => {
+        const msg =
+          err instanceof Error ? err.message : 'Unable to load change requests.';
+        setHistoryError(msg);
+        setHistoryStatus('error');
+        onNotify?.(msg, 'error');
+      })
+      .finally(() => {
+        setCheckingRequests(false);
+      });
   };
 
-  const handleSendHistoryMessage = async (changeRequestId: string, message: string) => {
-    const sent = await postChangeRequestMessage(idea.id, changeRequestId, message, {
-      messageType: 'MESSAGE',
-      fallbackSenderName: sessionUserName,
-    });
-    setHistoryData((prev) => {
-      if (!prev) return prev;
-      return {
-        ...prev,
-        historyCount: prev.historyCount + 1,
-        requests: prev.requests.map((round) =>
-          round.id === changeRequestId
-            ? {
-                ...round,
-                messages: round.messages.some((m) => m.id === sent.id)
-                  ? round.messages
-                  : [...round.messages, sent],
-              }
-            : round,
-        ),
-      };
-    });
-    setHistoryScrollSignal((n) => n + 1);
-    loadHistory(idea.id, { silent: true, scrollToBottom: true });
+  const handleOpenConversation = () => {
+    handleOpenChangeRequests();
   };
 
   const handleSubmitRequestChanges = async (e?: React.FormEvent) => {
@@ -779,11 +727,7 @@ export function IdeaDetailModal({
       setRequestChangesOpen(false);
       setConfirmDiscardRequestOpen(false);
       setRequestChangesMessage('');
-      setActiveTab('history');
-      setMobilePane('panel');
-      setIsExpanded(false);
-      setHistoryScrollSignal((n) => n + 1);
-      loadHistory(idea.id, { silent: Boolean(created.changeRequestId), scrollToBottom: true });
+      loadHistory(idea.id, { silent: Boolean(created.changeRequestId) });
       onNotify?.('Change request sent.', 'success');
     } catch (err) {
       setRequestChangesError(
@@ -875,7 +819,7 @@ export function IdeaDetailModal({
       onClick={onClose}
     >
       <div
-        className="pm-modal-surface w-full h-[100dvh] lg:w-[92vw] lg:max-w-[1440px] lg:h-[90vh] lg:rounded-xl flex flex-col overflow-hidden"
+        className="pm-modal-surface w-full h-[100dvh] lg:w-[95vw] lg:max-w-[1400px] lg:h-[92vh] lg:rounded-xl flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Compact One-Row Header */}
@@ -966,75 +910,20 @@ export function IdeaDetailModal({
           </div>
         </div>
 
-        {/* Mobile / Tablet Pane Switcher */}
-        <div
-          role="tablist"
-          aria-label="Mobile view switcher"
-          className="lg:hidden shrink-0 flex items-center border-b border-line bg-surface px-3 gap-1"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mobilePane === 'details'}
-            onClick={() => setMobilePane('details')}
-            className={`flex-1 py-2.5 border-b-2 font-label text-label-sm whitespace-nowrap transition-colors ${
-              mobilePane === 'details'
-                ? 'border-brand text-brand-ink font-semibold'
-                : 'border-transparent text-ink-muted hover:text-ink'
-            }`}
-          >
-            Idea Details
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mobilePane === 'panel'}
-            onClick={() => setMobilePane('panel')}
-            className={`flex-1 py-2.5 border-b-2 font-label text-label-sm whitespace-nowrap transition-colors ${
-              mobilePane === 'panel'
-                ? 'border-brand text-brand-ink font-semibold'
-                : 'border-transparent text-ink-muted hover:text-ink'
-            }`}
-          >
-            {hasChangeRequests
-              ? `Change Requests${historyTabCount !== null ? ` (${historyTabCount})` : ''}`
-              : 'Attachments & Discussion'}
-          </button>
-        </div>
-
-        {/* Body: Resizable Split View on Desktop when Change Requests exist; 75/25 otherwise */}
-        <div
-          ref={splitContainerRef}
-          className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden bg-surface-subtle"
-        >
-          {/* Left Column: Idea Details Card */}
+        {/* Body: 2 Columns on Desktop (75% / 25%), Stacked Single Scroll on Mobile/Tablet */}
+        <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden bg-surface-subtle">
+          {/* Left Column: Idea Details Card (75% width desktop, 100% when expanded) */}
           <div
-            style={
-              useResizableSplit
-                ? ({ flexBasis: `${splitRatio}%`, flexGrow: 0, flexShrink: 0 } as const)
-                : undefined
-            }
-            className={`${
-              mobilePane === 'details' ? 'flex flex-1 min-h-0' : 'hidden'
-            } ${
-              isConversationExpanded
-                ? 'lg:hidden'
-                : isExpanded
-                  ? 'lg:flex lg:w-full lg:flex-1'
-                  : useResizableSplit
-                    ? 'lg:flex lg:min-w-[320px]'
-                    : 'lg:flex lg:flex-1 lg:min-w-0'
-            } min-w-0 p-3 lg:p-3.5 flex-col lg:min-h-0`}
+            className={`min-w-0 p-3 lg:p-3.5 flex flex-col lg:min-h-0 ${
+              isExpanded ? 'w-full lg:w-full' : 'w-full lg:flex-1 lg:min-w-0'
+            }`}
           >
-            <div className="pm-card bg-surface border border-line rounded-xl flex flex-col flex-1 min-h-0 overflow-hidden">
+            <div className="pm-card bg-surface border border-line rounded-xl flex flex-col lg:flex-1 lg:min-h-0 overflow-hidden">
               <div className="shrink-0 flex items-center justify-between gap-2 px-4 py-2.5 lg:px-5 border-b border-line bg-surface">
                 <h3 className="font-headline text-title-md text-ink">Idea Details</h3>
                 <button
                   type="button"
-                  onClick={() => {
-                    setIsConversationExpanded(false);
-                    setIsExpanded((prev) => !prev);
-                  }}
+                  onClick={() => setIsExpanded((prev) => !prev)}
                   aria-pressed={isExpanded}
                   aria-label={isExpanded ? 'Restore side panel' : 'Expand idea details'}
                   title={isExpanded ? 'Show side panel' : 'Expand to full width'}
@@ -1165,64 +1054,22 @@ export function IdeaDetailModal({
             </div>
           </div>
 
-          {/* Desktop Resizable Split Divider (when Change Requests exist) */}
-          {useResizableSplit && (
-            <div
-              role="separator"
-              tabIndex={0}
-              aria-orientation="vertical"
-              aria-label="Resize Idea Details and Change Requests panels"
-              aria-valuemin={25}
-              aria-valuemax={75}
-              aria-valuenow={Math.round(splitRatio)}
-              onPointerDown={(e) => {
-                e.preventDefault();
-                setIsResizingSplit(true);
-              }}
-              onKeyDown={handleDividerKeyDown}
-              title="Drag to resize panels"
-              className={`hidden lg:flex shrink-0 w-2 -mx-1 items-center justify-center cursor-col-resize group focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/60 z-10 ${
-                isResizingSplit ? 'bg-brand/10' : ''
-              }`}
-            >
-              <span
-                aria-hidden="true"
-                className={`w-[3px] h-12 rounded-full transition-colors ${
-                  isResizingSplit ? 'bg-brand' : 'bg-line group-hover:bg-brand/70'
-                }`}
-              />
-            </div>
-          )}
-
-          {/* Right Column: Tabs for Attachments, Comments, Change Requests */}
+          {/* Right Column: Tabs for Attachments and Comments (25% desktop) */}
           {!isExpanded && (
             <aside
-              aria-label="Idea attachments, comments, and change requests"
-              className={`${
-                mobilePane === 'panel' ? 'flex flex-1 min-h-0' : 'hidden'
-              } ${
-                isConversationExpanded
-                  ? 'lg:flex lg:w-full lg:flex-1 lg:pl-3.5'
-                  : useResizableSplit
-                    ? 'lg:flex lg:flex-1 lg:min-w-[480px] lg:pl-0'
-                    : 'lg:flex lg:w-1/4 lg:min-w-[390px] lg:flex-none lg:pl-0'
-              } w-full min-w-0 p-3 lg:pt-3.5 lg:pr-3.5 lg:pb-3.5 flex-col lg:min-h-0`}
+              aria-label="Idea attachments and comments"
+              className="w-full lg:w-1/4 lg:min-w-[280px] lg:max-w-[360px] min-w-0 px-3 pb-3 lg:pt-3.5 lg:pr-3.5 lg:pl-0 flex flex-col lg:min-h-0"
             >
-              <div className="pm-card bg-surface border border-line rounded-xl flex flex-col flex-1 min-h-0 overflow-hidden">
+              <div className="pm-card bg-surface border border-line rounded-xl flex flex-col lg:flex-1 lg:min-h-0 overflow-hidden">
                 <div
                   role="tablist"
                   aria-label="Idea side panel sections"
-                  className="shrink-0 flex items-center border-b border-line bg-surface overflow-x-auto no-scrollbar"
+                  className="shrink-0 flex items-center border-b border-line bg-surface"
                 >
                   {(
                     [
                       { id: 'attachments', label: 'Attachments', count: attachmentTabCount },
                       { id: 'comments', label: 'Comments', count: commentTabCount },
-                      {
-                        id: 'history',
-                        label: 'Change Requests',
-                        count: historyTabCount,
-                      },
                     ] as const
                   ).map((tab) => {
                     const active = activeTab === tab.id;
@@ -1234,18 +1081,8 @@ export function IdeaDetailModal({
                         role="tab"
                         aria-selected={active}
                         aria-controls={`idea-detail-panel-${tab.id}`}
-                        onClick={() => {
-                          setActiveTab(tab.id);
-                          if (tab.id !== 'history') {
-                            setIsConversationExpanded(false);
-                          }
-                          if (tab.id === 'history' && isApiIdea) {
-                            loadHistory(idea.id, {
-                              silent: historyStatus === 'loaded',
-                            });
-                          }
-                        }}
-                        className={`flex-1 shrink-0 inline-flex items-center justify-center gap-1 px-2.5 py-2.5 border-b-2 font-label text-label-sm whitespace-nowrap transition-colors ${
+                        onClick={() => setActiveTab(tab.id)}
+                        className={`flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2.5 border-b-2 font-label text-label-sm whitespace-nowrap transition-colors ${
                           active
                             ? 'border-brand text-brand-ink font-semibold bg-brand-tint/20'
                             : 'border-transparent text-ink-muted hover:text-ink hover:bg-surface-subtle'
@@ -1267,9 +1104,9 @@ export function IdeaDetailModal({
                   role="tabpanel"
                   aria-labelledby={`idea-detail-tab-${activeTab}`}
                   className={
-                    activeTab === 'comments' || activeTab === 'history'
-                      ? 'flex-1 min-h-0 flex flex-col overflow-hidden'
-                      : 'p-3 flex-1 min-h-0 overflow-y-auto'
+                    activeTab === 'comments'
+                      ? 'flex-1 min-h-0 flex flex-col overflow-hidden h-[420px] lg:h-auto'
+                      : 'p-3 lg:flex-1 lg:min-h-0 lg:overflow-y-auto'
                   }
                 >
                   {activeTab === 'attachments' && (
@@ -1665,50 +1502,6 @@ export function IdeaDetailModal({
                     </div>
                   )}
 
-                  {activeTab === 'history' && (
-                    <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-                      <div className="hidden lg:flex shrink-0 items-center justify-between gap-2 px-3 py-2 border-b border-line bg-surface-subtle/50">
-                        <span className="font-label text-label-sm font-medium text-ink-muted truncate">
-                          Conversation
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setIsExpanded(false);
-                            setIsConversationExpanded((prev) => !prev);
-                          }}
-                          aria-pressed={isConversationExpanded}
-                          aria-label={
-                            isConversationExpanded ? 'Return to split view' : 'Expand conversation'
-                          }
-                          title={
-                            isConversationExpanded ? 'Return to split view' : 'Expand conversation'
-                          }
-                          className="inline-flex shrink-0 items-center gap-1.5 px-2.5 py-1 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink-muted hover:text-ink font-label text-label-sm font-medium transition-colors whitespace-nowrap"
-                        >
-                          <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
-                            {isConversationExpanded ? 'close_fullscreen' : 'open_in_full'}
-                          </span>
-                          <span>
-                            {isConversationExpanded ? 'Split view' : 'Expand conversation'}
-                          </span>
-                        </button>
-                      </div>
-                      <IdeaHistoryChat
-                        isApiIdea={isApiIdea}
-                        isApprovedLocked={isApprovedLocked}
-                        isArchived={Boolean(idea.isArchived)}
-                        historyData={historyData}
-                        historyStatus={historyStatus}
-                        historyError={historyError}
-                        onRetry={() => setHistoryRetryToken((n) => n + 1)}
-                        onSendMessage={handleSendHistoryMessage}
-                        scrollSignal={historyScrollSignal}
-                        legacyStatusHistory={statusHistory}
-                        getIdeaStatusTone={getStatusTone}
-                      />
-                    </div>
-                  )}
                 </div>
               </div>
             </aside>
@@ -1717,13 +1510,45 @@ export function IdeaDetailModal({
 
         {/* Compact Fixed Footer */}
         <footer className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 lg:px-5 border-t border-line bg-surface">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-3 py-1.5 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-label-sm font-medium transition-colors whitespace-nowrap"
-          >
-            Close
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-3 py-1.5 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-label-sm font-medium transition-colors whitespace-nowrap"
+            >
+              Close
+            </button>
+
+            {canSeeChangeRequestsButton && (
+              <button
+                type="button"
+                disabled={checkingRequests}
+                onClick={handleOpenChangeRequests}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-label-sm font-semibold transition-colors whitespace-nowrap disabled:opacity-60"
+              >
+                <span
+                  className={`material-symbols-outlined text-[16px] text-ink-muted ${
+                    checkingRequests ? 'animate-spin' : ''
+                  }`}
+                  aria-hidden="true"
+                >
+                  {checkingRequests ? 'progress_activity' : 'chat'}
+                </span>
+                <span>Change Requests</span>
+                {changeRequestCount !== null && (
+                  <span
+                    className={`min-w-[20px] h-5 px-1.5 inline-flex items-center justify-center rounded-full text-[11px] font-semibold tabular-nums leading-none ${
+                      changeRequestCount > 0
+                        ? 'bg-brand-tint text-brand-ink'
+                        : 'bg-surface-subtle text-ink-muted border border-line'
+                    }`}
+                  >
+                    {changeRequestCount}
+                  </span>
+                )}
+              </button>
+            )}
+          </div>
 
           <div className="flex flex-wrap items-center justify-end gap-2">
             {showSubmittedOnlyActions && (
@@ -1821,6 +1646,80 @@ export function IdeaDetailModal({
       target={previewTarget}
       onClose={() => setPreviewTarget(null)}
     />
+
+    {noRequestsOpen && (
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="noChangeRequestsDialogTitle"
+        className="fixed inset-0 z-[60] bg-backdrop backdrop-blur-sm flex items-center justify-center p-4"
+        onClick={() => setNoRequestsOpen(false)}
+      >
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="pm-modal-surface w-full max-w-md rounded-xl p-6 space-y-5"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-3.5 min-w-0">
+              <div className="w-10 h-10 rounded-lg bg-surface-subtle border border-line text-ink-muted flex items-center justify-center shrink-0">
+                <span className="material-symbols-outlined text-[22px]" aria-hidden="true">
+                  chat_bubble_outline
+                </span>
+              </div>
+              <div className="space-y-1 min-w-0">
+                <h3
+                  id="noChangeRequestsDialogTitle"
+                  className="font-headline text-title-md text-ink"
+                >
+                  No change requests yet
+                </h3>
+                <p className="font-body text-body-sm text-ink-muted">
+                  {canReview
+                    ? "You haven't requested any changes for this idea."
+                    : 'No changes have been requested for your idea.'}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setNoRequestsOpen(false)}
+              aria-label="Close"
+              className="shrink-0 w-8 h-8 inline-flex items-center justify-center rounded-lg text-ink-muted hover:text-ink hover:bg-surface-subtle transition-colors"
+            >
+              <span className="material-symbols-outlined text-[20px]">close</span>
+            </button>
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => setNoRequestsOpen(false)}
+              className="px-4 py-2 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-label-md transition-colors"
+            >
+              Close
+            </button>
+            {showSubmittedOnlyActions && (
+              <button
+                type="button"
+                onClick={() => {
+                  setNoRequestsOpen(false);
+                  if (isApiIdea) {
+                    setRequestChangesMessage('');
+                    setRequestChangesError(null);
+                    setRequestChangesOpen(true);
+                  } else {
+                    onRequestReason(idea, 'Changes Requested');
+                  }
+                }}
+                className="px-4 py-2 rounded-lg border border-risk-border bg-risk-bg text-risk-ink hover:opacity-90 font-label text-label-md font-semibold transition-opacity"
+              >
+                Request Changes
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    )}
 
     {requestChangesOpen && (
       <div

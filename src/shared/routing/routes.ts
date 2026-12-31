@@ -14,6 +14,7 @@ export const ROUTES = {
     root: '/admin',
     overview: '/admin/overview',
     ideaApprovals: '/admin/idea-approvals',
+    ideaChangeRequests: '/admin/ideas/:ideaId/change-requests',
     legacyIdeas: '/admin/ideas',
     projects: '/admin/projects',
     teams: '/admin/teams',
@@ -37,6 +38,10 @@ export const ROUTES = {
 export function buildIdeaDetailPath(ideaId: string | number, options?: { comments?: boolean }): string {
   const base = `/app/ideas/${encodeURIComponent(String(ideaId))}`;
   return options?.comments ? `${base}?comments=1` : base;
+}
+
+export function buildAdminIdeaChangeRequestsPath(ideaId: string | number): string {
+  return `/admin/ideas/${encodeURIComponent(String(ideaId))}/change-requests`;
 }
 
 export function buildArticleDetailPath(

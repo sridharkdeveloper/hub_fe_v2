@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { Navigate, Route, Routes, useLocation, useMatch, useNavigate } from 'react-router-dom';
 import { ConfirmDialogModal, ErrorDialogModal } from './components/DialogModals';
 import { DocumentsView } from './components/DocumentsView';
 import { EmployeeDirectoryView } from './components/EmployeeDirectoryView';
 import { FunctionalTeamsView } from './components/FunctionalTeamsView';
 import { HubSettingsView } from './components/HubSettingsView';
+import { IdeaChangeRequestsPage } from './components/IdeaChangeRequestsPage';
 import { IdeaPipelineView } from './components/IdeaPipelineView';
 import { KpiCardType } from './components/KpiDetailCard';
 import {
@@ -197,6 +198,7 @@ function AdminConsoleWorkspace({ theme, onToggleTheme }: AdminConsoleWorkspacePr
     [authUser, session],
   );
 
+  const changeRequestsMatch = useMatch(ROUTES.admin.ideaChangeRequests);
   const activeNav = getAdminSectionFromPath(location.pathname);
   const setActiveNav = (nav: NavSection) => {
     const path = getAdminPathForSection(nav);
@@ -1292,6 +1294,18 @@ function AdminConsoleWorkspace({ theme, onToggleTheme }: AdminConsoleWorkspacePr
     );
   };
 
+  if (changeRequestsMatch) {
+    return (
+      <IdeaChangeRequestsPage
+        ideas={adminIdeas ?? []}
+        sessionEmailLower={session.userEmail.trim().toLowerCase()}
+        sessionUserName={session.userName}
+        canReview={canActAsAdmin}
+        onNotify={(message, tone) => showToast(message, { tone })}
+      />
+    );
+  }
+
   return (
     <div className="min-h-[100dvh] lg:h-[100dvh] lg:overflow-hidden flex flex-col w-full bg-canvas text-ink">
       <AppHeader
@@ -1647,6 +1661,7 @@ function AdminConsoleWorkspace({ theme, onToggleTheme }: AdminConsoleWorkspacePr
 const ADMIN_SECTION_ROUTES = [
   ROUTES.admin.overview,
   ROUTES.admin.ideaApprovals,
+  ROUTES.admin.ideaChangeRequests,
   ROUTES.admin.projects,
   ROUTES.admin.teams,
   ROUTES.admin.documents,
