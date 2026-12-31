@@ -6,20 +6,11 @@ import {
   type AttachmentFile,
 } from '../../user/services/attachmentService';
 import {
-  createIdeaChangeRequest,
   fetchAdminIdeaComments,
-  fetchIdeaHistory,
   isAbortError as isAdminIdeasAbortError,
   postAdminIdeaComment,
-  postChangeRequestMessage,
-  resolveAdminIdea,
 } from '../services/adminIdeasService';
-import type {
-  ChangeRequestStatus,
-  IdeaChangeRequestHistory,
-  IdeaItem,
-  IdeaStatus,
-} from '../types';
+import type { IdeaItem, IdeaStatus } from '../types';
 import {
   AdminAttachmentPreviewModal,
   formatAdminAttachmentDate,
@@ -53,13 +44,6 @@ interface IdeaDetailModalProps {
   onOpenProject: (projectId: string) => void;
   onArchive: (ideaId: string) => void;
   onUnarchive: (ideaId: string) => void;
-  onIdeaStatusUpdated?: (
-    ideaId: string,
-    status: IdeaStatus,
-    rawStage: string,
-    reviewReason?: string,
-  ) => void;
-  onNotify?: (message: string, tone?: 'success' | 'error' | 'warning' | 'info') => void;
 }
 
 type SidePanelTab = 'attachments' | 'comments' | 'history';
@@ -92,30 +76,6 @@ function getStatusTone(status: IdeaStatus): StatusTone {
   if (status === 'Changes Requested') return 'risk';
   if (status === 'Rejected') return 'breached';
   return 'track';
-}
-
-function getChangeRequestStatusTone(status: ChangeRequestStatus): StatusTone {
-  if (status === 'RESOLVED') return 'done';
-  if (status === 'CLOSED') return 'hold';
-  return 'risk';
-}
-
-function formatHistoryTimestamp(raw?: string | null): string {
-  const cleaned = raw?.trim() ?? '';
-  if (!cleaned) return '';
-  const parsed = Date.parse(cleaned);
-  if (!Number.isFinite(parsed)) return cleaned;
-  const date = new Date(parsed);
-  try {
-    return date.toLocaleString(undefined, {
-      month: 'short',
-      day: 'numeric',
-      hour: 'numeric',
-      minute: '2-digit',
-    });
-  } catch {
-    return cleaned;
-  }
 }
 
 type TextBlock =
@@ -280,8 +240,6 @@ export function IdeaDetailModal({
   onOpenProject,
   onArchive,
   onUnarchive,
-  onIdeaStatusUpdated,
-  onNotify,
 }: IdeaDetailModalProps) {
   const closeBtnRef = useRef<HTMLButtonElement>(null);
   const [activeTab, setActiveTab] = useState<SidePanelTab>('attachments');
@@ -304,31 +262,6 @@ export function IdeaDetailModal({
   const postingCommentRef = useRef(false);
   const commentsEndRef = useRef<HTMLDivElement>(null);
 
-  const [historyData, setHistoryData] = useState<IdeaChangeRequestHistory | null>(null);
-  const [historyStatus, setHistoryStatus] = useState<'idle' | 'loading' | 'loaded' | 'error'>('idle');
-  const [historyError, setHistoryError] = useState<string | null>(null);
-  const [historyRetryToken, setHistoryRetryToken] = useState(0);
-  const [messageDraft, setMessageDraft] = useState('');
-  const [sendingMessage, setSendingMessage] = useState(false);
-  const [sendMessageError, setSendMessageError] = useState<string | null>(null);
-  const sendingMessageRef = useRef(false);
-  const messageTextareaRef = useRef<HTMLTextAreaElement>(null);
-  const historyEndRef = useRef<HTMLDivElement>(null);
-  const historyAbortRef = useRef<AbortController | null>(null);
-
-  const [requestChangesOpen, setRequestChangesOpen] = useState(false);
-  const [requestChangesMessage, setRequestChangesMessage] = useState('');
-  const [requestChangesSubmitting, setRequestChangesSubmitting] = useState(false);
-  const [requestChangesError, setRequestChangesError] = useState<string | null>(null);
-  const requestChangesSubmittingRef = useRef(false);
-  const requestChangesInputRef = useRef<HTMLTextAreaElement>(null);
-
-  const [resolveConfirmOpen, setResolveConfirmOpen] = useState(false);
-  const [resolveSubmitting, setResolveSubmitting] = useState(false);
-  const [resolveError, setResolveError] = useState<string | null>(null);
-  const resolveSubmittingRef = useRef(false);
-  const resolveCancelBtnRef = useRef<HTMLButtonElement>(null);
-
   const isApiIdea = Boolean(idea && idea.rawStage !== undefined);
   const activeIdeaId = idea?.id ?? null;
 
@@ -343,111 +276,7 @@ export function IdeaDetailModal({
     setPostCommentError(null);
     setPostingComment(false);
     postingCommentRef.current = false;
-    setMessageDraft('');
-    setSendMessageError(null);
-    setSendingMessage(false);
-    sendingMessageRef.current = false;
-    setRequestChangesOpen(false);
-    setRequestChangesMessage('');
-    setRequestChangesError(null);
-    setRequestChangesSubmitting(false);
-    requestChangesSubmittingRef.current = false;
-    setResolveConfirmOpen(false);
-    setResolveError(null);
-    setResolveSubmitting(false);
-    resolveSubmittingRef.current = false;
   }, [isOpen, activeIdeaId]);
-
-  const loadHistory = (ideaId: string, options?: { silent?: boolean; scrollToBottom?: boolean }) => {
-    historyAbortRef.current?.abort();
-    const controller = new AbortController();
-    historyAbortRef.current = controller;
-
-    if (!options?.silent) {
-      setHistoryStatus('loading');
-      setHistoryError(null);
-    }
-
-    fetchIdeaHistory(ideaId, { signal: controller.signal })
-      .then((res) => {
-        if (controller.signal.aborted) return;
-        setHistoryData(res);
-        setHistoryStatus('loaded');
-        setHistoryError(null);
-        if (options?.scrollToBottom) {
-          window.requestAnimationFrame(() => {
-            historyEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-          });
-        }
-      })
-      .catch((err) => {
-        if (controller.signal.aborted || isAdminIdeasAbortError(err)) return;
-        if (!options?.silent) {
-          setHistoryError(
-            err instanceof Error ? err.message : 'Unable to load change-request history.',
-          );
-          setHistoryStatus('error');
-        }
-      })
-      .finally(() => {
-        if (historyAbortRef.current === controller) {
-          historyAbortRef.current = null;
-        }
-      });
-  };
-
-  useEffect(() => {
-    if (!isOpen || !activeIdeaId || !isApiIdea) {
-      historyAbortRef.current?.abort();
-      historyAbortRef.current = null;
-      setHistoryData(null);
-      setHistoryStatus('idle');
-      setHistoryError(null);
-      return;
-    }
-
-    setHistoryData(null);
-    loadHistory(activeIdeaId);
-
-    return () => {
-      historyAbortRef.current?.abort();
-      historyAbortRef.current = null;
-    };
-  }, [isOpen, activeIdeaId, isApiIdea, historyRetryToken]);
-
-  useEffect(() => {
-    if (!isOpen || !activeIdeaId || !isApiIdea || activeTab !== 'history') return;
-    if (historyStatus === 'idle') {
-      loadHistory(activeIdeaId);
-    } else if (historyStatus === 'loaded') {
-      window.requestAnimationFrame(() => {
-        historyEndRef.current?.scrollIntoView({ behavior: 'auto', block: 'end' });
-      });
-    }
-  }, [isOpen, activeIdeaId, isApiIdea, activeTab, historyStatus]);
-
-  useEffect(() => {
-    const el = messageTextareaRef.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 112)}px`;
-  }, [messageDraft, activeTab]);
-
-  useEffect(() => {
-    if (!requestChangesOpen) return;
-    const frame = window.requestAnimationFrame(() => {
-      requestChangesInputRef.current?.focus();
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [requestChangesOpen]);
-
-  useEffect(() => {
-    if (!resolveConfirmOpen) return;
-    const frame = window.requestAnimationFrame(() => {
-      resolveCancelBtnRef.current?.focus();
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [resolveConfirmOpen]);
 
   useEffect(() => {
     if (!isOpen || !activeIdeaId || !isApiIdea) {
@@ -522,7 +351,7 @@ export function IdeaDetailModal({
   }, [isOpen, activeIdeaId]);
 
   useEffect(() => {
-    if (!isOpen || isBlockedByChildModal || previewTarget || requestChangesOpen || resolveConfirmOpen) return;
+    if (!isOpen || isBlockedByChildModal || previewTarget) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -531,31 +360,7 @@ export function IdeaDetailModal({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, isBlockedByChildModal, previewTarget, requestChangesOpen, resolveConfirmOpen, onClose]);
-
-  useEffect(() => {
-    if (!requestChangesOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !requestChangesSubmittingRef.current) {
-        e.preventDefault();
-        setRequestChangesOpen(false);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [requestChangesOpen]);
-
-  useEffect(() => {
-    if (!resolveConfirmOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !resolveSubmittingRef.current) {
-        e.preventDefault();
-        setResolveConfirmOpen(false);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [resolveConfirmOpen]);
+  }, [isOpen, isBlockedByChildModal, previewTarget, onClose]);
 
   if (!isOpen || !idea) return null;
 
@@ -591,122 +396,10 @@ export function IdeaDetailModal({
       ? apiComments.length
       : null
     : displayedComments.length;
-  const historyTabCount: number | null = isApiIdea
-    ? historyStatus === 'loaded' && historyData
-      ? historyData.historyCount
-      : null
-    : statusHistory.length;
-  const historyRounds = historyData?.requests ?? [];
-  const latestRound = historyRounds.length > 0 ? historyRounds[historyRounds.length - 1] : null;
-  const openRound = [...historyRounds].reverse().find((r) => r.status === 'OPEN') ?? null;
-  const canReplyToHistory = Boolean(
-    isApiIdea && openRound && !isApprovedLocked && !idea.isArchived,
-  );
-  const showSubmittedOnlyActions =
-    !idea.isArchived && canReview && idea.status === 'Submitted';
-  const showRejectButton =
+  const showReviewButtons =
     !idea.isArchived &&
     canReview &&
     (idea.status === 'Submitted' || idea.status === 'Changes Requested');
-
-  const handleSendHistoryMessage = async (e?: React.FormEvent) => {
-    e?.preventDefault();
-    if (!isApiIdea || !openRound || sendingMessageRef.current || sendingMessage) return;
-    const trimmed = messageDraft.trim();
-    if (!trimmed) {
-      setSendMessageError('Please enter a message.');
-      return;
-    }
-
-    sendingMessageRef.current = true;
-    setSendingMessage(true);
-    setSendMessageError(null);
-    try {
-      const sent = await postChangeRequestMessage(idea.id, openRound.id, trimmed);
-      setHistoryData((prev) => {
-        if (!prev) return prev;
-        return {
-          ...prev,
-          historyCount: prev.historyCount + 1,
-          requests: prev.requests.map((round) =>
-            round.id === openRound.id
-              ? {
-                  ...round,
-                  messages: round.messages.some((m) => m.id === sent.id)
-                    ? round.messages
-                    : [...round.messages, sent],
-                }
-              : round,
-          ),
-        };
-      });
-      setMessageDraft('');
-      window.requestAnimationFrame(() => {
-        if (messageTextareaRef.current) {
-          messageTextareaRef.current.style.height = 'auto';
-        }
-        historyEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-      });
-      loadHistory(idea.id, { silent: true, scrollToBottom: true });
-    } catch (err) {
-      setSendMessageError(
-        err instanceof Error ? err.message : 'Unable to send message.',
-      );
-    } finally {
-      sendingMessageRef.current = false;
-      setSendingMessage(false);
-    }
-  };
-
-  const handleSubmitRequestChanges = async (e?: React.FormEvent) => {
-    e?.preventDefault();
-    if (requestChangesSubmittingRef.current || requestChangesSubmitting) return;
-    const trimmed = requestChangesMessage.trim();
-    if (!trimmed) {
-      setRequestChangesError('Please enter the changes requested.');
-      return;
-    }
-
-    requestChangesSubmittingRef.current = true;
-    setRequestChangesSubmitting(true);
-    setRequestChangesError(null);
-    try {
-      await createIdeaChangeRequest(idea.id, trimmed);
-      onIdeaStatusUpdated?.(idea.id, 'Changes Requested', 'CHANGES_REQUESTED', trimmed);
-      setRequestChangesOpen(false);
-      setRequestChangesMessage('');
-      setActiveTab('history');
-      loadHistory(idea.id, { scrollToBottom: true });
-      onNotify?.('Change request sent.', 'success');
-    } catch (err) {
-      setRequestChangesError(
-        err instanceof Error ? err.message : 'Unable to create change request.',
-      );
-    } finally {
-      requestChangesSubmittingRef.current = false;
-      setRequestChangesSubmitting(false);
-    }
-  };
-
-  const handleConfirmResolve = async () => {
-    if (resolveSubmittingRef.current || resolveSubmitting) return;
-    resolveSubmittingRef.current = true;
-    setResolveSubmitting(true);
-    setResolveError(null);
-    try {
-      await resolveAdminIdea(idea.id);
-      onIdeaStatusUpdated?.(idea.id, 'Approved', 'APPROVED');
-      setResolveConfirmOpen(false);
-      onNotify?.('Idea resolved and marked as Approved.', 'success');
-    } catch (err) {
-      setResolveError(
-        err instanceof Error ? err.message : 'Unable to resolve idea.',
-      );
-    } finally {
-      resolveSubmittingRef.current = false;
-      setResolveSubmitting(false);
-    }
-  };
 
   const handlePostComment = async (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -990,7 +683,7 @@ export function IdeaDetailModal({
                     [
                       { id: 'attachments', label: 'Attachments', count: attachmentTabCount },
                       { id: 'comments', label: 'Comments', count: commentTabCount },
-                      { id: 'history', label: 'History', count: historyTabCount, ariaLabel: 'Change Request History' },
+                      { id: 'history', label: 'History', count: statusHistory.length, ariaLabel: 'Status History' },
                     ] as const
                   ).map((tab) => {
                     const active = activeTab === tab.id;
@@ -1026,8 +719,8 @@ export function IdeaDetailModal({
                   role="tabpanel"
                   aria-labelledby={`idea-detail-tab-${activeTab}`}
                   className={
-                    activeTab === 'comments' || activeTab === 'history'
-                      ? 'flex-1 min-h-0 flex flex-col overflow-hidden max-h-[490px] lg:max-h-none'
+                    activeTab === 'comments'
+                      ? 'flex-1 min-h-0 flex flex-col overflow-hidden'
                       : 'p-3 lg:flex-1 lg:min-h-0 lg:overflow-y-auto'
                   }
                 >
@@ -1425,255 +1118,31 @@ export function IdeaDetailModal({
                   )}
 
                   {activeTab === 'history' && (
-                    !isApiIdea ? (
-                      <div className="flex-1 min-h-0 overflow-y-auto p-3">
-                        {statusHistory.length === 0 ? (
-                          <p className="font-body text-body-sm text-ink-subtle py-6 text-center">
-                            No change-request conversations yet.
-                          </p>
-                        ) : (
-                          <ol className="divide-y divide-line">
-                            {statusHistory.map((entry) => (
-                              <li key={entry.id} className="py-2.5 first:pt-0 last:pb-0 space-y-1">
-                                <div className="flex items-center justify-between gap-2">
-                                  <StatusChip tone={getStatusTone(entry.status)} label={entry.status} />
-                                  <span className="font-label text-[11px] text-ink-muted tabular-nums shrink-0">
-                                    {entry.timestamp || NOT_PROVIDED}
-                                  </span>
-                                </div>
-                                <p className="font-label text-label-sm font-medium text-ink">
-                                  {entry.actorName || NOT_PROVIDED}
-                                </p>
-                                {entry.note && (
-                                  <p className="font-body text-body-sm text-ink-muted whitespace-pre-wrap break-words">
-                                    {entry.note}
-                                  </p>
-                                )}
-                              </li>
-                            ))}
-                          </ol>
-                        )}
-                      </div>
+                    statusHistory.length === 0 ? (
+                      <p className="font-body text-body-sm text-ink-subtle italic py-2">
+                        {NOT_PROVIDED}
+                      </p>
                     ) : (
-                      <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-                        {/* Pinned round summary header */}
-                        {historyStatus === 'loaded' && latestRound && (
-                          <div className="shrink-0 flex items-center justify-between gap-2 px-3 py-2 border-b border-line bg-surface-subtle/80">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <span className="font-label text-[12px] font-semibold text-ink truncate">
-                                Change Request #{latestRound.requestNumber}
-                              </span>
-                              <span className="font-label text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded bg-brand-tint text-brand-ink shrink-0">
-                                Latest
+                      <ol className="divide-y divide-line">
+                        {statusHistory.map((entry) => (
+                          <li key={entry.id} className="py-2.5 first:pt-0 last:pb-0 space-y-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <StatusChip tone={getStatusTone(entry.status)} label={entry.status} />
+                              <span className="font-label text-[11px] text-ink-muted tabular-nums shrink-0">
+                                {entry.timestamp || NOT_PROVIDED}
                               </span>
                             </div>
-                            <div className="shrink-0 flex items-center gap-1.5">
-                              <StatusChip
-                                tone={getChangeRequestStatusTone(latestRound.status)}
-                                label={latestRound.status}
-                              />
-                              <span className="font-label text-[11px] text-ink-muted tabular-nums">
-                                {historyRounds.length} {historyRounds.length === 1 ? 'round' : 'rounds'}
-                              </span>
-                            </div>
-                          </div>
-                        )}
-
-                        {/* Independently scrolling conversation thread */}
-                        <div className="flex-1 min-h-0 overflow-y-auto px-3 py-3 space-y-4">
-                          {historyStatus === 'loading' && (
-                            <div
-                              role="status"
-                              className="py-8 flex flex-col items-center justify-center gap-2 font-body text-body-sm text-ink-muted"
-                            >
-                              <span
-                                aria-hidden="true"
-                                className="w-5 h-5 rounded-full border-2 border-brand border-t-transparent animate-spin"
-                              />
-                              <span>Loading history...</span>
-                            </div>
-                          )}
-
-                          {historyStatus === 'error' && (
-                            <div
-                              role="alert"
-                              className="rounded-xl border border-breached-border bg-breached-bg p-3.5 space-y-2.5 text-body-sm text-breached-ink"
-                            >
-                              <div className="flex items-start gap-2">
-                                <span
-                                  className="material-symbols-outlined text-[18px] shrink-0 mt-0.5"
-                                  aria-hidden="true"
-                                >
-                                  error
-                                </span>
-                                <span className="min-w-0 break-words">
-                                  {historyError || 'Unable to load change-request history.'}
-                                </span>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => setHistoryRetryToken((n) => n + 1)}
-                                className="px-3 py-1.5 rounded-lg border border-breached-border bg-surface hover:bg-surface-subtle text-ink font-label text-label-sm font-semibold transition-colors"
-                              >
-                                Retry
-                              </button>
-                            </div>
-                          )}
-
-                          {historyStatus === 'loaded' && historyRounds.length === 0 && (
-                            <p className="font-body text-body-sm text-ink-subtle py-8 text-center">
-                              No change-request conversations yet.
+                            <p className="font-label text-label-sm font-medium text-ink">
+                              {entry.actorName || NOT_PROVIDED}
                             </p>
-                          )}
-
-                          {historyStatus === 'loaded' && historyRounds.length > 0 && (
-                            <div className="space-y-4">
-                              {historyRounds.map((round, idx) => {
-                                const isLatest = idx === historyRounds.length - 1;
-                                return (
-                                  <section
-                                    key={round.id}
-                                    aria-label={`Change Request #${round.requestNumber}`}
-                                    className={`rounded-xl border p-2.5 space-y-2.5 ${
-                                      isLatest
-                                        ? 'border-brand/45 bg-brand-tint/10'
-                                        : 'border-line bg-surface-subtle/30'
-                                    }`}
-                                  >
-                                    <header className="flex items-center justify-between gap-2 pb-1.5 border-b border-line/70">
-                                      <div className="flex items-center gap-1.5 min-w-0">
-                                        <span className="font-label text-[12px] font-semibold text-ink truncate">
-                                          Change Request #{round.requestNumber}
-                                        </span>
-                                        {isLatest && (
-                                          <span className="font-label text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded bg-brand-tint text-brand-ink shrink-0">
-                                            Latest
-                                          </span>
-                                        )}
-                                      </div>
-                                      <StatusChip
-                                        tone={getChangeRequestStatusTone(round.status)}
-                                        label={round.status}
-                                      />
-                                    </header>
-
-                                    {round.messages.length === 0 ? (
-                                      <p className="font-body text-[12px] text-ink-subtle italic py-1 text-center">
-                                        No messages in this round yet.
-                                      </p>
-                                    ) : (
-                                      <div className="space-y-2">
-                                        {round.messages.map((msg) => {
-                                          const isMine = msg.isMine;
-                                          const timeLabel = formatHistoryTimestamp(msg.createdAt);
-                                          return (
-                                            <div
-                                              key={msg.id}
-                                              className={`flex flex-col ${
-                                                isMine ? 'items-end' : 'items-start'
-                                              }`}
-                                            >
-                                              <div
-                                                className={`max-w-[85%] rounded-xl px-2.5 py-2 space-y-1 ${
-                                                  isMine
-                                                    ? 'bg-brand-tint border border-brand/35 text-ink rounded-br-sm'
-                                                    : 'bg-surface-subtle border border-line text-ink rounded-bl-sm'
-                                                }`}
-                                              >
-                                                <div className="flex items-center justify-between gap-2">
-                                                  <span className="font-label text-[11px] font-semibold text-ink truncate">
-                                                    {msg.senderName}
-                                                  </span>
-                                                  {timeLabel && (
-                                                    <span className="font-label text-[10px] text-ink-muted tabular-nums shrink-0">
-                                                      {timeLabel}
-                                                    </span>
-                                                  )}
-                                                </div>
-                                                {msg.messageType === 'REQUEST' && (
-                                                  <span className="inline-block font-label text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-risk-bg border border-risk-border text-risk-ink">
-                                                    Change Request
-                                                  </span>
-                                                )}
-                                                <p className="font-body text-[13px] leading-snug text-ink whitespace-pre-wrap break-words">
-                                                  {msg.message}
-                                                </p>
-                                              </div>
-                                            </div>
-                                          );
-                                        })}
-                                      </div>
-                                    )}
-                                  </section>
-                                );
-                              })}
-                            </div>
-                          )}
-                          <div ref={historyEndRef} />
-                        </div>
-
-                        {/* Fixed bottom composer or read-only banner */}
-                        {historyStatus === 'loaded' && canReplyToHistory && (
-                          <form
-                            onSubmit={(e) => void handleSendHistoryMessage(e)}
-                            className="shrink-0 p-2.5 border-t border-line bg-surface space-y-1.5"
-                          >
-                            {sendMessageError && (
-                              <p role="alert" className="font-body text-[12px] text-breached-ink">
-                                {sendMessageError}
+                            {entry.note && (
+                              <p className="font-body text-body-sm text-ink-muted whitespace-pre-wrap break-words">
+                                {entry.note}
                               </p>
                             )}
-                            <div className="flex items-end gap-2">
-                              <textarea
-                                ref={messageTextareaRef}
-                                rows={1}
-                                value={messageDraft}
-                                disabled={sendingMessage}
-                                onChange={(e) => {
-                                  setMessageDraft(e.target.value);
-                                  if (sendMessageError) setSendMessageError(null);
-                                }}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter' && !e.shiftKey) {
-                                    e.preventDefault();
-                                    void handleSendHistoryMessage();
-                                  }
-                                }}
-                                placeholder="Type a message..."
-                                aria-label="Type a message"
-                                className="flex-1 min-w-0 max-h-[112px] px-2.5 py-2 rounded-lg border border-line bg-surface-subtle text-body-sm text-ink placeholder:text-ink-subtle focus:border-brand focus:outline-none resize-none overflow-y-auto disabled:opacity-60"
-                              />
-                              <button
-                                type="submit"
-                                disabled={!messageDraft.trim() || sendingMessage}
-                                aria-label="Send message"
-                                className="shrink-0 inline-flex items-center justify-center w-9 h-9 rounded-lg bg-brand hover:bg-brand-hover text-brand-on transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                              >
-                                <span
-                                  aria-hidden="true"
-                                  className={`material-symbols-outlined text-[18px] ${
-                                    sendingMessage ? 'animate-spin' : ''
-                                  }`}
-                                >
-                                  {sendingMessage ? 'progress_activity' : 'send'}
-                                </span>
-                              </button>
-                            </div>
-                          </form>
-                        )}
-
-                        {historyStatus === 'loaded' && !canReplyToHistory && historyRounds.length > 0 && (
-                          <div className="shrink-0 px-3 py-2 border-t border-line bg-surface-subtle/60 text-center font-label text-[11px] text-ink-muted">
-                            {isApprovedLocked
-                              ? 'This idea is approved. Conversation is read-only.'
-                              : idea.isArchived
-                                ? 'This idea is archived. Conversation is read-only.'
-                                : latestRound?.status === 'CLOSED'
-                                  ? 'This change request is closed. Conversation is read-only.'
-                                  : 'This change request is resolved. Conversation is read-only.'}
-                          </div>
-                        )}
-                      </div>
+                          </li>
+                        ))}
+                      </ol>
                     )
                   )}
                 </div>
@@ -1693,49 +1162,31 @@ export function IdeaDetailModal({
           </button>
 
           <div className="flex flex-wrap items-center justify-end gap-2">
-            {showSubmittedOnlyActions && (
+            {showReviewButtons && (
               <>
                 <button
                   type="button"
-                  onClick={() => {
-                    if (isApiIdea) {
-                      setResolveError(null);
-                      setResolveConfirmOpen(true);
-                    } else {
-                      onRequestApprove(idea);
-                    }
-                  }}
+                  onClick={() => onRequestApprove(idea)}
                   className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-brand hover:bg-brand-hover text-brand-on font-label text-label-sm font-semibold transition-colors whitespace-nowrap"
                 >
                   <span className="material-symbols-outlined text-[16px]">check_circle</span>
-                  <span>Resolve</span>
+                  <span>Approve</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    if (isApiIdea) {
-                      setRequestChangesMessage('');
-                      setRequestChangesError(null);
-                      setRequestChangesOpen(true);
-                    } else {
-                      onRequestReason(idea, 'Changes Requested');
-                    }
-                  }}
+                  onClick={() => onRequestReason(idea, 'Changes Requested')}
                   className="px-3 py-1.5 rounded-lg border border-risk-border text-risk-ink hover:bg-risk-bg font-label text-label-sm font-semibold transition-colors whitespace-nowrap"
                 >
                   Request Changes
                 </button>
+                <button
+                  type="button"
+                  onClick={() => onRequestReason(idea, 'Rejected')}
+                  className="px-3 py-1.5 rounded-lg border border-breached-border text-breached-ink hover:bg-breached-bg font-label text-label-sm font-semibold transition-colors whitespace-nowrap"
+                >
+                  Reject
+                </button>
               </>
-            )}
-
-            {showRejectButton && (
-              <button
-                type="button"
-                onClick={() => onRequestReason(idea, 'Rejected')}
-                className="px-3 py-1.5 rounded-lg border border-breached-border text-breached-ink hover:bg-breached-bg font-label text-label-sm font-semibold transition-colors whitespace-nowrap"
-              >
-                Reject
-              </button>
             )}
 
             {canCreateIdea && !idea.isArchived && idea.status === 'Changes Requested' && (
@@ -1788,174 +1239,6 @@ export function IdeaDetailModal({
       target={previewTarget}
       onClose={() => setPreviewTarget(null)}
     />
-
-    {requestChangesOpen && (
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="requestChangesDialogTitle"
-        className="fixed inset-0 z-[60] bg-backdrop backdrop-blur-sm flex items-center justify-center p-4"
-        onClick={() => {
-          if (!requestChangesSubmittingRef.current) setRequestChangesOpen(false);
-        }}
-      >
-        <form
-          onSubmit={(e) => void handleSubmitRequestChanges(e)}
-          onClick={(e) => e.stopPropagation()}
-          className="pm-modal-surface w-full max-w-md rounded-xl border border-line bg-surface p-5 space-y-4"
-        >
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <h3
-                id="requestChangesDialogTitle"
-                className="font-headline text-title-md text-ink"
-              >
-                Request Changes
-              </h3>
-              <p className="font-body text-body-sm text-ink-muted truncate mt-0.5">
-                {idea.title}
-              </p>
-            </div>
-            <button
-              type="button"
-              disabled={requestChangesSubmitting}
-              onClick={() => setRequestChangesOpen(false)}
-              aria-label="Close request changes dialog"
-              className="shrink-0 w-8 h-8 inline-flex items-center justify-center rounded-lg text-ink-muted hover:text-ink hover:bg-surface-subtle transition-colors disabled:opacity-50"
-            >
-              <span className="material-symbols-outlined text-[20px]">close</span>
-            </button>
-          </div>
-
-          <div className="space-y-1.5">
-            <label
-              htmlFor="requestChangesMessageInput"
-              className="block font-label text-label-sm font-semibold text-ink"
-            >
-              Message to submitter
-            </label>
-            <textarea
-              ref={requestChangesInputRef}
-              id="requestChangesMessageInput"
-              rows={4}
-              value={requestChangesMessage}
-              disabled={requestChangesSubmitting}
-              onChange={(e) => {
-                setRequestChangesMessage(e.target.value);
-                if (requestChangesError) setRequestChangesError(null);
-              }}
-              placeholder="Describe the changes or clarifications needed..."
-              className="w-full px-3 py-2 rounded-lg border border-line bg-surface-subtle text-body-sm text-ink placeholder:text-ink-subtle focus:border-brand focus:outline-none resize-y disabled:opacity-60"
-            />
-            {requestChangesError && (
-              <p role="alert" className="font-body text-[12px] text-breached-ink">
-                {requestChangesError}
-              </p>
-            )}
-          </div>
-
-          <div className="flex items-center justify-end gap-2 pt-1">
-            <button
-              type="button"
-              disabled={requestChangesSubmitting}
-              onClick={() => setRequestChangesOpen(false)}
-              className="px-3.5 py-2 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-label-sm font-medium transition-colors disabled:opacity-50"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={!requestChangesMessage.trim() || requestChangesSubmitting}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-risk-border bg-risk-bg text-risk-ink hover:opacity-90 font-label text-label-sm font-semibold transition-opacity disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {requestChangesSubmitting && (
-                <span
-                  aria-hidden="true"
-                  className="w-3.5 h-3.5 rounded-full border-2 border-current border-t-transparent animate-spin"
-                />
-              )}
-              <span>{requestChangesSubmitting ? 'Sending...' : 'Send Change Request'}</span>
-            </button>
-          </div>
-        </form>
-      </div>
-    )}
-
-    {resolveConfirmOpen && (
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="resolveConfirmDialogTitle"
-        className="fixed inset-0 z-[60] bg-backdrop backdrop-blur-sm flex items-center justify-center p-4"
-        onClick={() => {
-          if (!resolveSubmittingRef.current) setResolveConfirmOpen(false);
-        }}
-      >
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className="pm-modal-surface w-full max-w-md rounded-xl border border-line bg-surface p-5 space-y-4"
-        >
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <h3
-                id="resolveConfirmDialogTitle"
-                className="font-headline text-title-md text-ink"
-              >
-                Resolve Idea
-              </h3>
-              <p className="font-body text-body-sm text-ink-muted truncate mt-0.5">
-                {idea.title}
-              </p>
-            </div>
-            <button
-              type="button"
-              disabled={resolveSubmitting}
-              onClick={() => setResolveConfirmOpen(false)}
-              aria-label="Close resolve dialog"
-              className="shrink-0 w-8 h-8 inline-flex items-center justify-center rounded-lg text-ink-muted hover:text-ink hover:bg-surface-subtle transition-colors disabled:opacity-50"
-            >
-              <span className="material-symbols-outlined text-[20px]">close</span>
-            </button>
-          </div>
-
-          <p className="font-body text-body-sm text-ink leading-relaxed">
-            This will mark the idea as <strong>Approved</strong>. It will not create a project automatically.
-          </p>
-
-          {resolveError && (
-            <p role="alert" className="font-body text-[12px] text-breached-ink">
-              {resolveError}
-            </p>
-          )}
-
-          <div className="flex items-center justify-end gap-2 pt-1">
-            <button
-              ref={resolveCancelBtnRef}
-              type="button"
-              disabled={resolveSubmitting}
-              onClick={() => setResolveConfirmOpen(false)}
-              className="px-3.5 py-2 rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-label-sm font-medium transition-colors disabled:opacity-50"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              disabled={resolveSubmitting}
-              onClick={() => void handleConfirmResolve()}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-brand hover:bg-brand-hover text-brand-on font-label text-label-sm font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {resolveSubmitting && (
-                <span
-                  aria-hidden="true"
-                  className="w-3.5 h-3.5 rounded-full border-2 border-brand-on border-t-transparent animate-spin"
-                />
-              )}
-              <span>{resolveSubmitting ? 'Resolving...' : 'Confirm Resolve'}</span>
-            </button>
-          </div>
-        </div>
-      </div>
-    )}
     </>
   );
 }
