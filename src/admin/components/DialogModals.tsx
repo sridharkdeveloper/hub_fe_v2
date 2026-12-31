@@ -6,6 +6,7 @@ interface ConfirmDialogModalProps {
   message: string;
   confirmLabel?: string;
   cancelLabel?: string;
+  zIndexClass?: string;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -16,6 +17,7 @@ export function ConfirmDialogModal({
   message,
   confirmLabel = 'Confirm',
   cancelLabel = 'Cancel',
+  zIndexClass = 'z-[55]',
   onConfirm,
   onCancel,
 }: ConfirmDialogModalProps) {
@@ -35,7 +37,7 @@ export function ConfirmDialogModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="confirmDialogTitle"
-      className="fixed inset-0 z-[55] bg-backdrop backdrop-blur-sm flex items-center justify-center p-4"
+      className={`fixed inset-0 ${zIndexClass} bg-backdrop backdrop-blur-sm flex items-center justify-center p-4`}
       onClick={onCancel}
     >
       <div
