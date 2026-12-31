@@ -983,6 +983,28 @@ function AdminConsoleWorkspace({ theme, onToggleTheme }: AdminConsoleWorkspacePr
     });
   };
 
+  const handleIdeaStatusUpdated = (
+    ideaId: string,
+    status: IdeaStatus,
+    rawStage: string,
+    reviewReason?: string,
+  ) => {
+    setAdminIdeas((prev) =>
+      prev
+        ? prev.map((item) =>
+            item.id === ideaId
+              ? {
+                  ...item,
+                  status,
+                  rawStage,
+                  reviewReason: reviewReason !== undefined ? reviewReason : item.reviewReason,
+                }
+              : item,
+          )
+        : prev,
+    );
+  };
+
   const handleToggleIdeaLike = async (ideaId: string) => {
     if (!assertCanExecuteAdminAction()) return;
     if (likingIdeaIdsRef.current.has(ideaId)) return;
@@ -1363,6 +1385,8 @@ function AdminConsoleWorkspace({ theme, onToggleTheme }: AdminConsoleWorkspacePr
             onArchiveIdea={handleArchiveIdea}
             onUnarchiveIdea={handleUnarchiveIdea}
             onToggleLike={(ideaId) => void handleToggleIdeaLike(ideaId)}
+            onIdeaStatusUpdated={handleIdeaStatusUpdated}
+            onNotify={(message, tone) => showToast(message, { tone })}
             onOpenProject={(projectId) => openProjectById(projectId, 'ideas')}
             focusedIdeaId={focusedIdeaId}
             onClearFocusedIdea={() => setFocusedIdeaId(null)}

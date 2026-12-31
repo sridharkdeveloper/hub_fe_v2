@@ -2,17 +2,25 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ADMIN_ALL_IDEAS_ENDPOINT,
+  ADMIN_IDEAS_BASE_ENDPOINT,
   ADMIN_IDEA_DETAIL_ENDPOINT,
+  IDEAS_HISTORY_BASE_ENDPOINT,
+  createIdeaChangeRequest,
   fetchAdminIdeaComments,
   fetchAdminIdeaDetail,
   fetchAdminIdeas,
+  fetchIdeaHistory,
   getIdeaStageCounts,
   mapStageToIdeaStatus,
   normalizeAdminIdeaDetailResponse,
   normalizeAdminIdeasResponse,
+  normalizeCreateChangeRequestResponse,
+  normalizeIdeaHistoryResponse,
   normalizePostIdeaCommentResponse,
   normalizeToggleIdeaLikeResponse,
   postAdminIdeaComment,
+  postChangeRequestMessage,
+  resolveAdminIdea,
   toggleAdminIdeaLike,
 } from '../adminIdeasService.ts';
 
@@ -573,6 +581,266 @@ test('normalizePostIdeaCommentResponse and postAdminIdeaComment send { comment }
       () => postAdminIdeaComment('58', 'Retry test', { authorName: 'sridhark' }),
       /Unable to save comment/i,
     );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('normalizeIdeaHistoryResponse sorts rounds and messages chronologically and preserves historyCount', () => {
+  const history = normalizeIdeaHistoryResponse(
+    {
+      success: true,
+      data: {
+        ideaId: 42,
+        historyCount: 3,
+        requestCount: 2,
+        requests: [
+          {
+            id: 22,
+            requestNumber: 2,
+            status: 'OPEN',
+            createdAt: '2026-12-31T10:00:00.000Z',
+            createdBy: { id: 2, name: 'Admin' },
+            messages: [
+              {
+                id: 202,
+                senderUserId: 5,
+                senderName: 'Sridhar',
+                senderRole: 'SUBMITTER',
+                messageType: 'MESSAGE',
+                message: 'Added the timeline.',
+                createdAt: '2026-12-31T10:15:00.000Z',
+                isMine: false,
+              },
+              {
+                id: 201,
+                senderUserId: 2,
+                senderName: 'Admin',
+                senderRole: 'ADMIN',
+                messageType: 'REQUEST',
+                message: 'Please add timeline.',
+                createdAt: '2026-12-31T10:00:00.000Z',
+                isMine: true,
+              },
+            ],
+          },
+          {
+            id: 15,
+            requestNumber: 1,
+            status: 'RESOLVED',
+            createdAt: '2026-12-31T09:30:00.000Z',
+            createdBy: { id: 2, name: 'Admin' },
+            messages: [
+              {
+                id: 101,
+                senderUserId: 2,
+                senderName: 'Admin',
+                senderRole: 'ADMIN',
+                messageType: 'REQUEST',
+                message: 'Please add benefits.',
+                createdAt: '2026-12-31T09:30:00.000Z',
+                isMine: true,
+              },
+            ],
+          },
+        ],
+      },
+    },
+    '42',
+  );
+
+  assert.equal(history.ideaId, '42');
+  assert.equal(history.historyCount, 3);
+  assert.equal(history.requestCount, 2);
+  assert.deepEqual(
+    history.requests.map((r) => r.requestNumber),
+    [1, 2],
+  );
+  assert.deepEqual(
+    history.requests[1].messages.map((m) => m.id),
+    ['201', '202'],
+  );
+  assert.equal(history.requests[1].messages[0].messageType, 'REQUEST');
+  assert.equal(history.requests[1].messages[0].isMine, true);
+  assert.equal(history.requests[1].messages[1].isMine, false);
+});
+
+test('normalizeCreateChangeRequestResponse defaults isMine true and senderName when omitted', () => {
+  const created = normalizeCreateChangeRequestResponse(
+    {
+      success: true,
+      message: 'Change request created successfully.',
+      data: {
+        changeRequestId: 15,
+        ideaId: 42,
+        requestNumber: 1,
+        status: 'OPEN',
+        message: {
+          id: 101,
+          senderUserId: 2,
+          senderRole: 'ADMIN',
+          messageType: 'REQUEST',
+          message: 'Please add expected benefits.',
+          createdAt: '2026-12-31T09:30:00.000Z',
+        },
+      },
+    },
+    '42',
+    'sridhark',
+  );
+
+  assert.equal(created.changeRequestId, '15');
+  assert.equal(created.requestNumber, 1);
+  assert.equal(created.status, 'OPEN');
+  assert.equal(created.message?.isMine, true);
+  assert.equal(created.message?.senderName, 'sridhark');
+  assert.equal(created.message?.messageType, 'REQUEST');
+});
+
+test('change-request, resolve, history, and message endpoints follow exact API contracts', async () => {
+  const originalFetch = globalThis.fetch;
+  const calls: Array<{ url: string; method: string; body: string | undefined }> = [];
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? 'GET';
+    const body = init?.body ? String(init.body) : undefined;
+    calls.push({ url, method, body });
+
+    if (url.endsWith('/history')) {
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: {
+            ideaId: 42,
+            historyCount: 1,
+            requestCount: 1,
+            requests: [
+              {
+                id: 15,
+                requestNumber: 1,
+                status: 'OPEN',
+                createdAt: '2026-12-31T09:30:00.000Z',
+                createdBy: { id: 2, name: 'Admin' },
+                messages: [
+                  {
+                    id: 101,
+                    senderUserId: 2,
+                    senderName: 'Admin',
+                    senderRole: 'ADMIN',
+                    messageType: 'REQUEST',
+                    message: 'Add metrics',
+                    createdAt: '2026-12-31T09:30:00.000Z',
+                    isMine: true,
+                  },
+                ],
+              },
+            ],
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    if (url.endsWith('/change-requests')) {
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: {
+            changeRequestId: 15,
+            ideaId: 42,
+            requestNumber: 1,
+            status: 'OPEN',
+            message: {
+              id: 101,
+              senderUserId: 2,
+              senderRole: 'ADMIN',
+              messageType: 'REQUEST',
+              message: 'Add metrics',
+              createdAt: '2026-12-31T09:30:00.000Z',
+            },
+          },
+        }),
+        { status: 201, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    if (url.endsWith('/resolve')) {
+      return new Response(JSON.stringify({ success: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    if (url.endsWith('/messages')) {
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: {
+            id: 102,
+            senderUserId: 2,
+            senderName: 'Admin',
+            senderRole: 'ADMIN',
+            messageType: 'MESSAGE',
+            message: 'Include testing phase.',
+            createdAt: '2026-12-31T10:30:00.000Z',
+            isMine: true,
+          },
+        }),
+        { status: 201, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    return new Response(JSON.stringify({ message: 'Server error' }), {
+      status: 500,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }) as typeof fetch;
+
+  try {
+    assert.equal(ADMIN_IDEAS_BASE_ENDPOINT, '/api/auth/admin/ideas');
+    assert.equal(IDEAS_HISTORY_BASE_ENDPOINT, '/api/auth/ideas');
+
+    const history = await fetchIdeaHistory('42');
+    assert.equal(history.historyCount, 1);
+
+    const created = await createIdeaChangeRequest('42', '  Add metrics  ', {
+      fallbackSenderName: 'Admin',
+    });
+    assert.equal(created.changeRequestId, '15');
+    assert.equal(created.status, 'OPEN');
+
+    await resolveAdminIdea('42');
+
+    const sent = await postChangeRequestMessage('42', '15', '  Include testing phase.  ');
+    assert.equal(sent.id, '102');
+    assert.equal(sent.isMine, true);
+
+    assert.equal(calls.length, 4);
+    assert.match(calls[0].url, /\/api\/auth\/ideas\/42\/history$/);
+    assert.equal(calls[0].method, 'GET');
+
+    assert.match(calls[1].url, /\/api\/auth\/admin\/ideas\/42\/change-requests$/);
+    assert.equal(calls[1].method, 'POST');
+    assert.deepEqual(JSON.parse(String(calls[1].body)), { message: 'Add metrics' });
+
+    assert.match(calls[2].url, /\/api\/auth\/admin\/ideas\/42\/resolve$/);
+    assert.equal(calls[2].method, 'POST');
+    assert.equal(calls[2].body, undefined);
+    assert.doesNotMatch(calls[2].url, /\/decision/);
+
+    assert.match(calls[3].url, /\/api\/auth\/ideas\/42\/change-requests\/15\/messages$/);
+    assert.equal(calls[3].method, 'POST');
+    const parsedMsgBody = JSON.parse(String(calls[3].body));
+    assert.deepEqual(parsedMsgBody, {
+      message: 'Include testing phase.',
+      messageType: 'MESSAGE',
+    });
+    assert.equal('senderUserId' in parsedMsgBody, false);
+    assert.equal('senderRole' in parsedMsgBody, false);
+
+    await assert.rejects(() => createIdeaChangeRequest('42', '   '), /enter a message/i);
+    await assert.rejects(() => postChangeRequestMessage('42', '15', '   '), /enter a message/i);
   } finally {
     globalThis.fetch = originalFetch;
   }
