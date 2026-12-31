@@ -145,16 +145,17 @@ export function normalizeAdminIdeasResponse(payload: unknown): {
       const proposerName = String(
         authorObj?.name ?? entry.authorName ?? entry.proposerName ?? 'Unknown',
       ).trim() || 'Unknown';
-      const proposerEmail = String(
-        authorObj?.email ??
-          entry.authorEmail ??
-          entry.author_email ??
-          entry.proposerEmail ??
-          entry.proposer_email ??
-          entry.userEmail ??
-          entry.user_email ??
-          '',
-      ).trim();
+      const proposerEmail =
+        [
+          authorObj?.email,
+          entry.authorEmail,
+          entry.author_email,
+          entry.proposerEmail,
+          entry.proposer_email,
+          entry.userEmail,
+          entry.user_email,
+          entry.email,
+        ].find((v): v is string => typeof v === 'string' && v.trim().length > 0)?.trim() ?? '';
       const authorTeam = formatTeamIfPresent(
         authorObj?.team ??
           authorObj?.functionalTeam ??
@@ -422,14 +423,16 @@ export function normalizeAdminIdeaDetailResponse(
   const benefitRaw = rec.benefit ?? rec.expectedBenefit ?? rec.expected_benefit ?? rec.expectedBenefits;
   const domainRaw = rec.domain ?? rec.category;
   const deptRaw = authorObj?.department ?? rec.department ?? rec.proposerDepartment;
-  const emailRaw =
-    authorObj?.email ??
-    rec.authorEmail ??
-    rec.author_email ??
-    rec.proposerEmail ??
-    rec.proposer_email ??
-    rec.userEmail ??
-    rec.user_email;
+  const emailRaw = [
+    authorObj?.email,
+    rec.authorEmail,
+    rec.author_email,
+    rec.proposerEmail,
+    rec.proposer_email,
+    rec.userEmail,
+    rec.user_email,
+    rec.email,
+  ].find((v): v is string => typeof v === 'string' && v.trim().length > 0);
   const team = formatTeamIfPresent(
     authorObj?.team ?? authorObj?.functionalTeam ?? rec.team ?? rec.proposerTeam,
   );

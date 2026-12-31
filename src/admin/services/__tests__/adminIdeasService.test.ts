@@ -358,6 +358,13 @@ test('normalizeAdminIdeaDetailResponse maps full fields, author metadata, attach
       note: 'Initial submission',
     },
   ]);
+
+  const fromEmailColumn = normalizeAdminIdeaDetailResponse({
+    id: 70,
+    email: 'sridhark.developer@example.com',
+    author: { name: 'sridhark', email: '' },
+  });
+  assert.equal(fromEmailColumn.proposerEmail, 'sridhark.developer@example.com');
 });
 
 test('fetchAdminIdeaDetail fetches detail and falls back to comments endpoint when comments are absent', async () => {
