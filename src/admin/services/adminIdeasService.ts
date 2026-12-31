@@ -299,4 +299,214 @@ export async function fetchAdminIdeas(options?: {
   }
 }
 
+export const ADMIN_IDEA_DETAIL_ENDPOINT = '/api/auth/idea';
+
+function normalizeDetailAttachments(
+  raw: unknown,
+): NonNullable<IdeaItem['attachments']> {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((entry): entry is Record<string, unknown> =>
+      Boolean(entry && typeof entry === 'object' && !Array.isArray(entry)),
+    )
+    .map((entry, idx) => {
+      const id = String(entry.id ?? `att-${idx + 1}`);
+      const name = String(entry.name ?? entry.fileName ?? entry.filename ?? 'Attachment').trim() || 'Attachment';
+      const type = String(entry.type ?? entry.mimeType ?? entry.mime_type ?? 'application/octet-stream').trim();
+      const sizeBytes = toNonNegativeInt(entry.sizeBytes ?? entry.size_bytes ?? entry.size ?? 0);
+      const rawUrl = entry.url ?? entry.downloadUrl ?? entry.download_url ?? entry.fileUrl ?? entry.file_url;
+      const url = typeof rawUrl === 'string' && rawUrl.trim() ? rawUrl.trim() : undefined;
+      const uploadedAtRaw = entry.uploadedAt ?? entry.uploaded_at ?? entry.createdAt ?? entry.created_at;
+      const uploadedAt = formatIsoDateOnly(uploadedAtRaw) || undefined;
+      return { id, name, type, sizeBytes, url, uploadedAt };
+    });
+}
+
+function normalizeDetailComments(
+  raw: unknown,
+): NonNullable<IdeaItem['comments']> {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((entry): entry is Record<string, unknown> =>
+      Boolean(entry && typeof entry === 'object' && !Array.isArray(entry)),
+    )
+    .map((entry, idx) => {
+      const authorObj =
+        entry.author && typeof entry.author === 'object' && !Array.isArray(entry.author)
+          ? (entry.author as Record<string, unknown>)
+          : null;
+      const id = String(entry.id ?? entry.commentId ?? entry.comment_id ?? `cmt-${idx + 1}`);
+      const authorName =
+        String(
+          authorObj?.name ??
+            authorObj?.userName ??
+            authorObj?.user_name ??
+            entry.authorName ??
+            entry.author_name ??
+            'Unknown',
+        ).trim() || 'Unknown';
+      const rawEmail = authorObj?.email ?? entry.authorEmail ?? entry.author_email;
+      const authorEmail =
+        typeof rawEmail === 'string' && rawEmail.trim() ? rawEmail.trim() : undefined;
+      const body = String(entry.body ?? entry.comment ?? entry.content ?? entry.text ?? '').trim();
+      const createdAt = formatIsoDateOnly(entry.createdAt ?? entry.created_at);
+      return { id, authorName, authorEmail, body, createdAt };
+    })
+    .filter((c) => Boolean(c.body));
+}
+
+function normalizeStatusHistory(
+  raw: unknown,
+): NonNullable<IdeaItem['statusHistory']> {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((entry): entry is Record<string, unknown> =>
+      Boolean(entry && typeof entry === 'object' && !Array.isArray(entry)),
+    )
+    .map((entry, idx) => {
+      const id = String(entry.id ?? `hist-${idx + 1}`);
+      const status = mapStageToIdeaStatus(entry.status ?? entry.stage ?? entry.toStage);
+      const actorName =
+        String(
+          entry.actorName ?? entry.actor_name ?? entry.changedBy ?? entry.changed_by ?? 'System',
+        ).trim() || 'System';
+      const timestamp = formatIsoDateOnly(entry.timestamp ?? entry.createdAt ?? entry.created_at);
+      const noteRaw = entry.note ?? entry.reason ?? entry.comment;
+      const note = typeof noteRaw === 'string' && noteRaw.trim() ? noteRaw.trim() : undefined;
+      return { id, status, actorName, timestamp, note };
+    });
+}
+
+export function normalizeAdminIdeaDetailResponse(
+  payload: unknown,
+): Partial<IdeaItem> {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new Error('Invalid idea detail response format.');
+  }
+  const root = payload as Record<string, unknown>;
+  const rec =
+    root.data && typeof root.data === 'object' && !Array.isArray(root.data)
+      ? (root.data as Record<string, unknown>)
+      : root.idea && typeof root.idea === 'object' && !Array.isArray(root.idea)
+        ? (root.idea as Record<string, unknown>)
+        : root;
+
+  const authorObj =
+    rec.author && typeof rec.author === 'object' && !Array.isArray(rec.author)
+      ? (rec.author as Record<string, unknown>)
+      : null;
+
+  const fullDescriptionRaw =
+    rec.description ?? rec.fullDescription ?? rec.full_description ?? rec.summary;
+  const problemRaw = rec.problem ?? rec.problemStatement ?? rec.problem_statement;
+  const solutionRaw = rec.proposedSolution ?? rec.proposed_solution ?? rec.solution;
+  const benefitRaw = rec.benefit ?? rec.expectedBenefit ?? rec.expected_benefit ?? rec.expectedBenefits;
+  const domainRaw = rec.domain ?? rec.category;
+  const deptRaw = authorObj?.department ?? rec.department ?? rec.proposerDepartment;
+  const emailRaw = authorObj?.email ?? rec.authorEmail ?? rec.author_email ?? rec.proposerEmail;
+  const team = formatTeamIfPresent(
+    authorObj?.team ?? authorObj?.functionalTeam ?? rec.team ?? rec.proposerTeam,
+  );
+  const tags = Array.isArray(rec.tags)
+    ? rec.tags.map((t) => String(t ?? '').trim()).filter(Boolean)
+    : undefined;
+  const reviewReasonRaw =
+    rec.decisionReason ?? rec.adminReason ?? rec.admin_reason ?? rec.reviewReason ?? rec.review_reason;
+  const reviewedByRaw = rec.reviewedBy ?? rec.reviewed_by;
+  const reviewedAtRaw = rec.reviewedAt ?? rec.reviewed_at;
+  const rawHistory = rec.statusHistory ?? rec.status_history ?? rec.history;
+  const rawLikeCount = rec.likeCount ?? rec.likesCount ?? rec.like_count ?? rec.likes_count;
+  const rawLikedByMe = rec.likedByMe ?? rec.liked_by_me ?? rec.liked;
+
+  return {
+    ...(typeof fullDescriptionRaw === 'string' && fullDescriptionRaw.trim()
+      ? { fullDescription: fullDescriptionRaw.trim() }
+      : {}),
+    ...(typeof problemRaw === 'string' && problemRaw.trim()
+      ? { problemStatement: problemRaw.trim() }
+      : {}),
+    ...(typeof solutionRaw === 'string' && solutionRaw.trim()
+      ? { proposedSolution: solutionRaw.trim() }
+      : {}),
+    ...(typeof benefitRaw === 'string' && benefitRaw.trim()
+      ? { expectedBenefits: benefitRaw.trim() }
+      : {}),
+    ...(typeof domainRaw === 'string' && domainRaw.trim()
+      ? { domain: domainRaw.trim() }
+      : {}),
+    ...(typeof deptRaw === 'string' && deptRaw.trim()
+      ? { proposerDepartment: deptRaw.trim() }
+      : {}),
+    ...(typeof emailRaw === 'string' && emailRaw.trim()
+      ? { proposerEmail: emailRaw.trim() }
+      : {}),
+    ...(team ? { authorTeam: team, proposerTeam: team } : {}),
+    ...(tags ? { tags } : {}),
+    ...(Array.isArray(rec.attachments)
+      ? { attachments: normalizeDetailAttachments(rec.attachments) }
+      : {}),
+    ...(Array.isArray(rec.comments)
+      ? { comments: normalizeDetailComments(rec.comments) }
+      : {}),
+    ...(Array.isArray(rawHistory)
+      ? { statusHistory: normalizeStatusHistory(rawHistory) }
+      : {}),
+    ...(typeof reviewReasonRaw === 'string' && reviewReasonRaw.trim()
+      ? { reviewReason: reviewReasonRaw.trim() }
+      : {}),
+    ...(typeof reviewedByRaw === 'string' && reviewedByRaw.trim()
+      ? { reviewedBy: reviewedByRaw.trim() }
+      : {}),
+    ...(typeof reviewedAtRaw === 'string' && reviewedAtRaw.trim()
+      ? { reviewedAt: formatIsoDateOnly(reviewedAtRaw) }
+      : {}),
+    ...(rawLikeCount !== undefined ? { likeCount: toNonNegativeInt(rawLikeCount) } : {}),
+    ...(typeof rawLikedByMe === 'boolean' ? { likedByMe: rawLikedByMe } : {}),
+  };
+}
+
+export async function fetchAdminIdeaDetail(
+  ideaId: string,
+  options?: { signal?: AbortSignal },
+): Promise<Partial<IdeaItem>> {
+  const endpoint = `${ADMIN_IDEA_DETAIL_ENDPOINT}/${encodeURIComponent(ideaId)}`;
+  try {
+    const payload = await apiRequest<unknown>(endpoint, {
+      method: 'GET',
+      signal: options?.signal,
+    });
+    const detail = normalizeAdminIdeaDetailResponse(payload);
+    if (!detail.comments) {
+      try {
+        const commentsPayload = await apiRequest<unknown>(
+          `${endpoint}/comments?limit=100`,
+          { method: 'GET', signal: options?.signal },
+        );
+        const rec =
+          commentsPayload && typeof commentsPayload === 'object' && !Array.isArray(commentsPayload)
+            ? (commentsPayload as Record<string, unknown>)
+            : null;
+        const rawComments = Array.isArray(commentsPayload)
+          ? commentsPayload
+          : Array.isArray(rec?.data)
+            ? rec.data
+            : Array.isArray(rec?.comments)
+              ? rec.comments
+              : [];
+        detail.comments = normalizeDetailComments(rawComments);
+      } catch (commentErr) {
+        if (isAbortError(commentErr)) throw commentErr;
+      }
+    }
+    return detail;
+  } catch (err) {
+    if (isAbortError(err)) throw err;
+    if (err instanceof ApiClientError) {
+      throw new Error(err.message || 'Unable to load idea details.');
+    }
+    throw err instanceof Error ? err : new Error('Unable to load idea details.');
+  }
+}
+
 export { isAbortError };
+

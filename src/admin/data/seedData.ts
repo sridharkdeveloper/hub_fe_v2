@@ -522,6 +522,56 @@ export function createSeedIdeas(): IdeaItem[] {
       title: 'Enterprise RAG Knowledge Copilot',
       summary:
         'Index internal ADRs, security runbooks, and release RFCs with verified source citations for engineering teams.',
+      fullDescription:
+        'A company-wide retrieval-augmented generation copilot that continuously indexes architecture decision records, operational runbooks, post-mortems, and release RFCs. Every answer links directly to the canonical document revision and respects existing role-based access controls.',
+      problemStatement:
+        'Engineers spend an estimated 4–6 hours per week searching across Confluence, Git repositories, and Slack threads to locate current architectural standards and incident recovery steps.',
+      proposedSolution:
+        'Build an incremental ingestion pipeline with hybrid semantic + keyword retrieval, citation enforcement, and automated freshness flags whenever a source document is updated.',
+      expectedBenefits:
+        'Reduce onboarding lookup time by 45%, cut duplicate architecture questions during PR reviews, and improve incident response time by surfacing verified runbooks immediately.',
+      tags: ['RAG', 'Knowledge Base', 'Developer Productivity', 'Citations'],
+      attachments: [
+        {
+          id: 'att-101',
+          name: 'rag-copilot-architecture-v1.pdf',
+          type: 'application/pdf',
+          sizeBytes: 1_482_240,
+          uploadedAt: subtractWorkingDaysISO(50, today),
+        },
+        {
+          id: 'att-102',
+          name: 'retrieval-benchmark-notes.csv',
+          type: 'text/csv',
+          sizeBytes: 48_120,
+          uploadedAt: subtractWorkingDaysISO(49, today),
+        },
+      ],
+      comments: [
+        {
+          id: 'cmt-101',
+          authorName: 'Maya Lin-Torres',
+          authorEmail: 'maya.lintorres@liminalityglobal.com',
+          body: 'Strong fit for platform onboarding. Please make sure superseded RFCs are weighted down in retrieval.',
+          createdAt: subtractWorkingDaysISO(49, today),
+        },
+      ],
+      statusHistory: [
+        {
+          id: 'hist-101',
+          status: 'Submitted',
+          actorName: 'Devon Brooks',
+          timestamp: subtractWorkingDaysISO(50, today),
+          note: 'Initial proposal submitted for review.',
+        },
+        {
+          id: 'hist-102',
+          status: 'Approved',
+          actorName: 'Priya Nair',
+          timestamp: subtractWorkingDaysISO(48, today),
+          note: 'Approved and promoted to Stage 1 · Initiation with Devon Brooks as Captain.',
+        },
+      ],
       domain: 'Knowledge Automation',
       proposerName: 'Devon Brooks',
       proposerDepartment: 'Platform Infrastructure',
@@ -542,6 +592,42 @@ export function createSeedIdeas(): IdeaItem[] {
       title: 'Accessibility Audit PR Copilot',
       summary:
         'Automatically scan pull request diffs for WCAG AA contrast violations, missing ARIA landmarks, and keyboard focus traps.',
+      fullDescription:
+        'A lightweight CI assistant that reviews frontend pull request diffs and posts targeted accessibility feedback directly inline before human code review begins.',
+      problemStatement:
+        'Accessibility regressions are frequently caught late during QA or post-release audits when fixes are more expensive and block deployments.',
+      proposedSolution:
+        'Combine static AST checks on JSX/HTML diffs with automated contrast checks and LLM-assisted remediation suggestions scoped strictly to changed lines.',
+      expectedBenefits:
+        'Catch 80% of common WCAG AA issues before merge, shorten QA accessibility retest cycles, and upskill developers with contextual fix examples.',
+      tags: ['Accessibility', 'WCAG AA', 'CI/CD', 'Code Review'],
+      attachments: [
+        {
+          id: 'att-201',
+          name: 'pr-copilot-sample-comment.png',
+          type: 'image/png',
+          sizeBytes: 312_450,
+          uploadedAt: subtractWorkingDaysISO(2, today),
+        },
+      ],
+      comments: [
+        {
+          id: 'cmt-201',
+          authorName: 'Zoe Mercer',
+          authorEmail: 'zoe.mercer@liminalityglobal.com',
+          body: 'Happy to pilot this on the design-system component library first.',
+          createdAt: subtractWorkingDaysISO(1, today),
+        },
+      ],
+      statusHistory: [
+        {
+          id: 'hist-201',
+          status: 'Submitted',
+          actorName: 'Zoe Mercer',
+          timestamp: subtractWorkingDaysISO(2, today),
+          note: 'Submitted for admin review.',
+        },
+      ],
       domain: 'Design Systems',
       proposerName: 'Zoe Mercer',
       proposerDepartment: 'Design Systems',
@@ -557,6 +643,26 @@ export function createSeedIdeas(): IdeaItem[] {
       title: 'Warehouse SQL Cost Advisor',
       summary:
         'Inspect BigQuery & Snowflake query plans to flag missing partition filters and estimate monthly savings.',
+      fullDescription:
+        'An automated FinOps advisor that analyses scheduled analytics queries and ad-hoc dashboards, highlights expensive full-table scans, and recommends partitioning or clustering improvements.',
+      problemStatement:
+        'Cloud data warehouse spend grew 28% last quarter, driven largely by unpartitioned recurring SQL jobs and redundant CTE materialisations.',
+      proposedSolution:
+        'Parse EXPLAIN plans nightly, rank top cost drivers by bytes scanned, and generate ready-to-review SQL rewrite suggestions with projected monthly savings.',
+      expectedBenefits:
+        'Target a 15–25% reduction in warehouse compute spend within two quarters and provide clear cost visibility to analytics owners.',
+      tags: ['FinOps', 'SQL', 'BigQuery', 'Snowflake'],
+      attachments: [],
+      comments: [],
+      statusHistory: [
+        {
+          id: 'hist-301',
+          status: 'Submitted',
+          actorName: 'Rohan Mehta',
+          timestamp: subtractWorkingDaysISO(1, today),
+          note: 'Submitted for admin review.',
+        },
+      ],
       domain: 'FinOps & Data',
       proposerName: 'Rohan Mehta',
       proposerDepartment: 'Innovation Lab',
@@ -572,6 +678,49 @@ export function createSeedIdeas(): IdeaItem[] {
       title: 'Multilingual Helpdesk Glossaries',
       summary:
         'Maintain domain-locked terminology glossaries across EN, DE, JA, and ES support macros.',
+      fullDescription:
+        'A glossary-aware translation helper integrated with customer support macros so product names, compliance clauses, and technical terms remain consistent across all supported locales.',
+      problemStatement:
+        'Support replies translated with general-purpose tools intermittently alter product terminology and legal disclaimers, leading to customer confusion and rework.',
+      proposedSolution:
+        'Pair a curated terminology table owned by Operations with a pre-send verification check that enforces approved translations per locale.',
+      expectedBenefits:
+        'Cut localisation QA edits by 60% and maintain consistent brand terminology across EN, DE, JA, and ES customer responses.',
+      tags: ['Localisation', 'Support', 'Glossaries'],
+      attachments: [
+        {
+          id: 'att-401',
+          name: 'locale-glossary-draft.xlsx',
+          type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          sizeBytes: 94_720,
+          uploadedAt: subtractWorkingDaysISO(6, today),
+        },
+      ],
+      comments: [
+        {
+          id: 'cmt-401',
+          authorName: 'Priya Nair',
+          authorEmail: 'priya.nair@liminalityglobal.com',
+          body: 'Please confirm Phase 1 Zendesk locale list and attach token-cost estimate before re-review.',
+          createdAt: subtractWorkingDaysISO(3, today),
+        },
+      ],
+      statusHistory: [
+        {
+          id: 'hist-401',
+          status: 'Submitted',
+          actorName: 'Chloe Bennett',
+          timestamp: subtractWorkingDaysISO(6, today),
+          note: 'Initial proposal submitted.',
+        },
+        {
+          id: 'hist-402',
+          status: 'Changes Requested',
+          actorName: 'Priya Nair',
+          timestamp: subtractWorkingDaysISO(3, today),
+          note: 'Clarify supported Zendesk locales in Phase 1 and attach rough token-cost estimate from Spark Me.',
+        },
+      ],
       domain: 'Customer Operations',
       proposerName: 'Chloe Bennett',
       proposerDepartment: 'Operations',
@@ -591,6 +740,33 @@ export function createSeedIdeas(): IdeaItem[] {
       title: 'Autonomous Expense Auto-Approver',
       summary:
         'Approve corporate card receipts under $500 automatically without manager review.',
+      fullDescription:
+        'Proposal to automatically approve low-value corporate card expense reports below $500 based on receipt OCR and merchant category checks.',
+      problemStatement:
+        'Managers review a high volume of routine receipts under $500 each month, delaying employee reimbursements.',
+      proposedSolution:
+        'Extract receipt totals and merchant categories automatically and bypass manager sign-off for compliant claims under $500.',
+      expectedBenefits:
+        'Faster reimbursement turnaround and reduced administrative review time for people managers.',
+      tags: ['Finance', 'Automation', 'Policy'],
+      attachments: [],
+      comments: [],
+      statusHistory: [
+        {
+          id: 'hist-501',
+          status: 'Submitted',
+          actorName: 'Liam Carter',
+          timestamp: subtractWorkingDaysISO(12, today),
+          note: 'Submitted for governance review.',
+        },
+        {
+          id: 'hist-502',
+          status: 'Rejected',
+          actorName: 'Priya Nair',
+          timestamp: subtractWorkingDaysISO(8, today),
+          note: 'Conflicts with dual-control SOX finance audit policy; human approval remains mandatory for reimbursements.',
+        },
+      ],
       domain: 'Finance Policy',
       proposerName: 'Liam Carter',
       proposerDepartment: 'Quality & Governance',

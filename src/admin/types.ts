@@ -113,10 +113,43 @@ export interface Project {
 
 export type IdeaStatus = 'Submitted' | 'Changes Requested' | 'Rejected' | 'Approved';
 
+export interface IdeaDetailAttachment {
+  id: string;
+  name: string;
+  type: string;
+  sizeBytes: number;
+  url?: string;
+  uploadedAt?: string;
+}
+
+export interface IdeaDetailComment {
+  id: string;
+  authorName: string;
+  authorEmail?: string;
+  body: string;
+  createdAt: string;
+}
+
+export interface IdeaStatusHistoryEntry {
+  id: string;
+  status: IdeaStatus;
+  actorName: string;
+  timestamp: string;
+  note?: string;
+}
+
 export interface IdeaItem {
   id: string;
   title: string;
   summary: string;
+  fullDescription?: string;
+  problemStatement?: string;
+  proposedSolution?: string;
+  expectedBenefits?: string;
+  tags?: string[];
+  attachments?: IdeaDetailAttachment[];
+  comments?: IdeaDetailComment[];
+  statusHistory?: IdeaStatusHistoryEntry[];
   domain: string;
   proposerName: string;
   proposerDepartment: string;

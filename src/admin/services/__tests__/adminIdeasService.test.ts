@@ -2,9 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ADMIN_ALL_IDEAS_ENDPOINT,
+  ADMIN_IDEA_DETAIL_ENDPOINT,
+  fetchAdminIdeaDetail,
   fetchAdminIdeas,
   getIdeaStageCounts,
   mapStageToIdeaStatus,
+  normalizeAdminIdeaDetailResponse,
   normalizeAdminIdeasResponse,
 } from '../adminIdeasService.ts';
 
@@ -238,6 +241,171 @@ test('fetchAdminIdeas follows nextCursor pagination, deduplicates IDs, and propa
       })) as typeof fetch;
 
     await assert.rejects(() => fetchAdminIdeas(), /Forbidden/i);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('normalizeAdminIdeaDetailResponse maps full fields, author metadata, attachments, comments, and history', () => {
+  const detail = normalizeAdminIdeaDetailResponse({
+    data: {
+      id: 65,
+      description: 'Full description without truncation.',
+      problem: 'High energy usage across floors.',
+      proposedSolution: 'Install IoT sensors and ML forecasting.',
+      benefit: '20% reduction in monthly electricity cost.',
+      category: 'Operations',
+      tags: ['energy', '  iot ', ''],
+      author: {
+        name: 'sridhark',
+        email: 'sridhark@liminalityglobal.com',
+        department: 'Facilities',
+        team: 'PING_ME',
+      },
+      attachments: [
+        {
+          id: 9,
+          fileName: 'audit.pdf',
+          mimeType: 'application/pdf',
+          size: 4096,
+          downloadUrl: 'https://example.com/audit.pdf',
+          createdAt: '2026-12-29T12:00:00Z',
+        },
+      ],
+      comments: [
+        {
+          id: 1,
+          author: { name: 'dinesh', email: 'dinesh@liminalityglobal.com' },
+          body: 'Great ROI estimate.',
+          createdAt: '2026-12-30T08:00:00Z',
+        },
+        {
+          id: 2,
+          authorName: 'empty',
+          body: '   ',
+        },
+      ],
+      statusHistory: [
+        {
+          id: 'h1',
+          stage: 'PENDING_APPROVAL',
+          actorName: 'sridhark',
+          createdAt: '2026-12-28T10:00:00Z',
+          reason: 'Initial submission',
+        },
+      ],
+      decisionReason: 'Needs sensor budget breakdown.',
+      reviewedBy: 'Admin User',
+      reviewedAt: '2026-12-30T09:00:00Z',
+      likeCount: 5,
+      likedByMe: true,
+    },
+  });
+
+  assert.equal(detail.fullDescription, 'Full description without truncation.');
+  assert.equal(detail.problemStatement, 'High energy usage across floors.');
+  assert.equal(detail.proposedSolution, 'Install IoT sensors and ML forecasting.');
+  assert.equal(detail.expectedBenefits, '20% reduction in monthly electricity cost.');
+  assert.equal(detail.domain, 'Operations');
+  assert.deepEqual(detail.tags, ['energy', 'iot']);
+  assert.equal(detail.proposerEmail, 'sridhark@liminalityglobal.com');
+  assert.equal(detail.proposerDepartment, 'Facilities');
+  assert.equal(detail.authorTeam, 'Ping Me');
+  assert.equal(detail.proposerTeam, 'Ping Me');
+  assert.equal(detail.reviewReason, 'Needs sensor budget breakdown.');
+  assert.equal(detail.reviewedBy, 'Admin User');
+  assert.equal(detail.reviewedAt, '2026-12-30');
+  assert.equal(detail.likeCount, 5);
+  assert.equal(detail.likedByMe, true);
+  assert.deepEqual(detail.attachments, [
+    {
+      id: '9',
+      name: 'audit.pdf',
+      type: 'application/pdf',
+      sizeBytes: 4096,
+      url: 'https://example.com/audit.pdf',
+      uploadedAt: '2026-12-29',
+    },
+  ]);
+  assert.deepEqual(detail.comments, [
+    {
+      id: '1',
+      authorName: 'dinesh',
+      authorEmail: 'dinesh@liminalityglobal.com',
+      body: 'Great ROI estimate.',
+      createdAt: '2026-12-30',
+    },
+  ]);
+  assert.deepEqual(detail.statusHistory, [
+    {
+      id: 'h1',
+      status: 'Submitted',
+      actorName: 'sridhark',
+      timestamp: '2026-12-28',
+      note: 'Initial submission',
+    },
+  ]);
+});
+
+test('fetchAdminIdeaDetail fetches detail and falls back to comments endpoint when comments are absent', async () => {
+  const originalFetch = globalThis.fetch;
+  const requestedUrls: string[] = [];
+
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    requestedUrls.push(url);
+    if (url.endsWith('/comments?limit=100')) {
+      return new Response(
+        JSON.stringify({
+          data: [
+            {
+              id: 101,
+              author: { name: 'dinesh' },
+              content: 'Follow-up comment',
+              createdAt: '2026-12-30T11:00:00Z',
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        data: {
+          id: 65,
+          description: 'Detailed text',
+          problem: 'Problem text',
+        },
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  }) as typeof fetch;
+
+  try {
+    assert.equal(ADMIN_IDEA_DETAIL_ENDPOINT, '/api/auth/idea');
+    const detail = await fetchAdminIdeaDetail('65');
+    assert.equal(requestedUrls.length, 2);
+    assert.match(requestedUrls[0], /\/api\/auth\/idea\/65$/);
+    assert.match(requestedUrls[1], /\/api\/auth\/idea\/65\/comments\?limit=100$/);
+    assert.equal(detail.fullDescription, 'Detailed text');
+    assert.equal(detail.problemStatement, 'Problem text');
+    assert.deepEqual(detail.comments, [
+      {
+        id: '101',
+        authorName: 'dinesh',
+        authorEmail: undefined,
+        body: 'Follow-up comment',
+        createdAt: '2026-12-30',
+      },
+    ]);
+
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ message: 'Idea not found' }), {
+        status: 404,
+        headers: { 'Content-Type': 'application/json' },
+      })) as typeof fetch;
+
+    await assert.rejects(() => fetchAdminIdeaDetail('999'), /Idea not found/i);
   } finally {
     globalThis.fetch = originalFetch;
   }

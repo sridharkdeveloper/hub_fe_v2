@@ -18,6 +18,8 @@ import { LikeButton } from './LikeButton';
 import { isDevRoleSwitcherEnabled } from '../../shared/auth/permissions';
 import { ApproveIdeaModal, ReasonModal } from './ProjectModals';
 import { ConfirmDialogModal } from './DialogModals';
+import { IdeaDetailModal } from './IdeaDetailModal';
+import { fetchAdminIdeaDetail, isAbortError } from '../services/adminIdeasService';
 
 interface IdeaPipelineViewProps {
   ideas: IdeaItem[];
@@ -109,6 +111,107 @@ export function IdeaPipelineView({
     status: Extract<IdeaStatus, 'Changes Requested' | 'Rejected'>;
   } | null>(null);
   const [approveTarget, setApproveTarget] = useState<IdeaItem | null>(null);
+  const [selectedIdeaId, setSelectedIdeaId] = useState<string | null>(null);
+  const [detailCache, setDetailCache] = useState<Record<string, Partial<IdeaItem>>>({});
+  const [detailLoadingId, setDetailLoadingId] = useState<string | null>(null);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const [detailRetryToken, setDetailRetryToken] = useState(0);
+  const lastTriggerIdeaIdRef = useRef<string | null>(null);
+  const detailAbortRef = useRef<AbortController | null>(null);
+
+  const openIdeaDetail = useCallback((ideaId: string) => {
+    lastTriggerIdeaIdRef.current = ideaId;
+    setDetailError(null);
+    setSelectedIdeaId(ideaId);
+  }, []);
+
+  const closeIdeaDetail = useCallback(() => {
+    detailAbortRef.current?.abort();
+    detailAbortRef.current = null;
+    setDetailLoadingId(null);
+    setDetailError(null);
+    setSelectedIdeaId(null);
+    const triggerId = lastTriggerIdeaIdRef.current;
+    if (triggerId) {
+      window.requestAnimationFrame(() => {
+        const el = document.querySelector<HTMLElement>(`[data-idea-id="${triggerId}"]`);
+        el?.focus({ preventScroll: true });
+      });
+    }
+  }, []);
+
+  const baseSelectedIdea = selectedIdeaId
+    ? ideas.find((i) => i.id === selectedIdeaId) ?? null
+    : null;
+  const selectedIdeaRawStage = baseSelectedIdea?.rawStage;
+  const hasCachedDetail = Boolean(selectedIdeaId && detailCache[selectedIdeaId]);
+
+  const selectedIdea: IdeaItem | null = baseSelectedIdea
+    ? (() => {
+        const cached = detailCache[baseSelectedIdea.id];
+        if (!cached) return baseSelectedIdea;
+        return {
+          ...baseSelectedIdea,
+          ...cached,
+          status: baseSelectedIdea.status,
+          rawStage: baseSelectedIdea.rawStage,
+          isArchived: baseSelectedIdea.isArchived,
+          archivedFromStatus: baseSelectedIdea.archivedFromStatus,
+          reviewReason: baseSelectedIdea.reviewReason ?? cached.reviewReason,
+          reviewedBy: baseSelectedIdea.reviewedBy ?? cached.reviewedBy,
+          reviewedAt: baseSelectedIdea.reviewedAt ?? cached.reviewedAt,
+          assignedCaptainName:
+            baseSelectedIdea.assignedCaptainName ?? cached.assignedCaptainName,
+          assignedCaptainEmail:
+            baseSelectedIdea.assignedCaptainEmail ?? cached.assignedCaptainEmail,
+          promotedProjectId:
+            baseSelectedIdea.promotedProjectId ?? cached.promotedProjectId,
+          votes: baseSelectedIdea.votes,
+          likedBy: baseSelectedIdea.likedBy,
+          likeCount: baseSelectedIdea.likeCount ?? cached.likeCount,
+          likedByMe: baseSelectedIdea.likedByMe ?? cached.likedByMe,
+          proposerEmail: baseSelectedIdea.proposerEmail || cached.proposerEmail || '',
+          proposerDepartment:
+            baseSelectedIdea.proposerDepartment || cached.proposerDepartment || '',
+          domain: baseSelectedIdea.domain || cached.domain || '',
+          authorTeam: baseSelectedIdea.authorTeam ?? cached.authorTeam,
+          proposerTeam: baseSelectedIdea.authorTeam
+            ? baseSelectedIdea.proposerTeam
+            : (cached.proposerTeam ?? baseSelectedIdea.proposerTeam),
+        };
+      })()
+    : null;
+
+  useEffect(() => {
+    if (!selectedIdeaId || selectedIdeaRawStage === undefined || hasCachedDetail) {
+      setDetailLoadingId(null);
+      return;
+    }
+
+    const controller = new AbortController();
+    detailAbortRef.current = controller;
+    setDetailLoadingId(selectedIdeaId);
+    setDetailError(null);
+
+    fetchAdminIdeaDetail(selectedIdeaId, { signal: controller.signal })
+      .then((detail) => {
+        if (controller.signal.aborted) return;
+        setDetailCache((prev) => ({ ...prev, [selectedIdeaId]: detail }));
+        setDetailLoadingId(null);
+      })
+      .catch((err) => {
+        if (controller.signal.aborted || isAbortError(err)) return;
+        setDetailError(err instanceof Error ? err.message : 'Unable to load idea details.');
+        setDetailLoadingId(null);
+      });
+
+    return () => {
+      controller.abort();
+      if (detailAbortRef.current === controller) {
+        detailAbortRef.current = null;
+      }
+    };
+  }, [selectedIdeaId, selectedIdeaRawStage, hasCachedDetail, detailRetryToken]);
 
   const defaultTeam: FunctionalTeamId = session.functionalTeam || 'Spark Me';
   const isSubmitDirty = Boolean(
@@ -174,6 +277,11 @@ export function IdeaPipelineView({
     setConfirmDiscardOpen(false);
     setReasonTarget(null);
     setApproveTarget(null);
+    detailAbortRef.current?.abort();
+    detailAbortRef.current = null;
+    setSelectedIdeaId(null);
+    setDetailLoadingId(null);
+    setDetailError(null);
   }, [resetSignal]);
 
   useEffect(() => {
@@ -562,7 +670,21 @@ export function IdeaPipelineView({
               <article
                 key={idea.id}
                 data-idea-id={idea.id}
-                className={`pm-card p-4 flex flex-col justify-between gap-3 ${
+                tabIndex={0}
+                role="button"
+                aria-label={`View details for ${idea.title}`}
+                onClick={(e) => {
+                  if ((e.target as HTMLElement).closest('button, a')) return;
+                  openIdeaDetail(idea.id);
+                }}
+                onKeyDown={(e) => {
+                  if (e.target !== e.currentTarget) return;
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    openIdeaDetail(idea.id);
+                  }
+                }}
+                className={`pm-card pm-card-interactive cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/60 p-4 flex flex-col justify-between gap-3 ${
                   focusedIdeaId === idea.id ? 'border-brand ring-2 ring-brand/40' : ''
                 }`}
               >
@@ -671,7 +793,10 @@ export function IdeaPipelineView({
                     )}
                   </p>
 
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div
+                    className="flex flex-wrap items-center gap-2"
+                    onClick={(e) => e.stopPropagation()}
+                  >
                     {!idea.isArchived &&
                       canReview &&
                       (idea.status === 'Submitted' || idea.status === 'Changes Requested') && (
@@ -920,6 +1045,26 @@ export function IdeaPipelineView({
         cancelLabel="Keep Editing"
         onConfirm={handleConfirmDiscardIdea}
         onCancel={() => setConfirmDiscardOpen(false)}
+      />
+
+      <IdeaDetailModal
+        idea={selectedIdea}
+        isOpen={Boolean(selectedIdea)}
+        isBlockedByChildModal={Boolean(reasonTarget || approveTarget)}
+        isLoadingDetails={Boolean(selectedIdeaId && detailLoadingId === selectedIdeaId)}
+        detailError={selectedIdeaId && !hasCachedDetail ? detailError : null}
+        onRetryDetails={() => setDetailRetryToken((n) => n + 1)}
+        sessionEmailLower={sessionEmailLower}
+        canReview={canReview}
+        canCreateIdea={canCreateIdea}
+        onClose={closeIdeaDetail}
+        onToggleLike={onToggleLike}
+        onRequestApprove={(idea) => setApproveTarget(idea)}
+        onRequestReason={(idea, status) => setReasonTarget({ idea, status })}
+        onResubmit={onResubmitIdea}
+        onOpenProject={onOpenProject}
+        onArchive={onArchiveIdea}
+        onUnarchive={onUnarchiveIdea}
       />
 
       <ReasonModal
