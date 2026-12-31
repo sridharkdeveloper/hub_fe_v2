@@ -435,6 +435,7 @@ test('normalizeProjectsByStageResponse preserves returned fields and null captai
         created_at: '2026-12-20T09:30:00.000Z',
         member_count: 5,
         captain_name: 'Aarav Mehta',
+        captain_email: 'aarav.mehta@example.com',
       },
       {
         id: 13,
@@ -447,6 +448,7 @@ test('normalizeProjectsByStageResponse preserves returned fields and null captai
         created_at: '2026-12-21T11:00:00.000Z',
         member_count: 0,
         captain_name: null,
+        captain_email: null,
       },
     ],
   });
@@ -463,8 +465,10 @@ test('normalizeProjectsByStageResponse preserves returned fields and null captai
     createdAt: '2026-12-20T09:30:00.000Z',
     memberCount: 5,
     captainName: 'Aarav Mehta',
+    captainEmail: 'aarav.mehta@example.com',
   });
   assert.equal(result[1].captainName, null);
+  assert.equal(result[1].captainEmail, null);
   assert.equal(result[1].memberCount, 0);
 });
 
@@ -488,6 +492,7 @@ test('fetchProjectsByStage calls GET /api/auth/get-projects-by-stage/{stageCode}
             created_at: '2026-12-25T10:00:00.000Z',
             member_count: 3,
             captain_name: null,
+            captain_email: null,
           },
         ],
       }),
@@ -502,6 +507,7 @@ test('fetchProjectsByStage calls GET /api/auth/get-projects-by-stage/{stageCode}
     assert.equal(items.length, 1);
     assert.equal(items[0].projectName, 'Contract Reviewer');
     assert.equal(items[0].captainName, null);
+    assert.equal(items[0].captainEmail, null);
     assert.equal(items[0].memberCount, 3);
   } finally {
     globalThis.fetch = originalFetch;

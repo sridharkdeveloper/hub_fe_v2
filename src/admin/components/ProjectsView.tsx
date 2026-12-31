@@ -598,12 +598,14 @@ export function ProjectsView({
     const matched = list.filter((item) => {
       if (!q) return true;
       const captainText = (item.captainName ?? 'Not assigned').toLowerCase();
+      const captainEmailText = (item.captainEmail ?? '').toLowerCase();
       return (
         item.projectName.toLowerCase().includes(q) ||
         item.description.toLowerCase().includes(q) ||
         item.stageName.toLowerCase().includes(q) ||
         item.stageCode.toLowerCase().includes(q) ||
-        captainText.includes(q)
+        captainText.includes(q) ||
+        captainEmailText.includes(q)
       );
     });
     return [...matched].sort((a, b) => {
@@ -1274,13 +1276,23 @@ export function ProjectsView({
                                     size="xs"
                                     accent={item.captainName ? 'captain' : 'neutral'}
                                   />
-                                  <span
-                                    className={`font-label text-label-sm font-medium truncate ${
-                                      item.captainName ? 'text-ink' : 'text-ink-muted'
-                                    }`}
-                                  >
-                                    {captainLabel}
-                                  </span>
+                                  <div className="min-w-0">
+                                    <span
+                                      className={`block font-label text-label-sm font-medium truncate ${
+                                        item.captainName ? 'text-ink' : 'text-ink-muted'
+                                      }`}
+                                    >
+                                      {captainLabel}
+                                    </span>
+                                    {item.captainEmail && (
+                                      <span
+                                        className="block font-body text-[11px] text-ink-muted truncate"
+                                        title={item.captainEmail}
+                                      >
+                                        {item.captainEmail}
+                                      </span>
+                                    )}
+                                  </div>
                                 </div>
 
                                 <div className="flex items-center gap-3 text-ink-muted font-label text-label-sm tabular-nums shrink-0">
@@ -1380,15 +1392,25 @@ export function ProjectsView({
                                           size="xs"
                                           accent={item.captainName ? 'captain' : 'neutral'}
                                         />
-                                        <span
-                                          className={`font-label text-label-sm truncate ${
-                                            item.captainName
-                                              ? 'text-ink font-medium'
-                                              : 'text-ink-muted'
-                                          }`}
-                                        >
-                                          {captainLabel}
-                                        </span>
+                                        <div className="min-w-0">
+                                          <span
+                                            className={`block font-label text-label-sm truncate ${
+                                              item.captainName
+                                                ? 'text-ink font-medium'
+                                                : 'text-ink-muted'
+                                            }`}
+                                          >
+                                            {captainLabel}
+                                          </span>
+                                          {item.captainEmail && (
+                                            <span
+                                              className="block font-body text-[11px] text-ink-muted truncate max-w-[200px]"
+                                              title={item.captainEmail}
+                                            >
+                                              {item.captainEmail}
+                                            </span>
+                                          )}
+                                        </div>
                                       </div>
                                     </td>
                                     <td

@@ -26,6 +26,7 @@ export interface StageProjectItem {
   createdAt: string | null;
   memberCount: number;
   captainName: string | null;
+  captainEmail: string | null;
 }
 
 export const PROJECT_NAME_MAX_LENGTH = 255;
@@ -874,6 +875,11 @@ export function normalizeProjectsByStageResponse(payload: unknown): StageProject
         typeof rawCaptainName === 'string' && rawCaptainName.trim()
           ? rawCaptainName.trim()
           : null;
+      const rawCaptainEmail = entry.captain_email;
+      const captainEmail =
+        typeof rawCaptainEmail === 'string' && rawCaptainEmail.trim()
+          ? rawCaptainEmail.trim()
+          : null;
 
       return {
         id,
@@ -886,6 +892,7 @@ export function normalizeProjectsByStageResponse(payload: unknown): StageProject
         createdAt,
         memberCount,
         captainName,
+        captainEmail,
       };
     });
 }

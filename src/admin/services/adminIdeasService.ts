@@ -146,7 +146,14 @@ export function normalizeAdminIdeasResponse(payload: unknown): {
         authorObj?.name ?? entry.authorName ?? entry.proposerName ?? 'Unknown',
       ).trim() || 'Unknown';
       const proposerEmail = String(
-        authorObj?.email ?? entry.authorEmail ?? entry.proposerEmail ?? '',
+        authorObj?.email ??
+          entry.authorEmail ??
+          entry.author_email ??
+          entry.proposerEmail ??
+          entry.proposer_email ??
+          entry.userEmail ??
+          entry.user_email ??
+          '',
       ).trim();
       const authorTeam = formatTeamIfPresent(
         authorObj?.team ??
@@ -170,7 +177,10 @@ export function normalizeAdminIdeasResponse(payload: unknown): {
       const assignedCaptainNameRaw =
         entry.assignedCaptainName ?? entry.assigned_captain_name ?? entry.captainName;
       const assignedCaptainEmailRaw =
-        entry.assignedCaptainEmail ?? entry.assigned_captain_email ?? entry.captainEmail;
+        entry.assignedCaptainEmail ??
+        entry.assigned_captain_email ??
+        entry.captainEmail ??
+        entry.captain_email;
       const promotedProjectIdRaw = entry.promotedProjectId ?? entry.promoted_project_id ?? entry.projectId;
 
       return {
@@ -412,7 +422,14 @@ export function normalizeAdminIdeaDetailResponse(
   const benefitRaw = rec.benefit ?? rec.expectedBenefit ?? rec.expected_benefit ?? rec.expectedBenefits;
   const domainRaw = rec.domain ?? rec.category;
   const deptRaw = authorObj?.department ?? rec.department ?? rec.proposerDepartment;
-  const emailRaw = authorObj?.email ?? rec.authorEmail ?? rec.author_email ?? rec.proposerEmail;
+  const emailRaw =
+    authorObj?.email ??
+    rec.authorEmail ??
+    rec.author_email ??
+    rec.proposerEmail ??
+    rec.proposer_email ??
+    rec.userEmail ??
+    rec.user_email;
   const team = formatTeamIfPresent(
     authorObj?.team ?? authorObj?.functionalTeam ?? rec.team ?? rec.proposerTeam,
   );
