@@ -41,6 +41,13 @@ interface IdeaPipelineViewProps {
   onArchiveIdea: (ideaId: string) => void;
   onUnarchiveIdea: (ideaId: string) => void;
   onToggleLike?: (ideaId: string) => void;
+  onIdeaStatusUpdated?: (
+    ideaId: string,
+    status: IdeaStatus,
+    rawStage: string,
+    reviewReason?: string,
+  ) => void;
+  onNotify?: (message: string, tone?: 'success' | 'error' | 'warning' | 'info') => void;
   onOpenProject: (projectId: string) => void;
   focusedIdeaId?: string | null;
   onClearFocusedIdea?: () => void;
@@ -73,6 +80,8 @@ export function IdeaPipelineView({
   onArchiveIdea,
   onUnarchiveIdea,
   onToggleLike,
+  onIdeaStatusUpdated,
+  onNotify,
   onOpenProject,
   focusedIdeaId = null,
   onClearFocusedIdea,
@@ -1066,6 +1075,8 @@ export function IdeaPipelineView({
         onOpenProject={onOpenProject}
         onArchive={onArchiveIdea}
         onUnarchive={onUnarchiveIdea}
+        onIdeaStatusUpdated={onIdeaStatusUpdated}
+        onNotify={onNotify}
       />
 
       <ReasonModal

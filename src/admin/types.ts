@@ -181,6 +181,36 @@ export interface IdeaItem {
   archivedFromStatus?: IdeaStatus;
 }
 
+export type ChangeRequestStatus = 'OPEN' | 'RESOLVED' | 'CLOSED';
+export type ChangeRequestMessageType = 'REQUEST' | 'MESSAGE';
+
+export interface IdeaChangeRequestMessage {
+  id: string;
+  senderUserId?: string;
+  senderName: string;
+  senderRole?: string;
+  messageType: ChangeRequestMessageType;
+  message: string;
+  createdAt: string;
+  isMine: boolean;
+}
+
+export interface IdeaChangeRequestRound {
+  id: string;
+  requestNumber: number;
+  status: ChangeRequestStatus;
+  createdAt: string;
+  createdBy: { id: string; name: string };
+  messages: IdeaChangeRequestMessage[];
+}
+
+export interface IdeaChangeRequestHistory {
+  ideaId: string;
+  historyCount: number;
+  requestCount: number;
+  requests: IdeaChangeRequestRound[];
+}
+
 export interface DirectoryEmployee {
   id: string;
   name: string;
