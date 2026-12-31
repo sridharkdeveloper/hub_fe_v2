@@ -1,5 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
+import {
+  downloadFile,
+  fetchAttachmentBlob,
+  listFiles,
+  type AttachmentFile,
+} from '../../user/services/attachmentService';
 import type { IdeaItem, IdeaStatus } from '../types';
+import {
+  AdminAttachmentPreviewModal,
+  formatAdminAttachmentDate,
+  formatAdminAttachmentSize,
+  getAdminAttachmentFileMeta,
+  type AdminPreviewTarget,
+} from './AdminAttachmentPreviewModal';
 import { Avatar, StatusChip, type StatusTone } from './DesignPrimitives';
 import { LikeButton } from './LikeButton';
 
@@ -32,14 +45,6 @@ type SidePanelTab = 'attachments' | 'comments' | 'history';
 const NOT_PROVIDED = 'Not provided';
 const BULLET_LINE_RE = /^\s*(?:[-*•])\s+(.+)$/;
 const ORDERED_LINE_RE = /^\s*\d+[.)]\s+(.+)$/;
-
-function formatFileSize(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes < 0) return NOT_PROVIDED;
-  if (bytes === 0) return '0 B';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
 
 function getSafeAttachmentUrl(rawUrl?: string): string | null {
   if (!rawUrl) return null;
@@ -222,12 +227,57 @@ export function IdeaDetailModal({
   const closeBtnRef = useRef<HTMLButtonElement>(null);
   const [activeTab, setActiveTab] = useState<SidePanelTab>('attachments');
   const [isExpanded, setIsExpanded] = useState(false);
+  const [apiAttachments, setApiAttachments] = useState<AttachmentFile[]>([]);
+  const [attachmentsStatus, setAttachmentsStatus] = useState<'idle' | 'loading' | 'loaded' | 'error'>('idle');
+  const [attachmentsError, setAttachmentsError] = useState<string | null>(null);
+  const [attachmentsRetryToken, setAttachmentsRetryToken] = useState(0);
+  const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [previewTarget, setPreviewTarget] = useState<AdminPreviewTarget | null>(null);
+
+  const isApiIdea = Boolean(idea && idea.rawStage !== undefined);
+  const activeIdeaId = idea?.id ?? null;
 
   useEffect(() => {
     if (!isOpen) return;
     setActiveTab('attachments');
     setIsExpanded(false);
-  }, [isOpen, idea?.id]);
+    setPreviewTarget(null);
+    setDownloadError(null);
+    setDownloadingKey(null);
+  }, [isOpen, activeIdeaId]);
+
+  useEffect(() => {
+    if (!isOpen || !activeIdeaId || !isApiIdea) {
+      setApiAttachments([]);
+      setAttachmentsStatus('idle');
+      setAttachmentsError(null);
+      return;
+    }
+
+    let cancelled = false;
+    setApiAttachments([]);
+    setAttachmentsStatus('loading');
+    setAttachmentsError(null);
+
+    listFiles(activeIdeaId)
+      .then((files) => {
+        if (cancelled) return;
+        setApiAttachments(files);
+        setAttachmentsStatus('loaded');
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setAttachmentsError(
+          err instanceof Error ? err.message : 'Unable to load attachments.',
+        );
+        setAttachmentsStatus('error');
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, activeIdeaId, isApiIdea, attachmentsRetryToken]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -235,10 +285,10 @@ export function IdeaDetailModal({
       closeBtnRef.current?.focus();
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [isOpen, idea?.id]);
+  }, [isOpen, activeIdeaId]);
 
   useEffect(() => {
-    if (!isOpen || isBlockedByChildModal) return;
+    if (!isOpen || isBlockedByChildModal || previewTarget) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -247,7 +297,7 @@ export function IdeaDetailModal({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, isBlockedByChildModal, onClose]);
+  }, [isOpen, isBlockedByChildModal, previewTarget, onClose]);
 
   if (!isOpen || !idea) return null;
 
@@ -270,17 +320,38 @@ export function IdeaDetailModal({
     Boolean(idea.isArchived) && (canReview || (isOwner && !isApprovedLocked));
 
   const fullDescription = (idea.fullDescription ?? idea.summary ?? '').trim();
-  const attachments = idea.attachments ?? [];
+  const mockAttachments = idea.attachments ?? [];
   const comments = idea.comments ?? [];
   const statusHistory = idea.statusHistory ?? [];
-  const attachmentCount = attachments.length > 0 ? attachments.length : (idea.fileCount ?? 0);
+  const attachmentTabCount: number | null = isApiIdea
+    ? attachmentsStatus === 'loaded'
+      ? apiAttachments.length
+      : null
+    : mockAttachments.length;
   const commentCount = comments.length > 0 ? comments.length : (idea.commentCount ?? 0);
   const showReviewButtons =
     !idea.isArchived &&
     canReview &&
     (idea.status === 'Submitted' || idea.status === 'Changes Requested');
 
+  const handleDownloadApiAttachment = async (file: AttachmentFile) => {
+    const key = String(file.id);
+    if (downloadingKey === key) return;
+    setDownloadError(null);
+    setDownloadingKey(key);
+    try {
+      await downloadFile(idea.id, file);
+    } catch (err) {
+      setDownloadError(
+        err instanceof Error ? err.message : 'Unable to download the file.',
+      );
+    } finally {
+      setDownloadingKey((curr) => (curr === key ? null : curr));
+    }
+  };
+
   return (
+    <>
     <div
       role="dialog"
       aria-modal="true"
@@ -501,7 +572,7 @@ export function IdeaDetailModal({
                 >
                   {(
                     [
-                      { id: 'attachments', label: 'Attachments', count: attachmentCount },
+                      { id: 'attachments', label: 'Attachments', count: attachmentTabCount },
                       { id: 'comments', label: 'Comments', count: commentCount },
                       { id: 'history', label: 'History', count: statusHistory.length, ariaLabel: 'Status History' },
                     ] as const
@@ -524,9 +595,11 @@ export function IdeaDetailModal({
                         }`}
                       >
                         <span>{tab.label}</span>
-                        <span className="tabular-nums text-[11px] opacity-80">
-                          ({tab.count})
-                        </span>
+                        {tab.count !== null && (
+                          <span className="tabular-nums text-[11px] opacity-80">
+                            ({tab.count})
+                          </span>
+                        )}
                       </button>
                     );
                   })}
@@ -539,91 +612,254 @@ export function IdeaDetailModal({
                   className="p-3 lg:flex-1 lg:min-h-0 lg:overflow-y-auto"
                 >
                   {activeTab === 'attachments' && (
-                    attachments.length === 0 ? (
-                      <p className="font-body text-body-sm text-ink-subtle italic py-2">
-                        {idea.fileCount
-                          ? `${idea.fileCount} ${idea.fileCount === 1 ? 'file' : 'files'} attached — details ${NOT_PROVIDED.toLowerCase()}.`
-                          : NOT_PROVIDED}
-                      </p>
-                    ) : (
-                      <ul className="divide-y divide-line">
-                        {attachments.map((att) => {
-                          const safeUrl = getSafeAttachmentUrl(att.url);
-                          return (
-                            <li key={att.id} className="py-2.5 first:pt-0 last:pb-0 space-y-2">
-                              <div className="flex items-start gap-2 min-w-0">
-                                <span
-                                  className="material-symbols-outlined text-[18px] text-ink-muted shrink-0 mt-0.5"
-                                  aria-hidden="true"
-                                >
-                                  attach_file
-                                </span>
-                                <div className="min-w-0">
-                                  <p className="font-label text-label-sm font-medium text-ink break-words">
-                                    {att.name || NOT_PROVIDED}
-                                  </p>
-                                  <p className="font-body text-[12px] text-ink-muted tabular-nums">
-                                    {att.type || NOT_PROVIDED} · {formatFileSize(att.sizeBytes)}
-                                  </p>
-                                </div>
-                              </div>
-                              <div className="flex items-center gap-2 pl-6">
-                                {safeUrl ? (
-                                  <>
-                                    <a
-                                      href={safeUrl}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-line bg-surface hover:bg-surface-subtle text-ink font-label text-[12px] font-medium transition-colors"
+                    <div className="space-y-2.5">
+                      {downloadError && (
+                        <div
+                          role="alert"
+                          className="rounded-lg border border-breached-border bg-breached-bg px-3 py-2 text-[12px] text-breached-ink"
+                        >
+                          {downloadError}
+                        </div>
+                      )}
+
+                      {isApiIdea && attachmentsStatus === 'loading' && (
+                        <div
+                          role="status"
+                          className="py-6 flex flex-col items-center justify-center gap-2 font-body text-body-sm text-ink-muted"
+                        >
+                          <span
+                            aria-hidden="true"
+                            className="w-5 h-5 rounded-full border-2 border-brand border-t-transparent animate-spin"
+                          />
+                          <span>Loading attachments...</span>
+                        </div>
+                      )}
+
+                      {isApiIdea && attachmentsStatus === 'error' && (
+                        <div
+                          role="alert"
+                          className="rounded-xl border border-breached-border bg-breached-bg p-3.5 space-y-2.5 text-body-sm text-breached-ink"
+                        >
+                          <div className="flex items-start gap-2">
+                            <span className="material-symbols-outlined text-[18px] shrink-0 mt-0.5" aria-hidden="true">
+                              error
+                            </span>
+                            <span className="min-w-0 break-words">
+                              {attachmentsError || 'Unable to load attachments.'}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setAttachmentsRetryToken((n) => n + 1)}
+                            className="px-3 py-1.5 rounded-lg border border-breached-border bg-surface hover:bg-surface-subtle text-ink font-label text-label-sm font-semibold transition-colors"
+                          >
+                            Retry
+                          </button>
+                        </div>
+                      )}
+
+                      {isApiIdea && attachmentsStatus === 'loaded' && apiAttachments.length === 0 && (
+                        <p className="font-body text-body-sm text-ink-subtle py-4 text-center">
+                          No attachments
+                        </p>
+                      )}
+
+                      {isApiIdea && attachmentsStatus === 'loaded' && apiAttachments.length > 0 && (
+                        <ul className="space-y-2">
+                          {apiAttachments.map((file) => {
+                            const meta = getAdminAttachmentFileMeta(file.name, file.type);
+                            const sizeLabel = formatAdminAttachmentSize(file.sizeBytes);
+                            const dateLabel = formatAdminAttachmentDate(file.uploadedAt);
+                            const metaParts = [meta.label, sizeLabel, dateLabel].filter(Boolean);
+                            const isDownloading = downloadingKey === String(file.id);
+
+                            return (
+                              <li
+                                key={file.id}
+                                className="flex items-center justify-between gap-2.5 p-2.5 rounded-xl border border-line bg-surface-subtle/60"
+                              >
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <span
+                                    aria-hidden="true"
+                                    className="w-9 h-9 rounded-lg inline-flex items-center justify-center shrink-0"
+                                    style={{
+                                      backgroundColor: `color-mix(in srgb, ${meta.color} 15%, transparent)`,
+                                      border: `1px solid color-mix(in srgb, ${meta.color} 30%, transparent)`,
+                                      color: meta.color,
+                                    }}
+                                  >
+                                    <span className="material-symbols-outlined text-[18px]">
+                                      {meta.icon}
+                                    </span>
+                                  </span>
+                                  <div className="min-w-0">
+                                    <p
+                                      className="font-label text-label-sm font-semibold text-ink truncate"
+                                      title={file.name}
                                     >
-                                      <span className="material-symbols-outlined text-[14px]" aria-hidden="true">
-                                        visibility
-                                      </span>
-                                      <span>View</span>
-                                    </a>
+                                      {file.name}
+                                    </p>
+                                    {metaParts.length > 0 && (
+                                      <p className="font-body text-[12px] text-ink-muted tabular-nums truncate">
+                                        {metaParts.join(' · ')}
+                                      </p>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    title="View attachment"
+                                    aria-label={`View ${file.name}`}
+                                    onClick={() =>
+                                      setPreviewTarget({
+                                        name: file.name,
+                                        type: file.type,
+                                        sizeBytes: file.sizeBytes,
+                                        uploadedAt: file.uploadedAt,
+                                        loadBlob: (signal) =>
+                                          fetchAttachmentBlob(idea.id, file.id, signal),
+                                        onDownload: () => handleDownloadApiAttachment(file),
+                                      })
+                                    }
+                                    className="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink-muted hover:text-ink transition-colors"
+                                  >
+                                    <span className="material-symbols-outlined text-[17px]" aria-hidden="true">
+                                      visibility
+                                    </span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isDownloading}
+                                    title="Download attachment"
+                                    aria-label={`Download ${file.name}`}
+                                    onClick={() => void handleDownloadApiAttachment(file)}
+                                    className="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink-muted hover:text-ink transition-colors disabled:opacity-50"
+                                  >
+                                    <span
+                                      className={`material-symbols-outlined text-[17px] ${isDownloading ? 'animate-spin' : ''}`}
+                                      aria-hidden="true"
+                                    >
+                                      {isDownloading ? 'progress_activity' : 'download'}
+                                    </span>
+                                  </button>
+                                </div>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+
+                      {!isApiIdea && mockAttachments.length === 0 && (
+                        <p className="font-body text-body-sm text-ink-subtle py-4 text-center">
+                          No attachments
+                        </p>
+                      )}
+
+                      {!isApiIdea && mockAttachments.length > 0 && (
+                        <ul className="space-y-2">
+                          {mockAttachments.map((att) => {
+                            const safeUrl = getSafeAttachmentUrl(att.url);
+                            const meta = getAdminAttachmentFileMeta(att.name, att.type);
+                            const sizeLabel = formatAdminAttachmentSize(att.sizeBytes);
+                            const dateLabel = formatAdminAttachmentDate(att.uploadedAt);
+                            const metaParts = [meta.label, sizeLabel, dateLabel].filter(Boolean);
+
+                            return (
+                              <li
+                                key={att.id}
+                                className="flex items-center justify-between gap-2.5 p-2.5 rounded-xl border border-line bg-surface-subtle/60"
+                              >
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <span
+                                    aria-hidden="true"
+                                    className="w-9 h-9 rounded-lg inline-flex items-center justify-center shrink-0"
+                                    style={{
+                                      backgroundColor: `color-mix(in srgb, ${meta.color} 15%, transparent)`,
+                                      border: `1px solid color-mix(in srgb, ${meta.color} 30%, transparent)`,
+                                      color: meta.color,
+                                    }}
+                                  >
+                                    <span className="material-symbols-outlined text-[18px]">
+                                      {meta.icon}
+                                    </span>
+                                  </span>
+                                  <div className="min-w-0">
+                                    <p
+                                      className="font-label text-label-sm font-semibold text-ink truncate"
+                                      title={att.name}
+                                    >
+                                      {att.name}
+                                    </p>
+                                    {metaParts.length > 0 && (
+                                      <p className="font-body text-[12px] text-ink-muted tabular-nums truncate">
+                                        {metaParts.join(' · ')}
+                                      </p>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    title="View attachment"
+                                    aria-label={`View ${att.name}`}
+                                    onClick={() =>
+                                      setPreviewTarget({
+                                        name: att.name,
+                                        type: att.type,
+                                        sizeBytes: att.sizeBytes,
+                                        uploadedAt: att.uploadedAt,
+                                        directUrl: safeUrl ?? undefined,
+                                        onDownload: safeUrl
+                                          ? () => {
+                                              const link = document.createElement('a');
+                                              link.href = safeUrl;
+                                              link.download = att.name;
+                                              link.click();
+                                            }
+                                          : undefined,
+                                      })
+                                    }
+                                    className="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink-muted hover:text-ink transition-colors"
+                                  >
+                                    <span className="material-symbols-outlined text-[17px]" aria-hidden="true">
+                                      visibility
+                                    </span>
+                                  </button>
+                                  {safeUrl ? (
                                     <a
                                       href={safeUrl}
                                       download={att.name}
-                                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-brand/40 text-brand-ink hover:bg-brand-tint font-label text-[12px] font-semibold transition-colors"
+                                      title="Download attachment"
+                                      aria-label={`Download ${att.name}`}
+                                      className="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-line bg-surface hover:bg-surface-subtle text-ink-muted hover:text-ink transition-colors"
                                     >
-                                      <span className="material-symbols-outlined text-[14px]" aria-hidden="true">
+                                      <span className="material-symbols-outlined text-[17px]" aria-hidden="true">
                                         download
                                       </span>
-                                      <span>Download</span>
                                     </a>
-                                  </>
-                                ) : (
-                                  <>
+                                  ) : (
                                     <button
                                       type="button"
                                       disabled
                                       title="File link not provided"
-                                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-line bg-surface-subtle text-ink-subtle font-label text-[12px] cursor-not-allowed"
+                                      aria-label={`Download unavailable for ${att.name}`}
+                                      className="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-line bg-surface-subtle text-ink-subtle cursor-not-allowed"
                                     >
-                                      <span className="material-symbols-outlined text-[14px]" aria-hidden="true">
-                                        visibility
-                                      </span>
-                                      <span>View</span>
-                                    </button>
-                                    <button
-                                      type="button"
-                                      disabled
-                                      title="File link not provided"
-                                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-line bg-surface-subtle text-ink-subtle font-label text-[12px] cursor-not-allowed"
-                                    >
-                                      <span className="material-symbols-outlined text-[14px]" aria-hidden="true">
+                                      <span className="material-symbols-outlined text-[17px]" aria-hidden="true">
                                         download
                                       </span>
-                                      <span>Download</span>
                                     </button>
-                                  </>
-                                )}
-                              </div>
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    )
+                                  )}
+                                </div>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </div>
                   )}
 
                   {activeTab === 'comments' && (
@@ -774,5 +1010,11 @@ export function IdeaDetailModal({
         </footer>
       </div>
     </div>
+
+    <AdminAttachmentPreviewModal
+      target={previewTarget}
+      onClose={() => setPreviewTarget(null)}
+    />
+    </>
   );
 }
