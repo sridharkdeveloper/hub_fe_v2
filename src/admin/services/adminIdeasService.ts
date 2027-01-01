@@ -10,7 +10,7 @@ import type {
   IdeaStatus,
 } from '../types';
 
-export const ADMIN_ALL_IDEAS_ENDPOINT = '/api/auth/all-ideas';
+export const ADMIN_ALL_IDEAS_ENDPOINT = '/api/auth/admin/all-ideas/admin';
 const MAX_ADMIN_IDEAS_PAGES = 100;
 
 export interface IdeaStageCounts {
@@ -43,7 +43,7 @@ function formatTeamIfPresent(raw: unknown): FunctionalTeamId | undefined {
 }
 
 /**
- * Maps the backend `stage` string from GET /api/auth/all-ideas into the Admin Idea Approvals status tabs.
+ * Maps the backend `stage` string from GET /api/auth/admin/all-ideas/admin into the Admin Idea Approvals status tabs.
  */
 export function mapStageToIdeaStatus(rawStage: unknown): IdeaStatus {
   const key = String(rawStage ?? '').trim().toUpperCase().replace(/[\s-]+/g, '_');
