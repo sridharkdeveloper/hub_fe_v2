@@ -7,6 +7,7 @@ import {
   IDEAS_HISTORY_BASE_ENDPOINT,
   createIdeaChangeRequest,
   fetchAdminIdeaApprovalDetail,
+  fetchAdminIdeaAttachmentBlob,
   fetchAdminIdeaAttachments,
   fetchAdminIdeaComments,
   fetchAdminIdeaDetail,
@@ -633,6 +634,38 @@ test('fetchAdminIdeaAttachments calls GET /api/auth/admin/ideas/:ideaId/attachme
         headers: { 'Content-Type': 'application/json' },
       })) as typeof fetch;
     await assert.rejects(() => fetchAdminIdeaAttachments('70'), /No attachments available/i);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('fetchAdminIdeaAttachmentBlob calls GET /api/auth/admin/ideas/:ideaId/attachments/:fileId/download and returns Blob', async () => {
+  const originalFetch = globalThis.fetch;
+  let capturedUrl = '';
+  let capturedMethod = '';
+  let capturedCredentials: RequestCredentials | undefined;
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    capturedUrl = String(input);
+    capturedMethod = init?.method ?? 'GET';
+    capturedCredentials = init?.credentials;
+    return new Response(new Uint8Array([1, 2, 3]), {
+      status: 200,
+      headers: { 'Content-Type': 'application/pdf' },
+    });
+  }) as typeof fetch;
+
+  try {
+    const blob = await fetchAdminIdeaAttachmentBlob('70', 9);
+    assert.match(capturedUrl, /\/api\/auth\/admin\/ideas\/70\/attachments\/9\/download$/);
+    assert.equal(capturedMethod, 'GET');
+    assert.equal(capturedCredentials, 'include');
+    assert.equal(blob.size, 3);
+    assert.equal(blob.type, 'application/pdf');
+
+    globalThis.fetch = (async () =>
+      new Response('Not found', { status: 404 })) as typeof fetch;
+    await assert.rejects(() => fetchAdminIdeaAttachmentBlob('70', 99), /Unable to load the file/i);
   } finally {
     globalThis.fetch = originalFetch;
   }

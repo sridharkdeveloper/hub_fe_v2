@@ -1,4 +1,10 @@
-import { ApiClientError, apiRequest, isAbortError } from '../../user/api/apiClient';
+import {
+  ApiClientError,
+  apiRequest,
+  getApiBaseUrl,
+  isAbortError,
+} from '../../user/api/apiClient';
+import { getInMemoryAccessToken, refreshSession } from '../../user/api/authApi';
 import type { AttachmentFile } from '../../user/services/attachmentService';
 import type {
   ChangeRequestMessageType,
@@ -637,6 +643,52 @@ export async function fetchAdminIdeaAttachments(
     }
     throw err instanceof Error ? err : new Error('Unable to load attachments.');
   }
+}
+
+/**
+ * Fetches an attachment binary blob specifically for the Admin Idea Approvals modal
+ * (/admin/idea-approvals) via GET /api/auth/admin/ideas/:ideaId/attachments/:fileId/download.
+ * Leaves the shared attachmentService helpers untouched.
+ */
+export async function fetchAdminIdeaAttachmentBlob(
+  ideaId: string,
+  fileId: number | string,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  const url = `${getApiBaseUrl()}${ADMIN_IDEAS_BASE_ENDPOINT}/${encodeURIComponent(ideaId)}/attachments/${encodeURIComponent(String(fileId))}/download`;
+  const request = () => {
+    const token = getInMemoryAccessToken();
+    return fetch(url, {
+      method: 'GET',
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      credentials: 'include',
+      signal,
+    });
+  };
+
+  let res = await request();
+  if (res.status === 401) {
+    await refreshSession();
+    res = await request();
+  }
+  if (!res.ok) {
+    throw new Error('Unable to load the file.');
+  }
+
+  return res.blob();
+}
+
+export async function downloadAdminIdeaAttachment(
+  ideaId: string,
+  file: AttachmentFile,
+): Promise<void> {
+  const blob = await fetchAdminIdeaAttachmentBlob(ideaId, file.id);
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = file.name;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export interface ToggleAdminIdeaLikeResult {

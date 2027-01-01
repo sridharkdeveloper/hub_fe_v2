@@ -1,10 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
+import type { AttachmentFile } from '../../user/services/attachmentService';
 import {
-  downloadFile,
-  fetchAttachmentBlob,
-  type AttachmentFile,
-} from '../../user/services/attachmentService';
-import {
+  downloadAdminIdeaAttachment,
+  fetchAdminIdeaAttachmentBlob,
   fetchAdminIdeaAttachments,
   fetchAdminIdeaComments,
   fetchIdeaHistory,
@@ -712,7 +710,7 @@ export function IdeaDetailModal({
     setDownloadError(null);
     setDownloadingKey(key);
     try {
-      await downloadFile(idea.id, file);
+      await downloadAdminIdeaAttachment(idea.id, file);
     } catch (err) {
       setDownloadError(
         err instanceof Error ? err.message : 'Unable to download the file.',
@@ -1130,7 +1128,7 @@ export function IdeaDetailModal({
                                         sizeBytes: file.sizeBytes,
                                         uploadedAt: file.uploadedAt,
                                         loadBlob: (signal) =>
-                                          fetchAttachmentBlob(idea.id, file.id, signal),
+                                          fetchAdminIdeaAttachmentBlob(idea.id, file.id, signal),
                                         onDownload: () => handleDownloadApiAttachment(file),
                                       })
                                     }
