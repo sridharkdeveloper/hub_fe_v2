@@ -657,7 +657,7 @@ export async function toggleAdminIdeaLike(
   ideaId: string,
   options?: { signal?: AbortSignal },
 ): Promise<ToggleAdminIdeaLikeResult> {
-  const endpoint = `${ADMIN_IDEA_DETAIL_ENDPOINT}/${encodeURIComponent(ideaId)}/like`;
+  const endpoint = `${ADMIN_IDEAS_BASE_ENDPOINT}/${encodeURIComponent(ideaId)}/like`;
   try {
     const payload = await apiRequest<unknown>(endpoint, {
       method: 'POST',

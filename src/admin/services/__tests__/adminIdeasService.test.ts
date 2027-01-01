@@ -605,25 +605,28 @@ test('normalizeToggleIdeaLikeResponse handles nested, flat, and missing-count pa
   );
 });
 
-test('toggleAdminIdeaLike sends POST /api/auth/idea/:id/like and propagates errors', async () => {
+test('toggleAdminIdeaLike sends POST /api/auth/admin/ideas/:id/like with no body and propagates errors', async () => {
   const originalFetch = globalThis.fetch;
   let capturedUrl = '';
   let capturedMethod = '';
+  let capturedBody: BodyInit | null | undefined;
 
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     capturedUrl = String(input);
     capturedMethod = init?.method ?? 'GET';
+    capturedBody = init?.body;
     return new Response(
-      JSON.stringify({ data: { ideaId: 65, liked: true, likeCount: 1 } }),
+      JSON.stringify({ success: true, data: { ideaId: 69, liked: true, likeCount: 2 } }),
       { status: 200, headers: { 'Content-Type': 'application/json' } },
     );
   }) as typeof fetch;
 
   try {
-    const result = await toggleAdminIdeaLike('65');
-    assert.match(capturedUrl, /\/api\/auth\/idea\/65\/like$/);
+    const result = await toggleAdminIdeaLike('69');
+    assert.match(capturedUrl, /\/api\/auth\/admin\/ideas\/69\/like$/);
     assert.equal(capturedMethod, 'POST');
-    assert.deepEqual(result, { ideaId: '65', liked: true, likeCount: 1 });
+    assert.equal(capturedBody, undefined);
+    assert.deepEqual(result, { ideaId: '69', liked: true, likeCount: 2 });
 
     globalThis.fetch = (async () =>
       new Response(JSON.stringify({ message: 'Unauthorized' }), {
@@ -631,7 +634,7 @@ test('toggleAdminIdeaLike sends POST /api/auth/idea/:id/like and propagates erro
         headers: { 'Content-Type': 'application/json' },
       })) as typeof fetch;
 
-    await assert.rejects(() => toggleAdminIdeaLike('65'), /Unauthorized/i);
+    await assert.rejects(() => toggleAdminIdeaLike('69'), /Unauthorized/i);
   } finally {
     globalThis.fetch = originalFetch;
   }
