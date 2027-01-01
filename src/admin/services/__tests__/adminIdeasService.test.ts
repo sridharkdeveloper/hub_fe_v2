@@ -35,7 +35,7 @@ test('mapStageToIdeaStatus maps backend stage strings to Idea Approvals tabs', (
   assert.equal(mapStageToIdeaStatus('LAUNCHED'), 'Approved');
 });
 
-test('normalizes GET /api/auth/admin/all-ideas/admin payload and derives tab counts strictly from stage', () => {
+test('normalizes GET /api/auth/all-ideas payload and derives tab counts strictly from stage', () => {
   const { ideas, nextCursor } = normalizeAdminIdeasResponse({
     data: [
       {
@@ -238,10 +238,10 @@ test('fetchAdminIdeas follows nextCursor pagination, deduplicates IDs, and propa
 
   try {
     const ideas = await fetchAdminIdeas();
-    assert.equal(ADMIN_ALL_IDEAS_ENDPOINT, '/api/auth/admin/all-ideas/admin');
+    assert.equal(ADMIN_ALL_IDEAS_ENDPOINT, '/api/auth/all-ideas');
     assert.equal(requestedUrls.length, 2);
-    assert.match(requestedUrls[0], /\/api\/auth\/admin\/all-ideas\/admin$/);
-    assert.match(requestedUrls[1], /\/api\/auth\/admin\/all-ideas\/admin\?cursor=cursor%2B2$/);
+    assert.match(requestedUrls[0], /\/api\/auth\/all-ideas$/);
+    assert.match(requestedUrls[1], /\/api\/auth\/all-ideas\?cursor=cursor%2B2$/);
     assert.deepEqual(
       ideas.map((i) => i.id),
       ['10', '11'],
