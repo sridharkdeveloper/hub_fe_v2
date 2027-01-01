@@ -7,6 +7,7 @@ import {
   IDEAS_HISTORY_BASE_ENDPOINT,
   createIdeaChangeRequest,
   fetchAdminIdeaApprovalDetail,
+  fetchAdminIdeaAttachments,
   fetchAdminIdeaComments,
   fetchAdminIdeaDetail,
   fetchAdminIdeas,
@@ -575,6 +576,63 @@ test('fetchAdminIdeaApprovalDetail calls GET /api/auth/admin/ideas/:ideaId, hand
         headers: { 'Content-Type': 'application/json' },
       })) as typeof fetch;
     await assert.rejects(() => fetchAdminIdeaApprovalDetail('70'), /Details unavailable/i);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('fetchAdminIdeaAttachments calls GET /api/auth/admin/ideas/:ideaId/attachments and propagates errors', async () => {
+  const originalFetch = globalThis.fetch;
+  let capturedUrl = '';
+  let capturedMethod = '';
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    capturedUrl = String(input);
+    capturedMethod = init?.method ?? 'GET';
+    return new Response(
+      JSON.stringify({
+        success: true,
+        data: [
+          {
+            id: 9,
+            name: 'audit.pdf',
+            type: 'application/pdf',
+            sizeBytes: 4096,
+            uploadedAt: '2026-12-29T12:00:00Z',
+          },
+        ],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  }) as typeof fetch;
+
+  try {
+    const files = await fetchAdminIdeaAttachments('70');
+    assert.match(capturedUrl, /\/api\/auth\/admin\/ideas\/70\/attachments$/);
+    assert.equal(capturedMethod, 'GET');
+    assert.deepEqual(files, [
+      {
+        id: 9,
+        name: 'audit.pdf',
+        type: 'application/pdf',
+        sizeBytes: 4096,
+        uploadedAt: '2026-12-29T12:00:00Z',
+      },
+    ]);
+
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ success: false, error: { message: 'Access denied' } }), {
+        status: 403,
+        headers: { 'Content-Type': 'application/json' },
+      })) as typeof fetch;
+    await assert.rejects(() => fetchAdminIdeaAttachments('70'), /Access denied/i);
+
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ success: false, message: 'No attachments available' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })) as typeof fetch;
+    await assert.rejects(() => fetchAdminIdeaAttachments('70'), /No attachments available/i);
   } finally {
     globalThis.fetch = originalFetch;
   }

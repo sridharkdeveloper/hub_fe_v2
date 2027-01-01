@@ -2,10 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import {
   downloadFile,
   fetchAttachmentBlob,
-  listFiles,
   type AttachmentFile,
 } from '../../user/services/attachmentService';
 import {
+  fetchAdminIdeaAttachments,
   fetchAdminIdeaComments,
   fetchIdeaHistory,
   isAbortError as isAdminIdeasAbortError,
@@ -429,19 +429,19 @@ export function IdeaDetailModal({
       return;
     }
 
-    let cancelled = false;
+    const controller = new AbortController();
     setApiAttachments([]);
     setAttachmentsStatus('loading');
     setAttachmentsError(null);
 
-    listFiles(activeIdeaId)
+    fetchAdminIdeaAttachments(activeIdeaId, { signal: controller.signal })
       .then((files) => {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         setApiAttachments(files);
         setAttachmentsStatus('loaded');
       })
       .catch((err) => {
-        if (cancelled) return;
+        if (controller.signal.aborted || isAdminIdeasAbortError(err)) return;
         setAttachmentsError(
           err instanceof Error ? err.message : 'Unable to load attachments.',
         );
@@ -449,7 +449,7 @@ export function IdeaDetailModal({
       });
 
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [isOpen, activeIdeaId, isApiIdea, attachmentsRetryToken]);
 

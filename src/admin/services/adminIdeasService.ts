@@ -1,4 +1,5 @@
 import { ApiClientError, apiRequest, isAbortError } from '../../user/api/apiClient';
+import type { AttachmentFile } from '../../user/services/attachmentService';
 import type {
   ChangeRequestMessageType,
   ChangeRequestStatus,
@@ -591,6 +592,50 @@ export async function fetchAdminIdeaApprovalDetail(
       throw new Error(err.message || 'Unable to load idea details.');
     }
     throw err instanceof Error ? err : new Error('Unable to load idea details.');
+  }
+}
+
+/**
+ * Fetches idea attachments specifically for the Admin Idea Approvals modal (/admin/idea-approvals)
+ * via GET /api/auth/admin/ideas/:ideaId/attachments. Leaves the shared listFiles helper untouched.
+ */
+export async function fetchAdminIdeaAttachments(
+  ideaId: string,
+  options?: { signal?: AbortSignal },
+): Promise<AttachmentFile[]> {
+  const endpoint = `${ADMIN_IDEAS_BASE_ENDPOINT}/${encodeURIComponent(ideaId)}/attachments`;
+  try {
+    const payload = await apiRequest<unknown>(endpoint, {
+      method: 'GET',
+      signal: options?.signal,
+    });
+    if (Array.isArray(payload)) {
+      return payload as AttachmentFile[];
+    }
+    if (payload && typeof payload === 'object') {
+      const root = payload as Record<string, unknown>;
+      if (root.success === false) {
+        const errObj =
+          root.error && typeof root.error === 'object' && !Array.isArray(root.error)
+            ? (root.error as Record<string, unknown>)
+            : null;
+        const serverMessage =
+          typeof errObj?.message === 'string' && errObj.message.trim()
+            ? errObj.message.trim()
+            : typeof root.message === 'string' && root.message.trim()
+              ? root.message.trim()
+              : 'Unable to load attachments.';
+        throw new Error(serverMessage);
+      }
+      return Array.isArray(root.data) ? (root.data as AttachmentFile[]) : [];
+    }
+    return [];
+  } catch (err) {
+    if (isAbortError(err)) throw err;
+    if (err instanceof ApiClientError) {
+      throw new Error(err.message || 'Unable to load attachments.');
+    }
+    throw err instanceof Error ? err : new Error('Unable to load attachments.');
   }
 }
 
