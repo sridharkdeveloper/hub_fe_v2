@@ -35,7 +35,7 @@ test('mapStageToIdeaStatus maps backend stage strings to Idea Approvals tabs', (
   assert.equal(mapStageToIdeaStatus('LAUNCHED'), 'Approved');
 });
 
-test('normalizes GET /api/auth/all-ideas payload and derives tab counts strictly from stage', () => {
+test('normalizes GET /api/auth/admin/ideas payload and derives tab counts strictly from stage', () => {
   const { ideas, nextCursor } = normalizeAdminIdeasResponse({
     data: [
       {
@@ -238,13 +238,63 @@ test('fetchAdminIdeas follows nextCursor pagination, deduplicates IDs, and propa
 
   try {
     const ideas = await fetchAdminIdeas();
-    assert.equal(ADMIN_ALL_IDEAS_ENDPOINT, '/api/auth/all-ideas');
+    assert.equal(ADMIN_ALL_IDEAS_ENDPOINT, '/api/auth/admin/ideas');
     assert.equal(requestedUrls.length, 2);
-    assert.match(requestedUrls[0], /\/api\/auth\/all-ideas$/);
-    assert.match(requestedUrls[1], /\/api\/auth\/all-ideas\?cursor=cursor%2B2$/);
+    assert.match(requestedUrls[0], /\/api\/auth\/admin\/ideas$/);
+    assert.match(requestedUrls[1], /\/api\/auth\/admin\/ideas\?cursor=cursor%2B2$/);
     assert.deepEqual(
       ideas.map((i) => i.id),
       ['10', '11'],
+    );
+
+    const nullFields = normalizeAdminIdeasResponse({
+      success: true,
+      data: [
+        {
+          id: 70,
+          title: 'Null test',
+          excerpt: 'Testing nullable fields',
+          stage: 'PENDING_APPROVAL',
+          createdAt: '2027-01-01T12:21:03.020Z',
+          author: { id: 2, name: 'dinesh', email: 'dinesh@example.com', team: null },
+          domain: null,
+          likeCount: 1,
+          likedByMe: true,
+          commentCount: 0,
+          fileCount: 1,
+          collaborationOpen: false,
+          collaboratorCount: 0,
+          collaborators: [{ id: 8, name: 'sridhark' }],
+          isCollaborator: false,
+          isMine: false,
+          isArchived: false,
+          reviewReason: null,
+          reviewedBy: null,
+          reviewedAt: null,
+          assignedCaptainName: null,
+          assignedCaptainEmail: null,
+          promotedProjectId: null,
+        },
+      ],
+      nextCursor: null,
+    });
+    assert.equal(nullFields.ideas[0].authorTeam, undefined);
+    assert.equal(nullFields.ideas[0].domain, '');
+    assert.equal(nullFields.ideas[0].proposerEmail, 'dinesh@example.com');
+    assert.equal(nullFields.ideas[0].reviewReason, undefined);
+    assert.equal(nullFields.ideas[0].reviewedBy, undefined);
+    assert.equal(nullFields.ideas[0].reviewedAt, undefined);
+    assert.equal(nullFields.ideas[0].assignedCaptainName, undefined);
+    assert.equal(nullFields.ideas[0].assignedCaptainEmail, undefined);
+    assert.equal(nullFields.ideas[0].promotedProjectId, undefined);
+
+    assert.throws(
+      () =>
+        normalizeAdminIdeasResponse({
+          success: false,
+          error: { message: 'Unknown query parameter' },
+        }),
+      /Unknown query parameter/i,
     );
 
     globalThis.fetch = (async () =>

@@ -10,7 +10,7 @@ import type {
   IdeaStatus,
 } from '../types';
 
-export const ADMIN_ALL_IDEAS_ENDPOINT = '/api/auth/all-ideas';
+export const ADMIN_ALL_IDEAS_ENDPOINT = '/api/auth/admin/ideas';
 const MAX_ADMIN_IDEAS_PAGES = 100;
 
 export interface IdeaStageCounts {
@@ -43,7 +43,7 @@ function formatTeamIfPresent(raw: unknown): FunctionalTeamId | undefined {
 }
 
 /**
- * Maps the backend `stage` string from GET /api/auth/all-ideas into the Admin Idea Approvals status tabs.
+ * Maps the backend `stage` string from GET /api/auth/admin/ideas into the Admin Idea Approvals status tabs.
  */
 export function mapStageToIdeaStatus(rawStage: unknown): IdeaStatus {
   const key = String(rawStage ?? '').trim().toUpperCase().replace(/[\s-]+/g, '_');
@@ -110,7 +110,17 @@ export function normalizeAdminIdeasResponse(payload: unknown): {
       : null;
 
   if (root?.success === false) {
-    throw new Error('Ideas request was unsuccessful.');
+    const errObj =
+      root.error && typeof root.error === 'object' && !Array.isArray(root.error)
+        ? (root.error as Record<string, unknown>)
+        : null;
+    const serverMessage =
+      typeof errObj?.message === 'string' && errObj.message.trim()
+        ? errObj.message.trim()
+        : typeof root.message === 'string' && root.message.trim()
+          ? root.message.trim()
+          : 'Ideas request was unsuccessful.';
+    throw new Error(serverMessage);
   }
 
   const rawList = Array.isArray(payload)
@@ -217,8 +227,10 @@ export function normalizeAdminIdeasResponse(payload: unknown): {
             ? assignedCaptainEmailRaw.trim()
             : undefined,
         promotedProjectId:
-          promotedProjectIdRaw !== undefined && promotedProjectIdRaw !== null
-            ? String(promotedProjectIdRaw)
+          promotedProjectIdRaw !== undefined &&
+          promotedProjectIdRaw !== null &&
+          String(promotedProjectIdRaw).trim() !== ''
+            ? String(promotedProjectIdRaw).trim()
             : undefined,
         votes: likeCount,
         likedBy: [],
@@ -268,11 +280,29 @@ export function getIdeaStageCounts(ideas: readonly IdeaItem[]): IdeaStageCounts 
 
 export async function fetchAdminIdeas(options?: {
   signal?: AbortSignal;
+  limit?: number;
 }): Promise<IdeaItem[]> {
   const merged: IdeaItem[] = [];
   const seenIds = new Set<string>();
   const seenCursors = new Set<string>();
-  let nextPath: string | null = ADMIN_ALL_IDEAS_ENDPOINT;
+  const clampedLimit =
+    typeof options?.limit === 'number' && Number.isFinite(options.limit)
+      ? Math.min(100, Math.max(1, Math.trunc(options.limit)))
+      : null;
+
+  const buildPagePath = (cursor?: string): string => {
+    const params = new URLSearchParams();
+    if (cursor !== undefined) {
+      params.set('cursor', cursor);
+    }
+    if (clampedLimit !== null) {
+      params.set('limit', String(clampedLimit));
+    }
+    const qs = params.toString();
+    return qs ? `${ADMIN_ALL_IDEAS_ENDPOINT}?${qs}` : ADMIN_ALL_IDEAS_ENDPOINT;
+  };
+
+  let nextPath: string | null = buildPagePath();
   let pageNumber = 1;
 
   try {
@@ -302,7 +332,7 @@ export async function fetchAdminIdeas(options?: {
           break;
         }
         seenCursors.add(cursorKey);
-        nextPath = `${ADMIN_ALL_IDEAS_ENDPOINT}?cursor=${encodeURIComponent(cursorKey)}`;
+        nextPath = buildPagePath(cursorKey);
       } else {
         nextPath = null;
       }
