@@ -22,7 +22,7 @@ import { ApproveIdeaModal, ReasonModal } from './ProjectModals';
 import { ConfirmDialogModal } from './DialogModals';
 import { IdeaDetailModal } from './IdeaDetailModal';
 import { RequestChangesModal } from './RequestChangesModal';
-import { fetchAdminIdeaDetail, isAbortError } from '../services/adminIdeasService';
+import { fetchAdminIdeaApprovalDetail, isAbortError } from '../services/adminIdeasService';
 
 interface IdeaPipelineViewProps {
   ideas: IdeaItem[];
@@ -208,7 +208,7 @@ export function IdeaPipelineView({
     setDetailLoadingId(selectedIdeaId);
     setDetailError(null);
 
-    fetchAdminIdeaDetail(selectedIdeaId, { signal: controller.signal })
+    fetchAdminIdeaApprovalDetail(selectedIdeaId, { signal: controller.signal })
       .then((detail) => {
         if (controller.signal.aborted) return;
         setDetailCache((prev) => ({ ...prev, [selectedIdeaId]: detail }));

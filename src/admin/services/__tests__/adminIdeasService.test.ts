@@ -6,6 +6,7 @@ import {
   ADMIN_IDEA_DETAIL_ENDPOINT,
   IDEAS_HISTORY_BASE_ENDPOINT,
   createIdeaChangeRequest,
+  fetchAdminIdeaApprovalDetail,
   fetchAdminIdeaComments,
   fetchAdminIdeaDetail,
   fetchAdminIdeas,
@@ -476,6 +477,104 @@ test('fetchAdminIdeaDetail fetches detail and falls back to comments endpoint wh
       })) as typeof fetch;
 
     await assert.rejects(() => fetchAdminIdeaDetail('999'), /Idea not found/i);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('fetchAdminIdeaApprovalDetail calls GET /api/auth/admin/ideas/:ideaId, handles nulls, skips comments fallback, and surfaces 403/404 errors', async () => {
+  const originalFetch = globalThis.fetch;
+  const requestedUrls: string[] = [];
+
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    requestedUrls.push(String(input));
+    return new Response(
+      JSON.stringify({
+        success: true,
+        data: {
+          id: 70,
+          title: 'Energy Tracker',
+          description: 'Full description',
+          problem: 'High energy usage',
+          proposedSolution: 'Install sensors',
+          benefit: 'Lower bills',
+          stage: 'PENDING_APPROVAL',
+          createdAt: '2027-01-01T12:21:03.020Z',
+          category: null,
+          tags: [],
+          email: 'owner@example.com',
+          author: { id: 2, name: 'dinesh', email: 'owner@example.com', team: null },
+          decisionReason: null,
+          reviewedBy: null,
+          reviewedAt: null,
+          statusHistory: [
+            {
+              id: 'submitted',
+              stage: 'PENDING_APPROVAL',
+              actorName: 'dinesh',
+              createdAt: '2027-01-01T12:21:03.020Z',
+              reason: null,
+            },
+          ],
+          likeCount: 1,
+          likedByMe: true,
+          commentCount: 0,
+          collaborators: [],
+          collaboratorCount: 0,
+          isCollaborator: false,
+          isMine: false,
+        },
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  }) as typeof fetch;
+
+  try {
+    const detail = await fetchAdminIdeaApprovalDetail('70');
+    assert.equal(requestedUrls.length, 1);
+    assert.match(requestedUrls[0], /\/api\/auth\/admin\/ideas\/70$/);
+    assert.equal(detail.fullDescription, 'Full description');
+    assert.equal(detail.problemStatement, 'High energy usage');
+    assert.equal(detail.proposedSolution, 'Install sensors');
+    assert.equal(detail.expectedBenefits, 'Lower bills');
+    assert.equal(detail.domain, undefined);
+    assert.equal(detail.authorTeam, undefined);
+    assert.equal(detail.proposerEmail, 'owner@example.com');
+    assert.equal(detail.reviewReason, undefined);
+    assert.equal(detail.reviewedBy, undefined);
+    assert.equal(detail.reviewedAt, undefined);
+    assert.equal(detail.comments, undefined);
+    assert.equal(detail.attachments, undefined);
+    assert.deepEqual(detail.statusHistory, [
+      {
+        id: 'submitted',
+        status: 'Submitted',
+        actorName: 'dinesh',
+        timestamp: '2027-01-01',
+        note: undefined,
+      },
+    ]);
+
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ success: false, error: { message: 'Admin access required' } }), {
+        status: 403,
+        headers: { 'Content-Type': 'application/json' },
+      })) as typeof fetch;
+    await assert.rejects(() => fetchAdminIdeaApprovalDetail('70'), /Admin access required/i);
+
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ message: 'Idea 999 not found' }), {
+        status: 404,
+        headers: { 'Content-Type': 'application/json' },
+      })) as typeof fetch;
+    await assert.rejects(() => fetchAdminIdeaApprovalDetail('999'), /Idea 999 not found/i);
+
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ success: false, message: 'Details unavailable' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })) as typeof fetch;
+    await assert.rejects(() => fetchAdminIdeaApprovalDetail('70'), /Details unavailable/i);
   } finally {
     globalThis.fetch = originalFetch;
   }

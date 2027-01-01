@@ -553,6 +553,47 @@ export async function fetchAdminIdeaDetail(
   }
 }
 
+/**
+ * Fetches full idea details specifically for the Admin Idea Approvals screen (/admin/idea-approvals)
+ * via GET /api/auth/admin/ideas/:ideaId. Does not call the comments endpoint fallback because
+ * attachments and comments are loaded separately by the modal.
+ */
+export async function fetchAdminIdeaApprovalDetail(
+  ideaId: string,
+  options?: { signal?: AbortSignal },
+): Promise<Partial<IdeaItem>> {
+  const endpoint = `${ADMIN_IDEAS_BASE_ENDPOINT}/${encodeURIComponent(ideaId)}`;
+  try {
+    const payload = await apiRequest<unknown>(endpoint, {
+      method: 'GET',
+      signal: options?.signal,
+    });
+    if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
+      const root = payload as Record<string, unknown>;
+      if (root.success === false) {
+        const errObj =
+          root.error && typeof root.error === 'object' && !Array.isArray(root.error)
+            ? (root.error as Record<string, unknown>)
+            : null;
+        const serverMessage =
+          typeof errObj?.message === 'string' && errObj.message.trim()
+            ? errObj.message.trim()
+            : typeof root.message === 'string' && root.message.trim()
+              ? root.message.trim()
+              : 'Unable to load idea details.';
+        throw new Error(serverMessage);
+      }
+    }
+    return normalizeAdminIdeaDetailResponse(payload);
+  } catch (err) {
+    if (isAbortError(err)) throw err;
+    if (err instanceof ApiClientError) {
+      throw new Error(err.message || 'Unable to load idea details.');
+    }
+    throw err instanceof Error ? err : new Error('Unable to load idea details.');
+  }
+}
+
 export interface ToggleAdminIdeaLikeResult {
   ideaId: string;
   liked: boolean;
